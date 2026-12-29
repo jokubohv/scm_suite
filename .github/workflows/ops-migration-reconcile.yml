@@ -6,11 +6,11 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "inspect | delete-legacy-imports"
+        description: "inspect | reclassify-legacy-imports | delete-legacy-imports"
         required: true
         default: inspect
         type: choice
-        options: [inspect, delete-legacy-imports]
+        options: [inspect, reclassify-legacy-imports, delete-legacy-imports]
       confirmation:
         description: "For delete-legacy-imports: DELETE LEGACY IMPORT ADJUSTMENTS"
         required: false
@@ -38,9 +38,13 @@ jobs:
       - name: Validate inputs
         run: |
           set -euo pipefail
-          case "$MODE" in inspect|delete-legacy-imports) ;; *) echo "invalid mode"; exit 1 ;; esac
+          case "$MODE" in inspect|reclassify-legacy-imports|delete-legacy-imports) ;; *) echo "invalid mode"; exit 1 ;; esac
           if [ "$MODE" = "delete-legacy-imports" ] && [ "$CONFIRMATION" != "DELETE LEGACY IMPORT ADJUSTMENTS" ]; then
             echo "delete-legacy-imports requires confirmation: DELETE LEGACY IMPORT ADJUSTMENTS"
+            exit 1
+          fi
+          if [ "$MODE" = "reclassify-legacy-imports" ] && [ "$CONFIRMATION" != "RECLASSIFY LEGACY IMPORT ADJUSTMENTS AS MANUAL" ]; then
+            echo "reclassify-legacy-imports requires confirmation: RECLASSIFY LEGACY IMPORT ADJUSTMENTS AS MANUAL"
             exit 1
           fi
       - uses: webfactory/ssh-agent@v0.9.0
