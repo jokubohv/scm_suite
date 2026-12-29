@@ -32,6 +32,13 @@ class InsufficientOnHand(LedgerError):
     http_status = 409
 
 
+class InsufficientStock(LedgerError):
+    """A bin-level on-hand position would go negative (T-29 / bin projection guard, BUG-002)."""
+
+    code = "INSUFFICIENT_STOCK"
+    http_status = 409
+
+
 class NegativeInventoryBlocked(LedgerError):
     code = "POLICY_VIOLATION"
     http_status = 409

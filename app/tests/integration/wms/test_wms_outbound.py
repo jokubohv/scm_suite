@@ -192,7 +192,12 @@ async def test_manual_shipment_posts_fulfillment_with_ledger_source(
     client: Any, db_session: Any, seeded: dict[str, Any]
 ) -> None:
     """P4-3b: manual shipment completion posts from WMS_SHIPMENT and writes LEDGER_SOURCE."""
-    from app.tests.integration.wms.conftest import assert_ledger_source_edge, seed_stock
+    from app.tests.integration.wms.conftest import (
+        assert_ledger_source_edge,
+        balance_on_hand,
+        bin_on_hand,
+        seed_stock,
+    )
 
     await seed_stock(db_session, item_id=seeded["item_id"], bin_id=seeded["pick_bin"], qty="5")
     shipment = await client.post(
@@ -216,6 +221,9 @@ async def test_manual_shipment_posts_fulfillment_with_ledger_source(
     assert shipped.status_code == 200, shipped.text
     transaction_id = shipped.json()["posted_transaction_id"]
     assert transaction_id
+    # BUG-022: the bin-less manual shipment still decrements the bin projection for binned stock.
+    assert await bin_on_hand(db_session, seeded["pick_bin"]) == "3.000000000000"
+    assert await balance_on_hand(db_session, seeded["item_id"]) == "3.000000000000"
     await assert_ledger_source_edge(
         db_session,
         tenant_id=seeded["tenant_id"],
@@ -224,6 +232,18 @@ async def test_manual_shipment_posts_fulfillment_with_ledger_source(
         transaction_id=transaction_id,
         qty="2",
     )
+    # F9/BUG-022: reversing the T-12 restores both the bin projection and the location balance.
+    from app.modules.inventory_ledger.facade import PostingPort
+    from app.tests.integration.wms.conftest import TENANT_ID
+
+    reversed_txn = await PostingPort(db_session, TENANT_ID).reverse(
+        transaction_id,
+        reason="manual shipment undo",
+        idempotency_key=uuid4().hex,
+    )
+    assert reversed_txn["transaction_id"]
+    assert await bin_on_hand(db_session, seeded["pick_bin"]) == "5.000000000000"
+    assert await balance_on_hand(db_session, seeded["item_id"]) == "5.000000000000"
 
 
 async def test_wave_cancel_blocked_by_open_task_completion(

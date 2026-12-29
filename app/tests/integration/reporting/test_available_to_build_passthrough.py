@@ -171,6 +171,16 @@ async def test_v21_projects_latest_fs09_atb_event(db_session: AsyncSession) -> N
     assert page.items[0]["input_hash"] == "new-hash"
     assert page.freshness["view_name"] == "v_available_to_build"
     assert page.freshness["materialized"] is True
+    # BUG-017: the documented assembly_item_id filter maps to the V-21 assembly_item column.
+    filtered = await service.query(
+        "v_available_to_build", filters={"assembly_item_id": str(assembly)}, limit=10
+    )
+    assert len(filtered.items) == 1
+    assert str(filtered.items[0]["assembly_item"]) == str(assembly)
+    other = await service.query(
+        "v_available_to_build", filters={"assembly_item_id": str(uuid.uuid4())}, limit=10
+    )
+    assert other.items == []
 
 
 async def test_v21_tenant_isolation_and_unique_refresh_index(db_session: AsyncSession) -> None:

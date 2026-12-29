@@ -24,6 +24,7 @@ from app.core.repositories.artifacts import PresignedUpload
 
 ATTACHMENT_SCOPES = frozenset({"platform.attachment.manage"})
 DOCUMENT_LINK_SCOPES = frozenset({"platform.documentlink.read"})
+DOCUMENT_LINK_WRITE_SCOPES = frozenset({"platform.admin"})
 FINANCE_SCOPES = frozenset({"platform.finance.read"})
 
 
@@ -104,7 +105,8 @@ async def seed_tenant(session: Any, *, code: str | None = None) -> dict[str, str
         "identity_id": str(identity_id),
         "app_user_id": str(user_id),
         "headers": bearer_headers(tenant_id=tenant_id, identity_id=identity_id, user_id=user_id,
-                                 scopes=ATTACHMENT_SCOPES | DOCUMENT_LINK_SCOPES | FINANCE_SCOPES),
+                                 scopes=ATTACHMENT_SCOPES | DOCUMENT_LINK_SCOPES | DOCUMENT_LINK_WRITE_SCOPES
+                                 | FINANCE_SCOPES),
     }
 
 

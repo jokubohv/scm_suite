@@ -178,8 +178,13 @@ def _not_found(code: str = "NOT_FOUND", message: str = "resource not found") -> 
 def _version(if_match: str | None) -> int | None:
     if if_match is None:
         return None
+    from app.core.etag import strip_etag_encoding_suffix
+
+    raw = if_match.strip()
+    if raw[:2].upper() == "W/":
+        raw = raw[2:].strip()
     try:
-        return int(if_match.strip().strip('"'))
+        return int(strip_etag_encoding_suffix(raw.strip('"')))
     except ValueError:
         raise HTTPException(
             status_code=422,

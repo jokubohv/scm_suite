@@ -190,6 +190,70 @@ async def test_matrix_options_generate_and_kit_members(item_client, tenant_ctx) 
     assert member.json()["members"][0]["member_item_number"] == "FS01-COMP-0001"
 
 
+async def test_uom_type_natural_payload_without_nested_uom_type_id(item_client, tenant_ctx) -> None:
+    """BUG-037: POST /uom-types accepts natural nested base_uom/units without uom_type_id."""
+    created = await item_client.post(
+        "/api/v1/uom-types",
+        json={
+            "code": "CASE-PACK",
+            "name": "Case Pack",
+            "base_uom": {"code": "EA-CP", "name": "Each", "conversion_factor": "1", "is_base": True},
+            "units": [{"code": "BOX-CP", "name": "Box", "conversion_factor": "12"}],
+        },
+        headers=tenant_ctx["headers"] | {"Idempotency-Key": "uom-type-natural-1"},
+    )
+    assert created.status_code == 201, created.text
+    uom_type = created.json()
+    assert uom_type["code"] == "CASE-PACK"
+    assert uom_type["base_uom_id"]
+    units = await item_client.get(
+        "/api/v1/uoms", params={"uom_type_id": uom_type["id"]}, headers=tenant_ctx["headers"]
+    )
+    assert units.status_code == 200, units.text
+    by_code = {row["code"]: row for row in units.json()["items"]}
+    assert set(by_code) == {"EA-CP", "BOX-CP"}
+    assert by_code["EA-CP"]["is_base"] is True
+    assert by_code["BOX-CP"]["is_base"] is False
+    assert Decimal(str(by_code["BOX-CP"]["conversion_factor"])) == Decimal("12")
+
+
+async def test_kit_member_without_uom_is_clear_422_and_with_uom_succeeds(item_client, tenant_ctx) -> None:
+    """BUG-042: omitted uom_id is an explicit uom_id validation error; duplicate keeps its own message."""
+    component = (
+        await _create_item(item_client, tenant_ctx, item_number="FS01-KM-COMP", suffix="KM-COMP")
+    ).json()
+    kit = await _create_item(item_client, tenant_ctx, item_number="FS01-KM-KIT", item_type_code="KIT", suffix="KM-KIT")
+    assert kit.status_code == 201, kit.text
+    kit_id = kit.json()["id"]
+    missing_uom = await item_client.post(
+        f"/api/v1/items/{kit_id}/kit-members",
+        json={"member_item_id": component["id"], "qty": "2"},
+        headers=tenant_ctx["headers"] | {"Idempotency-Key": "km-no-uom"},
+    )
+    assert missing_uom.status_code == 422, missing_uom.text
+    body = missing_uom.json()
+    assert body["code"] in {"VALIDATION_FAILED", "VALIDATION_ERROR"}
+    details = str(body.get("details"))
+    assert "uom_id" in details
+    listed = await item_client.get(f"/api/v1/items/{kit_id}/kit-members", headers=tenant_ctx["headers"])
+    assert listed.json()["members"] == []
+
+    created = await item_client.post(
+        f"/api/v1/items/{kit_id}/kit-members",
+        json={"member_item_id": component["id"], "qty": "2", "uom_id": component["base_uom_id"]},
+        headers=tenant_ctx["headers"] | {"Idempotency-Key": "km-with-uom"},
+    )
+    assert created.status_code == 201, created.text
+    duplicate = await item_client.post(
+        f"/api/v1/items/{kit_id}/kit-members",
+        json={"member_item_id": component["id"], "qty": "2", "uom_id": component["base_uom_id"]},
+        headers=tenant_ctx["headers"] | {"Idempotency-Key": "km-duplicate"},
+    )
+    assert duplicate.status_code == 422, duplicate.text
+    assert duplicate.json()["code"] == "KIT_MEMBER_INVALID"
+    assert "already exists" in duplicate.json()["message"]
+
+
 async def test_extensions_purchasing_sales_accounting(item_client, tenant_ctx) -> None:
     created = (await _create_item(item_client, tenant_ctx, item_number="FS01-EXT-0001", item_type_code="NON_INVENTORY", suffix="EXT-0001")).json()
     purchasing = await item_client.put(

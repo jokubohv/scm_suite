@@ -32,9 +32,9 @@
     ],
     "x-feature-set": "FS-00",
     "x-implementation-status": "implementation-backed",
-    "x-implemented-additions": 35,
+    "x-implemented-additions": 33,
     "x-implemented-operations": 145,
-    "x-implemented-overrides": 110,
+    "x-implemented-overrides": 112,
     "x-status": "skeleton",
     "x-todo": "TODO(S0-04): FS builder replaces skeletons with implementation-backed contracts.",
     "x-wave": "0A"
@@ -179750,7 +179750,7 @@
       },
       "post": {
         "description": "Create a provenance link; duplicate natural keys return the existing row (idempotent).",
-        "operationId": "create_document_link_api_v1_document_links_post",
+        "operationId": "fs00_post_api-v1-document-links",
         "parameters": [
           {
             "in": "header",
@@ -181490,7 +181490,7 @@
         "x-feature-set": "FS-00",
         "x-implemented": true,
         "x-required-scopes": [
-          "platform.documentlink.read"
+          "platform.admin"
         ],
         "x-route-class": "scoped",
         "x-skeleton": false,
@@ -183177,7 +183177,7 @@
         "x-feature-set": "FS-00",
         "x-implemented": true,
         "x-required-scopes": [
-          "platform.documentlink.read"
+          "platform.admin"
         ],
         "x-route-class": "scoped",
         "x-skeleton": false,
@@ -248294,7 +248294,7 @@
       }
     }
   },
-  "x-endpoint-count": 110,
+  "x-endpoint-count": 112,
   "x-event-families": [],
   "x-events": [
     {

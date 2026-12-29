@@ -11,7 +11,7 @@ import json
 import uuid
 from collections.abc import Mapping, Sequence
 from datetime import UTC, date, datetime
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from sqlalchemy.exc import IntegrityError
@@ -196,13 +196,16 @@ class ExtensionService:
 
     async def _setting(self, key: str, default: Any = None) -> Any:
         row = await self._one(
-            "SELECT value FROM platform.tenant_setting WHERE tenant_id = :tenant_id AND namespace = 'inventory' AND key = :setting_key",
+            "SELECT value, value_type FROM platform.tenant_setting WHERE tenant_id = :tenant_id AND namespace = 'inventory' AND key = :setting_key",
             setting_key=f"extensions.{key}",
         )
         if row is None:
             return default
-        value = row["value"]
-        return value[1:-1] if isinstance(value, str) and value.startswith('"') else value
+        from app.core.tenant_settings import coerce_setting_value
+
+        # BUG-027: respect ``value_type`` so legacy JSON-string ``"false"`` is a real False (and
+        # numbers/JSON settings are typed) instead of relying on ``bool("false") is True``.
+        return coerce_setting_value(row["value"], row.get("value_type"), default)
 
     async def _require_enabled(self) -> None:
         if not await self._flag("extensions.registry.enabled", False):
@@ -223,11 +226,16 @@ class ExtensionService:
         actor_id: Any = None,
     ) -> None:
         event_id = uuid.uuid4()
+        from app.core.context import audit_correlation
+
+        correlation = audit_correlation()
         await self._exec(
             """
             INSERT INTO platform.audit_event
-                (id, tenant_id, event_id, actor_type, actor_id, action, resource_type, resource_id, diff, source, occurred_at)
-            VALUES (:id, :tenant_id, :event_id, 'USER', :actor, :action, :resource_type, :resource_id, CAST(:diff AS jsonb), 'API', now())
+                (id, tenant_id, event_id, actor_type, actor_id, action, resource_type, resource_id, diff, source,
+                 request_id, trace_id, occurred_at)
+            VALUES (:id, :tenant_id, :event_id, 'USER', :actor, :action, :resource_type, :resource_id,
+                    CAST(:diff AS jsonb), 'API', :request_id, :trace_id, now())
             """,
             id=event_id,
             event_id=event_id,
@@ -236,6 +244,8 @@ class ExtensionService:
             resource_type=resource_type,
             resource_id=str(resource_id),
             diff=json.dumps(_jsonable(dict(diff or {}))),
+            request_id=correlation["request_id"],
+            trace_id=correlation["trace_id"],
         )
 
     async def _emit(self, event_type: str, aggregate_type: str, aggregate_id: Any, payload: Mapping[str, Any]) -> None:
@@ -309,7 +319,7 @@ class ExtensionService:
         if not serial_id:
             return
         row = await self._one(
-            "SELECT id FROM traceability_numbered.serial_number WHERE tenant_id = :tenant_id AND id = :id AND item_id = :item",
+            "SELECT id FROM traceability.serial_number WHERE tenant_id = :tenant_id AND id = :id AND item_id = :item",
             id=_as_uuid(serial_id),
             item=_as_uuid(item["id"]),
         )
@@ -711,9 +721,44 @@ class ExtensionService:
         if claim["status"] not in {"OPEN", "UNDER_REVIEW"}:
             raise InvalidStateTransition(f"claim is {claim['status']}, expected OPEN/UNDER_REVIEW")
         validation = _jsonable(claim.get("validation_result") or {})
-        override = bool(approval_ref or override_reason)
-        if not validation.get("pass") and not override:
+        validation_passed = bool(validation.get("pass"))
+        override = bool(approval_ref or override_reason) or not validation_passed
+        if not validation_passed and not (approval_ref or override_reason):
+            # BUG-027: a failed-validation claim cannot be approved without an explicit override
+            # request (approval_ref or override_reason); the override then routes through FS-00.
             raise ValidationRequired("claim validation failed; provide an approval_ref override (DM-EXT-02)")
+        if not validation_passed:
+            # BUG-026: an out-of-warranty/expired override is routed through the FS-00 declarative
+            # approval engine (WARRANTY_CLAIM_OVERRIDE) when the tenant setting requires it.
+            override_requires_approval = bool(
+                await self._setting("claims.override_requires_approval", True)
+            )
+            if override_requires_approval:
+                from app.core.approval_gate import ensure_document_approval
+
+                gate = await ensure_document_approval(
+                    self.session,
+                    self.tenant_id,
+                    document_type="WARRANTY_CLAIM_OVERRIDE",
+                    document_id=str(claim_id),
+                    requested_by=str(actor_id) if actor_id else None,
+                    approval_ref=str(approval_ref).strip() if approval_ref else None,
+                    context={"claim_type": claim.get("claim_type"), "override_reason": override_reason},
+                )
+                if gate["status"] != "APPROVED":
+                    # Pending approval: return the unchanged claim (no claim/stock mutation).
+                    return {
+                        "id": str(claim_id),
+                        "claim_number": claim.get("claim_number"),
+                        "status": claim["status"],
+                        "validation_result": validation,
+                        "approval_request_id": gate["request_id"],
+                        "approval_status": gate["status"],
+                        "approval_pending": True,
+                    }
+                approval_ref = approval_ref or gate["request_id"]
+            elif not (approval_ref or override_reason):
+                raise ValidationRequired("claim validation failed; provide an approval_ref override (DM-EXT-02)")
         if override:
             validation["override"] = {
                 "approval_ref": approval_ref,
@@ -909,6 +954,17 @@ class ExtensionService:
             if row is None:
                 raise ValidationFailed("location not found/inactive")
         repair_id = uuid.uuid4()
+        try:
+            labor_cost = Decimal(str(data.get("labor_cost") if data.get("labor_cost") is not None else 0))
+            parts_cost = Decimal(str(data.get("parts_cost") if data.get("parts_cost") is not None else 0))
+        except (InvalidOperation, ValueError) as exc:
+            raise ValidationFailed("repair costs must be numeric") from exc
+        if labor_cost < 0 or parts_cost < 0:
+            # BUG-036: negative repair costs are a 422 validation error (no DB check 500).
+            raise ValidationFailed(
+                "repair costs must be non-negative",
+                details={"labor_cost": str(labor_cost), "parts_cost": str(parts_cost)},
+            )
         await self._exec(
             """
             INSERT INTO extensions.warranty_repair_order
@@ -922,8 +978,8 @@ class ExtensionService:
             item=_as_uuid(item["id"]),
             serial=_as_uuid(serial_id) if serial_id else None,
             location=_as_uuid(location_id) if location_id else None,
-            labor=Decimal(str(data.get("labor_cost") or 0)),
-            parts=Decimal(str(data.get("parts_cost") or 0)),
+            labor=labor_cost,
+            parts=parts_cost,
             notes=data.get("notes"),
             actor=_as_uuid(actor_id) if actor_id else None,
         )
@@ -979,6 +1035,15 @@ class ExtensionService:
         if repair["status"] in {"COMPLETED", "CANCELLED"}:
             raise InvalidStateTransition(f"repair order is {repair['status']}")
         values = {key: data[key] for key in ("status", "labor_cost", "parts_cost", "notes") if key in data}
+        for cost_key in ("labor_cost", "parts_cost"):
+            if cost_key in values and values[cost_key] is not None:
+                try:
+                    cost_value = Decimal(str(values[cost_key]))
+                except (InvalidOperation, ValueError) as exc:
+                    raise ValidationFailed(f"{cost_key} must be numeric") from exc
+                if cost_value < 0:
+                    raise ValidationFailed(f"{cost_key} must be non-negative", details={"field": cost_key})
+                values[cost_key] = cost_value
         if "status" in values:
             target = str(values["status"]).upper()
             allowed = {"OPEN": {"IN_PROGRESS", "COMPLETED", "CANCELLED"}, "IN_PROGRESS": {"COMPLETED", "CANCELLED"}}
@@ -1416,6 +1481,13 @@ class ExtensionService:
         }
 
     async def assign_batch(self, *, limit: int = 100, actor_id: str | None = None) -> dict[str, Any]:
+        try:
+            requested_limit = int(limit)
+        except (TypeError, ValueError) as exc:
+            raise ValidationFailed("limit must be an integer") from exc
+        if requested_limit < 0:
+            # BUG-036: a negative LIMIT reached SQL and surfaced as a 500 instead of 422.
+            raise ValidationFailed("limit must not be negative", details={"field": "limit"})
         batch_limit = min(int(limit or 0) or int(await self._setting("upc.auto_assign_batch_limit", 1000)), 5000)
         items = await self._all(
             """

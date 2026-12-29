@@ -9,6 +9,7 @@ documents/read models only. Modules may substitute the ports in tests (``posting
 
 from __future__ import annotations
 
+import json
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, date, datetime, timedelta
@@ -19,12 +20,14 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.outbox import emit as emit_outbox
+from app.core.tenant_settings import coerce_setting_value, get_tenant_setting
 from app.modules.manufacturing import compat as compat_engine
 from app.modules.manufacturing import tables as t
 from app.modules.manufacturing.errors import (
     BomCycleError,
     CompatibilityViolation,
     DomainDisabled,
+    DuplicateDocument,
     InsufficientAvailable,
     InvalidStateTransition,
     NotFoundError,
@@ -43,6 +46,7 @@ from app.modules.manufacturing.state_machines import (
 )
 
 ZERO = Decimal("0")
+_UNSET = object()
 TENANT_SCOPED = {name: table for name, table in t.metadata.tables.items()}
 TABLE_BY_NAME = {table.name: table for table in t.ALL_TABLES}
 CONTEXT_SCOPES = frozenset({"CONFIGURATION", "ORDER", "CUSTOMER", "REGION", "CHANNEL"})
@@ -69,6 +73,9 @@ def dec(value: Any) -> Decimal:
 
 def qty(value: Any) -> Decimal:
     return dec(value).quantize(Decimal("0.000000000001"))
+
+
+_qty = qty
 
 
 def to_date(value: Any) -> date | None:
@@ -462,15 +469,23 @@ class ManufacturingService:
         return f"{row['prefix']}{int(row['value']):0{int(row['padding'])}d}"
 
     async def _setting(self, key: str, default: Any = None) -> Any:
-        row = await self._one(
-            "SELECT value FROM platform.tenant_setting WHERE tenant_id = :tenant_id AND namespace = 'manufacturing' AND key = :key",
-            key=key,
-        )
-        if row is None:
+        """Read a manufacturing tenant setting through the shared typed reader (BUG-011).
+
+        ``platform.tenant_setting.value`` is JSONB with a ``value_type`` discriminator; legacy rows
+        may contain JSON strings such as ``"false"``. The shared reader coerces by ``value_type``
+        and this wrapper additionally coerces legacy string values when the caller's default
+        declares the expected Python type (so ``bool("false")`` can never leak through).
+        """
+        value = await get_tenant_setting(self.session, self.tenant_id, "manufacturing", key, _UNSET)
+        if value is _UNSET:
             return default
-        value = row["value"]
-        if isinstance(value, Mapping) and "value" in value and len(value) == 1:  # defensive
-            value = value["value"]
+        if isinstance(default, bool):
+            # Also tolerate legacy rows whose value_type is STRING/undeclared but hold "true"/"false".
+            coerced = coerce_setting_value(value, "boolean", default)
+            return default if coerced is None else coerced
+        if isinstance(default, int | float) and not isinstance(default, bool) and isinstance(value, str):
+            coerced = coerce_setting_value(value, "number", default)
+            return default if coerced is None else coerced
         return value
 
     async def _flag(self, flag: str) -> bool:
@@ -983,6 +998,18 @@ class ManufacturingService:
         component_item_id = _uuid(payload.get("component_item_id"), field="component_item_id")
         if component_item_id == assembly["item_id"]:
             raise ValidationFailed("a BOM cannot contain its own assembly")
+        # BUG-036: validate the component reference + positive quantity up-front (4xx, no DB 500).
+        item_row = await self._one(
+            "SELECT 1 AS ok FROM item_master.item WHERE tenant_id = :tenant_id AND id = :id",
+            id=component_item_id,
+        )
+        if item_row is None:
+            raise NotFoundError("component item not found", details={"component_item_id": str(component_item_id)})
+        if payload.get("qty_per") is None:
+            raise ValidationFailed("qty_per is required", details={"field": "qty_per"})
+        qty_per = dec(payload.get("qty_per"))
+        if qty_per <= ZERO:
+            raise ValidationFailed("qty_per must be > 0", details={"field": "qty_per"})
         await self._assert_no_bom_cycle(assembly["item_id"], component_item_id)
         values = dict(payload)
         values["bom_revision_id"] = revision["id"]
@@ -1106,7 +1133,20 @@ class ManufacturingService:
         self, assembly_item_id: uuid.UUID, *, as_of: date, revision_id: Any | None
     ) -> dict[str, Any] | None:
         if revision_id is not None:
-            return await self._fetch("bom_revision", revision_id)
+            # BUG-013: an explicit revision must exist, belong to this assembly and be valid UUID;
+            # never silently fall back to the active BOM when the caller supplied a revision.
+            revision = await self._fetch("bom_revision", revision_id)
+            if revision is None:
+                raise NotFoundError(
+                    "bom revision not found", details={"bom_revision_id": str(revision_id)}
+                )
+            bom = await self._fetch("bom", revision["bom_id"])
+            if bom is None or _uuid(bom["assembly_item_id"]) != _uuid(assembly_item_id):
+                raise NotFoundError(
+                    "bom revision does not belong to this assembly",
+                    details={"bom_revision_id": str(revision_id), "assembly_item_id": str(assembly_item_id)},
+                )
+            return revision
         bom = await self._one(
             "SELECT * FROM manufacturing.bom WHERE tenant_id = :tenant_id AND assembly_item_id = :assembly_item_id "
             "AND status = 'ACTIVE' ORDER BY is_default DESC, created_at LIMIT 1",
@@ -1224,12 +1264,52 @@ class ManufacturingService:
     async def costed_bom_inquiry(
         self, assembly_item_id: Any, *, qty: Any = 1, as_of: date | None = None
     ) -> dict[str, Any]:
+        from app.contracts.costing.reads import resolve_item_unit_costs
+
         assembly = await self._assembly(assembly_item_id)
-        lines = await self.resolve_bom(assembly["id"], as_of=as_of, qty_ordered=qty)
-        total = dec(assembly.get("build_cost") or 0)
+        try:
+            quantity = _qty(1 if qty is None else qty)
+        except Exception as exc:  # noqa: BLE001 - malformed query value is a validation error
+            raise ValidationFailed("qty must be a positive number", details={"field": "qty"}) from exc
+        if quantity <= 0:
+            raise ValidationFailed("qty must be > 0", details={"field": "qty"})
+        moment = as_of or date.today()
+        lines = await self.resolve_bom(assembly["id"], as_of=moment, qty_ordered=quantity)
+        cost_basis = await resolve_item_unit_costs(
+            self.session,
+            self.tenant_id,
+            [str(line["component_item_id"]) for line in lines],
+            as_of=moment,
+        )
+        total = ZERO
+        costed_lines: list[dict[str, Any]] = []
         for line in lines:
-            line["unit_cost"] = "0"
-        return {"assembly_item_id": str(assembly["id"]), "qty": str(qty), "build_cost": str(total), "lines": lines}
+            basis = cost_basis.get(
+                str(line["component_item_id"]),
+                {"unit_cost": ZERO, "costing_method": "AVERAGE", "source": "NONE"},
+            )
+            unit_cost = dec(basis["unit_cost"])
+            extended = _qty(unit_cost * dec(line["qty_required"]))
+            total += extended
+            costed_lines.append(
+                {
+                    **line,
+                    "unit_cost": str(unit_cost),
+                    "extended_cost": str(extended),
+                    "costing_method": basis["costing_method"],
+                    "cost_source": basis["source"],
+                }
+            )
+        method = str(assembly.get("costing_method") or "AVERAGE").upper()
+        return {
+            "assembly_item_id": str(assembly["id"]),
+            "qty": str(quantity),
+            "as_of": moment.isoformat(),
+            "method": method,
+            "costing_method": method,
+            "build_cost": str(total),
+            "lines": costed_lines,
+        }
 
     # ================================================================ routing / work centres ==
     async def create_routing(self, payload: Mapping[str, Any]) -> dict[str, Any]:
@@ -1294,7 +1374,33 @@ class ManufacturingService:
         )
 
     async def add_routing_step(self, routing_id: Any, payload: Mapping[str, Any]) -> dict[str, Any]:
-        await self._fetch("routing", routing_id)
+        routing = await self._fetch("routing", routing_id)
+        if routing is None:
+            raise NotFoundError("routing not found", details={"routing_id": str(routing_id)})
+        if payload.get("work_center_id") is None:
+            raise ValidationFailed("work_center_id is required", details={"field": "work_center_id"})
+        work_center = await self._fetch("work_center", payload.get("work_center_id"))
+        if work_center is None:
+            raise NotFoundError("work center not found", details={"work_center_id": str(payload.get("work_center_id"))})
+        sequence = payload.get("sequence")
+        if sequence is None:
+            raise ValidationFailed("sequence must be a positive integer", details={"field": "sequence"})
+        try:
+            sequence_int = int(str(sequence).strip())
+        except (TypeError, ValueError) as exc:
+            raise ValidationFailed("sequence must be a positive integer", details={"field": "sequence"}) from exc
+        if sequence_int <= 0:
+            raise ValidationFailed("sequence must be > 0", details={"field": "sequence"})
+        existing = await self._one(
+            "SELECT id FROM manufacturing.routing_step WHERE tenant_id = :tenant_id AND routing_id = :routing "
+            "AND sequence = :sequence",
+            routing=_uuid(routing_id), sequence=sequence_int,
+        )
+        if existing is not None:
+            raise DuplicateDocument(
+                "routing step sequence already exists",
+                details={"routing_id": str(routing_id), "sequence": sequence_int},
+            )
         values = dict(payload)
         values["routing_id"] = _uuid(routing_id)
         return serialize(await self._create("routing_step", values)) or {}
@@ -1329,6 +1435,10 @@ class ManufacturingService:
         return [serialize(row) for row in await self._list("work_center", limit=limit)]
 
     async def create_work_center(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        if not str(payload.get("code") or "").strip():
+            raise ValidationFailed("work center code is required", details={"field": "code"})
+        if not str(payload.get("name") or "").strip():
+            raise ValidationFailed("work center name is required", details={"field": "name"})
         return serialize(await self._create("work_center", payload)) or {}
 
     async def update_work_center(
@@ -1421,6 +1531,20 @@ class ManufacturingService:
         bom_revision = await self._resolve_revision(
             assembly["id"], as_of=start_date, revision_id=payload.get("bom_revision_id")
         )
+        routing = None
+        routing_id = payload.get("routing_id")
+        if routing_id is not None:
+            # BUG-013: validate an explicit routing reference (existence, tenant, assembly item) so
+            # unknown ids are a 404 instead of a DB 500.
+            routing = await self._fetch("routing", routing_id)
+            if routing is None:
+                raise NotFoundError("routing not found", details={"routing_id": str(routing_id)})
+            if _uuid(routing["item_id"]) != _uuid(assembly["item_id"]):
+                raise NotFoundError(
+                    "routing does not belong to this assembly",
+                    details={"routing_id": str(routing_id), "assembly_item_id": str(assembly["id"])},
+                )
+        resolved_routing_id = routing["id"] if routing is not None else None
         document_number = payload.get("document_number") or await self._next_number("WO")
         header = await self._create(
             "work_order",
@@ -1433,7 +1557,7 @@ class ManufacturingService:
                 "qty_ordered": qty_ordered,
                 "uom_id": uom_id,
                 "bom_revision_id": bom_revision["id"] if bom_revision else None,
-                "routing_id": payload.get("routing_id"),
+                "routing_id": resolved_routing_id,
                 "wip_location_id": payload.get("wip_location_id"),
                 "start_date": start_date,
                 "end_date": end_date,
@@ -1453,7 +1577,7 @@ class ManufacturingService:
                 "due_date": end_date,
                 "status": "PLANNED",
                 "bom_revision_id": bom_revision["id"] if bom_revision else None,
-                "routing_id": payload.get("routing_id"),
+                "routing_id": resolved_routing_id,
             },
         )
         components = await self.resolve_bom(
@@ -1483,7 +1607,6 @@ class ManufacturingService:
                     else None,
                 },
             )
-        routing = await self._fetch("routing", payload.get("routing_id")) if payload.get("routing_id") else None
         if routing is not None:
             steps = await self._all(
                 "SELECT * FROM manufacturing.routing_step WHERE tenant_id = :tenant_id AND routing_id = :id ORDER BY sequence",
@@ -1815,6 +1938,9 @@ class ManufacturingService:
             },
         )
         movements: list[dict[str, Any]] = []
+        value_issued = dec(payload.get("value_issued") or 0)
+        total_issue_qty = sum((qty(line.get("qty")) for line in lines), ZERO)
+        allocated_value = ZERO
         for index, line in enumerate(lines, start=1):
             component = component_map.get(str(line.get("work_order_component_id")))
             if component is None:
@@ -1835,6 +1961,14 @@ class ManufacturingService:
                     },
                 )
             item = await self._item(component["component_item_id"])
+            if index == len(lines):
+                line_value = value_issued - allocated_value
+            else:
+                line_value = (
+                    qty(value_issued * quantity / total_issue_qty) if total_issue_qty > ZERO else ZERO
+                )
+            allocated_value += line_value
+            line_unit_cost = qty(line_value / quantity) if quantity > ZERO else ZERO
             await self._create(
                 "wip_transaction_line",
                 {
@@ -1843,8 +1977,8 @@ class ManufacturingService:
                     "item_id": item["id"],
                     "qty": quantity,
                     "uom_id": component["uom_id"],
-                    "unit_cost": ZERO,
-                    "value_base": ZERO,
+                    "unit_cost": line_unit_cost,
+                    "value_base": line_value,
                     "is_assembly_output": False,
                     "work_order_component_id": _uuid(component["id"]),
                     "location_id": _uuid(wip_location),
@@ -1879,7 +2013,6 @@ class ManufacturingService:
                 qty=quantity,
                 id=_uuid(component["id"]),
             )
-        value_issued = dec(payload.get("value_issued") or 0)
         await self._update(
             "wip_transaction",
             doc["id"],
@@ -1955,6 +2088,12 @@ class ManufacturingService:
         return result
 
     async def get_wip_balance(self, work_order_id: Any) -> dict[str, Any]:
+        # BUG-040: unknown work orders are a 404, not a fabricated zero balance.
+        work_order = await self._fetch("work_order", work_order_id)
+        if work_order is None:
+            raise NotFoundError(
+                "work order not found", details={"work_order_id": str(work_order_id)}
+            )
         row = await self._one(
             "SELECT * FROM manufacturing.work_order_wip_balance WHERE tenant_id = :tenant_id AND work_order_id = :id",
             id=_uuid(work_order_id),
@@ -2030,13 +2169,39 @@ class ManufacturingService:
         transaction_date = payload.get("transaction_date") or date.today()
         location_id = payload.get("location_id") or header.get("wip_location_id") or await self._default_location()
         status_id = payload.get("inventory_status_id") or await self._default_status()
-        is_backflush = bool(payload.get("backflush", await self._setting("backflush.explicit_enabled", False)))
+        # BUG-011: an explicit payload value wins over tenant configuration; both go through the
+        # typed boolean coercion so a legacy/string "false" is never truthy.
+        if "backflush" in payload and payload.get("backflush") is not None:
+            is_backflush = bool(coerce_setting_value(payload.get("backflush"), "boolean", False))
+        else:
+            is_backflush = bool(await self._setting("backflush.explicit_enabled", False))
         components_to_consume: list[dict[str, Any]] = []
         if is_backflush:
             for component in details["components"]:
                 pending = dec(component["qty_required"]) - dec(component.get("qty_issued") or 0)
                 if pending > 0:
                     components_to_consume.append({"component": component, "qty": pending})
+        # F3: backflush completion must credit WIP for the component cost it consumes (and any
+        # declared completion value above issued WIP is recognised as conversion/labor WIP debit) so
+        # WIP value reconciles and never goes negative; the values are persisted on the WIP lines.
+        completion_value = dec(payload.get("value_completed") or 0)
+        component_cost_by_item: dict[str, Decimal] = {}
+        if components_to_consume:
+            from app.contracts.costing.reads import resolve_item_unit_costs
+
+            costs = await resolve_item_unit_costs(
+                self.session,
+                self.tenant_id,
+                sorted({str(entry["component"]["component_item_id"]) for entry in components_to_consume}),
+                as_of=transaction_date,
+            )
+            component_cost_by_item = {str(key): dec(value.get("unit_cost")) for key, value in costs.items()}
+        current_wip = await self._one(
+            "SELECT value_issued FROM manufacturing.work_order_wip_balance "
+            "WHERE tenant_id = :tenant_id AND work_order_id = :id",
+            id=_uuid(header["id"]),
+        ) or {"value_issued": ZERO}
+        component_cost_total = ZERO
         doc = await self._create(
             "wip_transaction",
             {
@@ -2052,6 +2217,9 @@ class ManufacturingService:
         line_number = 0
         for entry in components_to_consume:
             component = entry["component"]
+            component_unit_cost = component_cost_by_item.get(str(component["component_item_id"]), ZERO)
+            component_line_value = _qty(dec(entry["qty"]) * component_unit_cost)
+            component_cost_total += component_line_value
             line_number += 1
             await self._create(
                 "wip_transaction_line",
@@ -2061,8 +2229,8 @@ class ManufacturingService:
                     "item_id": component["component_item_id"],
                     "qty": entry["qty"],
                     "uom_id": component["uom_id"],
-                    "unit_cost": ZERO,
-                    "value_base": ZERO,
+                    "unit_cost": component_unit_cost,
+                    "value_base": component_line_value,
                     "is_assembly_output": False,
                     "work_order_component_id": _uuid(component["id"]),
                     "location_id": _uuid(location_id),
@@ -2075,7 +2243,9 @@ class ManufacturingService:
                     "location_id": str(location_id),
                     "inventory_status_id": str(status_id),
                     "qty": str(-entry["qty"]),
-                    "movement_type": "WIP_CONSUMPTION",
+                    # BUG-010: backflushed component consumption is a WIP issue (T-18); the ledger
+                    # vocabulary/constraint allows WIP_ISSUE (WIP_CONSUMPTION was never permitted).
+                    "movement_type": "WIP_ISSUE",
                     "source_line_ref": str(line_number),
                 }
             )
@@ -2094,8 +2264,8 @@ class ManufacturingService:
                 "item_id": output_item_id,
                 "qty": quantity,
                 "uom_id": details["uom_id"],
-                "unit_cost": ZERO,
-                "value_base": ZERO,
+                "unit_cost": _qty(completion_value / quantity) if quantity > ZERO else ZERO,
+                "value_base": completion_value,
                 "is_assembly_output": True,
                 "location_id": _uuid(location_id),
                 "inventory_status_id": _uuid(status_id),
@@ -2111,7 +2281,6 @@ class ManufacturingService:
                 "source_line_ref": str(line_number),
             }
         )
-        completion_value = dec(payload.get("value_completed") or 0)
         result = await self.posting.post_wip_completion(
             transaction_date=transaction_date,
             source_doc_type="WIP_TRANSACTION",
@@ -2136,11 +2305,15 @@ class ManufacturingService:
             qty=new_built,
             wo=header["id"],
         )
+        projected_issued_value = dec(current_wip["value_issued"]) + component_cost_total
+        conversion_credit = max(completion_value - projected_issued_value, ZERO)
+        value_issued_credit = component_cost_total + conversion_credit
         await self._bump_wip_balance(
             header["id"],
             qty_completed=quantity,
             value_completed=completion_value,
             qty_issued=sum((entry["qty"] for entry in components_to_consume), ZERO) if is_backflush else ZERO,
+            value_issued=value_issued_credit,
         )
         backflush_quantities = {
             str(entry["component"]["id"]): dec(entry["qty"]) for entry in components_to_consume
@@ -2161,6 +2334,9 @@ class ManufacturingService:
                 "work_order_id": str(header["id"]),
                 "qty": str(quantity),
                 "value_completed": str(completion_value),
+                "value_issued_credited": str(value_issued_credit),
+                "component_cost": str(component_cost_total),
+                "conversion_credit": str(conversion_credit),
                 "variance": str(dec(payload.get("variance") or 0)),
                 "is_backflush": is_backflush,
                 "commitments": consumed,
@@ -2365,8 +2541,199 @@ class ManufacturingService:
             reason=payload.get("reason") or "wip reversal",
             idempotency_key=payload.get("idempotency_key") or f"wip-reverse:{transaction['id']}",
         )
+        # BUG-012: reversing a WIP transaction must also roll back the document/derived state it
+        # applied (component qty_issued, WO qty_built, WIP balance) so the operation can be re-run.
+        lines = await self._all(
+            "SELECT * FROM manufacturing.wip_transaction_line WHERE tenant_id = :tenant_id "
+            "AND wip_transaction_id = :id ORDER BY line_number",
+            id=transaction["id"],
+        )
+        txn_type = str(transaction["wip_transaction_type"]).upper()
+        if txn_type == "ISSUE":
+            await self._rollback_wip_issue(transaction, lines)
+        elif txn_type == "COMPLETION":
+            await self._rollback_wip_completion(transaction, lines)
+        elif txn_type == "CLOSE":
+            await self._rollback_wip_close(transaction)
         await self._update("wip_transaction", wip_transaction_id, {"status": "REVERSED"})
         return await self.get_wip_transaction(wip_transaction_id)
+
+    async def _wip_event_payload(self, transaction_id: Any, event_type: str) -> dict[str, Any]:
+        row = await self._one(
+            "SELECT payload FROM platform.outbox_event WHERE tenant_id = :tenant_id "
+            "AND aggregate_type = 'WIP_TRANSACTION' AND aggregate_id = :id AND event_type = :event "
+            "ORDER BY occurred_at DESC LIMIT 1",
+            id=_uuid(transaction_id), event=event_type,
+        )
+        if row is None:
+            return {}
+        raw = row.get("payload")
+        if isinstance(raw, str):
+            try:
+                raw = json.loads(raw)
+            except ValueError:
+                return {}
+        if not isinstance(raw, Mapping):
+            return {}
+        # F3: platform.outbox_event.payload is the event envelope; domain fields live under ``data``.
+        data = raw.get("data")
+        if isinstance(data, Mapping):
+            return dict(data)
+        return dict(raw)
+
+    async def _rollback_wip_issue(
+        self, transaction: Mapping[str, Any], lines: Sequence[Mapping[str, Any]]
+    ) -> None:
+        event = await self._wip_event_payload(transaction["id"], "wip.issued")
+        total_qty = sum((dec(line["qty"]) for line in lines), ZERO)
+        line_value = sum((dec(line.get("value_base") or 0) for line in lines), ZERO)
+        value = dec(event.get("value_issued")) if event.get("value_issued") is not None else line_value
+        details = await self.get_work_order(transaction["work_order_id"])
+        components = [dict(component) for component in details["components"]]
+        qty_by_component: dict[str, Decimal] = {}
+        for line in lines:
+            component_id = line.get("work_order_component_id")
+            if component_id is None:
+                matched = self._match_work_order_component(
+                    components, item_id=line["item_id"], component_id=None
+                )
+                component_id = matched["id"] if matched is not None else None
+            if component_id is not None:
+                key = str(component_id)
+                qty_by_component[key] = qty_by_component.get(key, ZERO) + dec(line["qty"])
+        for component_id, qty_to_rollback in qty_by_component.items():
+            await self._exec(
+                "UPDATE manufacturing.work_order_component "
+                "SET qty_issued = GREATEST(qty_issued - :qty, 0), updated_at = now(), version = version + 1 "
+                "WHERE tenant_id = :tenant_id AND id = :id",
+                qty=qty_to_rollback, id=_uuid(component_id),
+            )
+        wip = await self._one(
+            "SELECT * FROM manufacturing.work_order_wip_balance WHERE tenant_id = :tenant_id AND work_order_id = :id",
+            id=_uuid(transaction["work_order_id"]),
+        ) or {"qty_issued": ZERO, "value_issued": ZERO, "qty_completed": ZERO, "value_completed": ZERO}
+        new_qty_issued = max(dec(wip["qty_issued"]) - total_qty, ZERO)
+        new_value_issued = max(dec(wip["value_issued"]) - max(value, ZERO), ZERO)
+        new_wip_value = max(new_value_issued - dec(wip["value_completed"]), ZERO)
+        await self._exec(
+            "UPDATE manufacturing.work_order_wip_balance "
+            "SET qty_issued = :qi, value_issued = :vi, wip_value = :wip, "
+            "    updated_at = now(), version = version + 1 "
+            "WHERE tenant_id = :tenant_id AND work_order_id = :wo",
+            qi=new_qty_issued, vi=new_value_issued, wip=new_wip_value,
+            wo=_uuid(transaction["work_order_id"]),
+        )
+
+    async def _rollback_wip_completion(
+        self, transaction: Mapping[str, Any], lines: Sequence[Mapping[str, Any]]
+    ) -> None:
+        event = await self._wip_event_payload(transaction["id"], "wip.completed")
+        output_lines = [line for line in lines if line.get("is_assembly_output")]
+        output_qty = sum((dec(line["qty"]) for line in output_lines), ZERO)
+        line_value = sum((dec(line.get("value_base") or 0) for line in output_lines), ZERO)
+        output_value = (
+            dec(event.get("value_completed")) if event.get("value_completed") is not None else line_value
+        )
+        detail_lines = [line for line in lines if not line.get("is_assembly_output")]
+        backflush_qty = sum((dec(line["qty"]) for line in detail_lines), ZERO)
+        detail_line_value = sum((dec(line.get("value_base") or 0) for line in detail_lines), ZERO)
+        issued_value_rollback = (
+            dec(event.get("value_issued_credited"))
+            if event.get("value_issued_credited") is not None
+            else detail_line_value
+        )
+        details = await self.get_work_order(transaction["work_order_id"])
+        components = [dict(component) for component in details["components"]]
+        qty_by_component: dict[str, Decimal] = {}
+        for line in detail_lines:
+            component_id = line.get("work_order_component_id")
+            if component_id is None:
+                matched = self._match_work_order_component(
+                    components, item_id=line["item_id"], component_id=None
+                )
+                component_id = matched["id"] if matched is not None else None
+            if component_id is not None:
+                key = str(component_id)
+                qty_by_component[key] = qty_by_component.get(key, ZERO) + dec(line["qty"])
+        for component_id, qty_to_rollback in qty_by_component.items():
+            await self._exec(
+                "UPDATE manufacturing.work_order_component "
+                "SET qty_issued = GREATEST(qty_issued - :qty, 0), updated_at = now(), version = version + 1 "
+                "WHERE tenant_id = :tenant_id AND id = :id",
+                qty=qty_to_rollback, id=_uuid(component_id),
+            )
+        wip = await self._one(
+            "SELECT * FROM manufacturing.work_order_wip_balance WHERE tenant_id = :tenant_id AND work_order_id = :id",
+            id=_uuid(transaction["work_order_id"]),
+        ) or {"qty_issued": ZERO, "value_issued": ZERO, "qty_completed": ZERO, "value_completed": ZERO}
+        new_qty_issued = max(dec(wip["qty_issued"]) - backflush_qty, ZERO)
+        new_value_issued = max(dec(wip["value_issued"]) - max(issued_value_rollback, ZERO), ZERO)
+        new_qty_completed = max(dec(wip["qty_completed"]) - output_qty, ZERO)
+        new_value_completed = max(dec(wip["value_completed"]) - max(output_value, ZERO), ZERO)
+        new_wip_value = max(new_value_issued - new_value_completed, ZERO)
+        await self._exec(
+            "UPDATE manufacturing.work_order_wip_balance "
+            "SET qty_issued = :qi, value_issued = :vi, qty_completed = :qc, value_completed = :vc, "
+            "    wip_value = :wip, updated_at = now(), version = version + 1 "
+            "WHERE tenant_id = :tenant_id AND work_order_id = :wo",
+            qi=new_qty_issued, vi=new_value_issued, qc=new_qty_completed, vc=new_value_completed,
+            wip=new_wip_value, wo=_uuid(transaction["work_order_id"]),
+        )
+        header = await self._fetch("work_order", transaction["work_order_id"])
+        if header is not None and output_qty > ZERO:
+            new_built = max(dec(header["qty_built"]) - output_qty, ZERO)
+            if new_built > ZERO and new_built >= dec(header["qty_ordered"]):
+                status = "BUILT"
+            elif new_built > ZERO or new_qty_issued > ZERO:
+                status = "IN_PROCESS"
+            else:
+                status = "RELEASED"
+            await self._update(
+                "work_order", header["id"], {"qty_built": new_built, "status": status}
+            )
+            await self._exec(
+                "UPDATE manufacturing.work_order_line SET qty_built = :qty, "
+                "status = CASE WHEN :qty >= qty_ordered THEN 'BUILT' WHEN :qty > 0 OR :qi > 0 THEN 'IN_PROCESS' ELSE 'PLANNED' END, "
+                "updated_at = now(), version = version + 1 "
+                "WHERE tenant_id = :tenant_id AND work_order_id = :wo",
+                qty=new_built, qi=new_qty_issued, wo=header["id"],
+            )
+
+    async def _rollback_wip_close(self, transaction: Mapping[str, Any]) -> None:
+        event = await self._wip_event_payload(transaction["id"], "wip.closed")
+        wip = await self._one(
+            "SELECT * FROM manufacturing.work_order_wip_balance WHERE tenant_id = :tenant_id AND work_order_id = :id",
+            id=_uuid(transaction["work_order_id"]),
+        ) or {"qty_issued": ZERO, "value_issued": ZERO, "qty_completed": ZERO, "value_completed": ZERO}
+        residual = (
+            dec(event.get("residual_value"))
+            if event.get("residual_value") is not None
+            else max(dec(wip["value_issued"]) - dec(wip["value_completed"]), ZERO)
+        )
+        issued_qty = dec(wip["qty_issued"])
+        header = await self._fetch("work_order", transaction["work_order_id"])
+        if header is not None and str(header["status"]).upper() == "CLOSED":
+            built = dec(header["qty_built"])
+            if built > ZERO and built >= dec(header["qty_ordered"]):
+                status = "BUILT"
+            elif built > ZERO or issued_qty > ZERO:
+                status = "IN_PROCESS"
+            else:
+                status = "RELEASED"
+            await self._update("work_order", header["id"], {"status": status})
+            await self._exec(
+                "UPDATE manufacturing.work_order_line SET "
+                "status = CASE WHEN qty_built >= qty_ordered THEN 'BUILT' WHEN qty_built > 0 OR :qi > 0 THEN 'IN_PROCESS' ELSE 'PLANNED' END, "
+                "updated_at = now(), version = version + 1 "
+                "WHERE tenant_id = :tenant_id AND work_order_id = :wo",
+                qi=issued_qty, wo=header["id"],
+            )
+        await self._exec(
+            "UPDATE manufacturing.work_order_wip_balance SET status = 'OPEN', wip_value = :residual, "
+            "updated_at = now(), version = version + 1 "
+            "WHERE tenant_id = :tenant_id AND work_order_id = :wo",
+            residual=max(residual, ZERO), wo=_uuid(transaction["work_order_id"]),
+        )
 
     async def add_operation_completion(self, operation_id: Any, payload: Mapping[str, Any]) -> dict[str, Any]:
         operation = await self._fetch("work_order_operation", operation_id)
@@ -2431,6 +2798,12 @@ class ManufacturingService:
         if quantity <= 0:
             raise ValidationFailed("qty_built must be > 0")
         location_id = payload.get("location_id") or await self._default_location()
+        location_row = await self._one(
+            "SELECT 1 AS ok FROM traceability.location WHERE tenant_id = :tenant_id AND id = :id AND NOT is_inactive",
+            id=_uuid(location_id),
+        )
+        if location_row is None:
+            raise NotFoundError("location not found or inactive", details={"location_id": str(location_id)})
         uom_id = payload.get("uom_id") or await self._uom(assembly)
         transaction_date = payload.get("transaction_date") or date.today()
         revision = await self._resolve_revision(
@@ -4341,6 +4714,7 @@ class ManufacturingService:
         used: set[str] = set()
         output_qty = ZERO
         output_value = ZERO
+        component_cost_total = ZERO
         backflush_qty: dict[str, Decimal] = {}
         backflush_components: list[dict[str, Any]] = []
         for line in transaction["lines"]:
@@ -4349,6 +4723,7 @@ class ManufacturingService:
                 output_qty += quantity
                 output_value += dec(line.get("value_base") or 0)
                 continue
+            component_cost_total += dec(line.get("value_base") or 0)
             component = self._match_work_order_component(
                 components, item_id=line["item_id"], component_id=line.get("work_order_component_id")
             )
@@ -4389,6 +4764,30 @@ class ManufacturingService:
         value_completed = dec(
             payload.get("value_completed") if payload.get("value_completed") is not None else output_value
         )
+        if component_cost_total == ZERO and backflush_components:
+            from app.contracts.costing.reads import resolve_item_unit_costs
+
+            costs = await resolve_item_unit_costs(
+                self.session,
+                self.tenant_id,
+                sorted({str(item["item_id"]) for item in backflush_components}),
+                as_of=to_date(transaction.get("transaction_date")) or date.today(),
+            )
+            component_cost_total = sum(
+                (
+                    _qty(dec(item["qty"]) * dec((costs.get(str(item["item_id"])) or {}).get("unit_cost")))
+                    for item in backflush_components
+                ),
+                ZERO,
+            )
+        current_wip = await self._one(
+            "SELECT value_issued FROM manufacturing.work_order_wip_balance "
+            "WHERE tenant_id = :tenant_id AND work_order_id = :id",
+            id=_uuid(header["id"]),
+        ) or {"value_issued": ZERO}
+        projected_issued_value = dec(current_wip["value_issued"]) + component_cost_total
+        conversion_credit = max(value_completed - projected_issued_value, ZERO)
+        value_issued_credit = component_cost_total + conversion_credit
         completed_status = None
         new_built = dec(header["qty_built"]) + output_qty
         if output_qty > 0:
@@ -4411,6 +4810,7 @@ class ManufacturingService:
             qty_completed=output_qty,
             value_completed=value_completed,
             qty_issued=sum(backflush_qty.values(), ZERO),
+            value_issued=value_issued_credit,
         )
         consumed = await self._consume_work_order_commitments(
             header["id"],
@@ -4426,6 +4826,9 @@ class ManufacturingService:
                 "work_order_id": str(header["id"]),
                 "qty": str(output_qty),
                 "value_completed": str(value_completed),
+                "value_issued_credited": str(value_issued_credit),
+                "component_cost": str(component_cost_total),
+                "conversion_credit": str(conversion_credit),
                 "variance": str(dec(payload.get("variance") or 0)),
                 "is_backflush": bool(backflush_qty),
                 "commitments": consumed,
@@ -4582,12 +4985,17 @@ class ManufacturingService:
         movements = []
         for line in transaction["lines"]:
             signed = dec(line["qty"]) if line["is_assembly_output"] else -dec(line["qty"])
+            movement_type = (
+                f"WIP_{txn_type}"
+                if txn_type == "ISSUE" or line["is_assembly_output"]
+                else "WIP_ISSUE"
+            )
             movement = {
                 "item_id": line["item_id"],
                 "location_id": line["location_id"],
                 "inventory_status_id": line["inventory_status_id"],
                 "qty": str(signed),
-                "movement_type": f"WIP_{txn_type}",
+                "movement_type": movement_type,
                 "source_line_ref": str(line["line_number"]),
                 "unit_cost": str(dec(line["unit_cost"])),
             }

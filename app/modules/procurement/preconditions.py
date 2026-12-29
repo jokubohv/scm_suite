@@ -26,6 +26,9 @@ def parse_if_match_header(value: str | None) -> int | None:
         raw = raw[2:].strip()
     if len(raw) >= 2 and raw[0] == '"' and raw[-1] == '"':
         raw = raw[1:-1].strip()
+    from app.core.etag import strip_etag_encoding_suffix
+
+    raw = strip_etag_encoding_suffix(raw)
     if not raw.isascii() or not raw.isdigit():
         raise PreconditionInvalid(
             "If-Match must be a positive integer version or quoted ETag",

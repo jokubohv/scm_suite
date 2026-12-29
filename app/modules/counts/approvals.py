@@ -11,7 +11,7 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import approvals as fs00
@@ -46,15 +46,32 @@ def _definition_matches(
 
 
 async def find_linked_request(session: AsyncSession, tenant_id: UUID | str, count_id: str) -> str | None:
+    """Return the most recent approval-request link for a count (latest round wins, BUG-019).
+
+    Links are append-only provenance edges; a reject→recount→resubmit round adds a new link to the
+    fresh request while the prior terminal round's link/actions remain immutable history.
+    """
     table = p.metadata.tables["platform.document_link"]
+    requests = p.metadata.tables["platform.approval_request"]
     result = await session.execute(
-        select(table.c.to_id).where(
+        select(table.c.to_id)
+        .select_from(
+            table.join(
+                requests,
+                and_(requests.c.tenant_id == table.c.tenant_id, requests.c.id == table.c.to_id),
+            )
+        )
+        .where(
             table.c.tenant_id == tenant_id,
             table.c.link_type == LINK_TYPE,
             table.c.from_type == DOCUMENT_TYPE,
             table.c.from_id == count_id,
             table.c.to_type == "APPROVAL_REQUEST",
         )
+        # Both links are written in one transaction (``now()`` ties), so order by the linked
+        # approval request's creation timestamp (Python clock) to resolve the latest round.
+        .order_by(requests.c.requested_at.desc(), table.c.created_at.desc(), table.c.id.desc())
+        .limit(1)
     )
     value = result.scalar_one_or_none()
     return str(value) if value is not None else None
@@ -63,8 +80,8 @@ async def find_linked_request(session: AsyncSession, tenant_id: UUID | str, coun
 async def link_request(session: AsyncSession, tenant_id: UUID | str, count_id: str, request_id: str) -> None:
     if await find_linked_request(session, tenant_id, count_id) == str(request_id):
         return
-    # P4-3b: registry-validated, idempotent link via the shared provenance helper; the existing
-    # find_linked_request pre-check keeps the one-request-per-count semantics unchanged.
+    # P4-3b: registry-validated, idempotent link via the shared provenance helper. Multiple links
+    # may exist across approval rounds (append-only); readers resolve the latest link.
     await require_source_document_type(session, DOCUMENT_TYPE)
     await create_document_link(
         session,
@@ -115,6 +132,7 @@ async def submit_count_request(
         outcome = await service.submit(
             str(tenant_id), document_type=DOCUMENT_TYPE, document_id=str(count["id"]),
             requested_by=requested_by, amount_base=count.get("amount_base"), context=context,
+            allow_new_round=True,
         )
     except Exception as exc:  # noqa: BLE001 - FS-00 raises HTTPExceptions with codes
         raise _map_approval_error(exc) from exc

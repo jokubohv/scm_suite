@@ -601,6 +601,32 @@ def _changelog(model: ContractModel) -> str:
 
 All provided contracts are semver'd; changes are additive within a major version (framework §5).
 
+## Production E2E remediation — 2026-12-29 (migration 0045; approval rounds, defaults, FS-04 availability filter, FS-01 schema fixes)
+
+- **FS-00 provenance links (BUG-029):** document-link writes (`POST /api/v1/document-links`,
+  `DELETE /api/v1/document-links/{{link_id}}` and `/admin` aliases) now require `platform.admin`; reads keep
+  `platform.documentlink.read`. The FS-00 spec table row for DELETE is aligned with the mounted runtime
+  path `/api/v1/document-links/{{link_id}}` (previously documented as `{{id}}`, which generated a
+  contract-only skeleton operation). Rebuilt platform fragment: POST operationId is
+  `fs00_post_api-v1-document-links` and DELETE is
+  `delete_document_link_api_v1_document_links__link_id__delete`; both write rows declare
+  `Idempotency-Key` required. No wire path or parameter change; SDK consumers should regenerate for
+  the operationId update.
+- **FS-04 availability (BUG-023):** `GET /api/v1/inventory/availability` gains optional
+  `include_non_available` (boolean, default false). By default availability honours
+  `inventory_status.is_available_for_allocation` and the location's `allow_commit_from_non_available`
+  (committable statuses only); `include_non_available=true` opts non-available statuses back in.
+  Regenerated `inventory_balances`, `FS-04`, aggregate and runtime OpenAPI.
+- **FS-01 schema fixes (BUG-037/042):** `POST /api/v1/uom-types` nested `base_uom`/`units` no longer
+  require `uom_type_id` (`UomTypeUnitCreate`; the service supplies the new parent type id), and
+  `ItemKitMemberCreate.uom_id` is now required in the contract (explicit 422 validation instead of a
+  mis-mapped NOT NULL/duplicate error). Regenerated the `item_master` fragment/aggregate/runtime.
+- **Migration 0045 (`0045_defaults_approval_rounds`):** partial unique active approval-round index,
+  tenant default backfills (cloned 59-job catalogue, 4 default approval definitions, pricing
+  base-currency fallback false), and legacy setting normalisation. Totals unchanged at
+  **995 paths / 1,282 operations**, 0 skeletons, 0 contract/runtime drift; migration head
+  **0045_defaults_approval_rounds (45 revisions)**. Event/HTTP schemas otherwise unchanged.
+
 ## Tranche 2 — 2026-12-28 (R-12 If-Match full enforcement, worksheet approval/SoD, D-13 reporting completeness; migration 0044)
 
 - **R-12 If-Match / ETag (optional precondition, 0 required):** optional `If-Match` (integer or quoted/weak

@@ -54,11 +54,27 @@ def test_endpoints_declare_exactly_one_catalogued_scope() -> None:
     assert set(ROUTE_SCOPES.values()) == {
         "platform.attachment.manage",
         "platform.documentlink.read",
+        "platform.admin",
         "platform.finance.read",
         "platform.reference.read",
     }
     for scope in ROUTE_SCOPES.values():
         assert catalogue.canonical(scope) == scope
+    # BUG-029: document-link writes require the tenant-admin scope on both canonical and alias routes;
+    # reads stay on ``platform.documentlink.read`` (held by every role template incl. readonly).
+    for key in (
+        ("POST", "/api/v1/document-links"),
+        ("DELETE", "/api/v1/document-links/{link_id}"),
+        ("POST", "/api/v1/admin/document-links"),
+        ("DELETE", "/api/v1/admin/document-links/{link_id}"),
+    ):
+        assert ROUTE_SCOPES[key] == "platform.admin"
+    for key in (
+        ("GET", "/api/v1/document-links"),
+        ("GET", "/api/v1/document-links/{link_id}"),
+        ("GET", "/api/v1/admin/document-links"),
+    ):
+        assert ROUTE_SCOPES[key] == "platform.documentlink.read"
 
 
 def test_every_declared_route_exists_on_the_router() -> None:

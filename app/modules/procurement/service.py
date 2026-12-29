@@ -177,11 +177,16 @@ class ProcurementService:
         actor_id: Any = None,
     ) -> None:
         event_id = uuid.uuid4()
+        from app.core.context import audit_correlation
+
+        correlation = audit_correlation()
         await self._exec(
             """
             INSERT INTO platform.audit_event
-                (id, tenant_id, event_id, actor_type, actor_id, action, resource_type, resource_id, diff, source, occurred_at)
-            VALUES (:id, :tenant_id, :event_id, 'USER', :actor, :action, :resource_type, :resource_id, CAST(:diff AS jsonb), 'API', now())
+                (id, tenant_id, event_id, actor_type, actor_id, action, resource_type, resource_id, diff, source,
+                 request_id, trace_id, occurred_at)
+            VALUES (:id, :tenant_id, :event_id, 'USER', :actor, :action, :resource_type, :resource_id,
+                    CAST(:diff AS jsonb), 'API', :request_id, :trace_id, now())
             """,
             id=event_id,
             event_id=event_id,
@@ -190,6 +195,8 @@ class ProcurementService:
             resource_type=resource_type,
             resource_id=str(resource_id),
             diff=json.dumps(_jsonable(dict(diff or {}))),
+            request_id=correlation["request_id"],
+            trace_id=correlation["trace_id"],
         )
 
     async def _emit(
@@ -394,6 +401,17 @@ class ProcurementService:
         }
         if "currency_code" in fields:
             fields["currency_code"] = str(fields["currency_code"]).upper()
+        if "name" in fields:
+            # BUG-036: duplicate vendor rename is a 409 DUPLICATE_DOCUMENT with no partial write
+            # (DB unique constraint would otherwise surface as a 500).
+            duplicate = await self._one(
+                "SELECT id FROM procurement.vendor WHERE tenant_id = :tenant_id AND name = :name AND id <> :id",
+                name=str(fields["name"]), id=_as_uuid(vendor_id),
+            )
+            if duplicate is not None:
+                raise DuplicateDocument(
+                    "a vendor with this name already exists", details={"field": "name"}
+                )
         if fields or expected_version is not None:
             json_fields = {"addresses", "primary_contact"} & set(fields)
             assignments = ", ".join(
@@ -1831,7 +1849,7 @@ class ProcurementService:
                 dec(line["qty_ordered"]) - dec(line["qty_received"]) - dec(line["qty_cancelled"])
             )
             line["open_for_billing"] = _num(
-                dec(line["qty_received"]) - dec(line["qty_billed"]) - dec(line["qty_returned"])
+                max(ZERO, dec(line["qty_received"]) - dec(line["qty_billed"]) - dec(line["qty_returned"]))
             )
         po["lines"] = lines
         po["receipts"] = await self._all(
@@ -1946,6 +1964,28 @@ class ProcurementService:
         await self._audit(
             "po.submitted", "procurement.purchase_order", po_id, {"approval_request_id": str(request_id)}, actor_id
         )
+        if status == "APPROVED":
+            # BUG-034: auto-approved submit (no matching approval definition) is still an approval
+            # decision: emit po.approved + audit it so lifecycle history matches the APPROVED state.
+            await self._emit(
+                "po.approved",
+                "purchase_order",
+                po_id,
+                {
+                    "tenant_id": str(self.tenant_id),
+                    "purchase_order_id": str(po_id),
+                    "approved_by": str(actor_id or po["created_by"]),
+                    "total": str(po["total"]),
+                    "auto_approved": True,
+                },
+            )
+            await self._audit(
+                "po.approved",
+                "procurement.purchase_order",
+                po_id,
+                {"auto_approved": True, "approval_request_id": str(request_id)},
+                actor_id,
+            )
         return {"id": str(po_id), "status": status, "approval_request_id": str(request_id)}
 
     async def approve_purchase_order(
@@ -2136,6 +2176,52 @@ class ProcurementService:
         return {
             "purchase_order_id": str(po_id),
             "status": po["status"],
+            # Contract page shape (PurchaseOrderHistoryPage requires ``items``); the legacy
+            # grouped lists remain as additive fields for existing callers.
+            "items": [
+                *(
+                    {
+                        "purchase_order_id": str(po_id),
+                        "event_type": row["action"],
+                        "status": po["status"],
+                        "occurred_at": row["occurred_at"],
+                        "actor_id": row["actor_id"],
+                        "detail": row["diff"],
+                    }
+                    for row in audits
+                ),
+                *(
+                    {
+                        "id": row["id"],
+                        "purchase_order_id": str(po_id),
+                        "event_type": "receipt",
+                        "status": row["status"],
+                        "detail": {"document_number": row["document_number"]},
+                    }
+                    for row in receipts
+                ),
+                *(
+                    {
+                        "id": row["id"],
+                        "purchase_order_id": str(po_id),
+                        "event_type": "bill",
+                        "status": row["status"],
+                        "detail": {"document_number": row["document_number"], "total": str(row["total"])},
+                    }
+                    for row in bills
+                ),
+                *(
+                    {
+                        "id": row["id"],
+                        "purchase_order_id": str(po_id),
+                        "event_type": "return",
+                        "status": row["status"],
+                        "detail": {"document_number": row["document_number"]},
+                    }
+                    for row in returns
+                ),
+            ],
+            "count": len(audits) + len(receipts) + len(bills) + len(returns),
             "audit": audits,
             "receipts": receipts,
             "bills": bills,
@@ -2257,7 +2343,10 @@ class ProcurementService:
         if explicit:
             return _as_uuid(explicit)
         value = await self._scalar(
-            "SELECT id FROM traceability.location WHERE tenant_id = :tenant_id AND NOT is_inactive ORDER BY created_at LIMIT 1"
+            # F6: prefer a real (non-UNALLOCATED) location for standalone documents; the bootstrap
+            # sentinel is only returned when no normal location exists.
+            "SELECT id FROM traceability.location WHERE tenant_id = :tenant_id AND NOT is_inactive "
+            "ORDER BY is_unallocated ASC, created_at ASC LIMIT 1"
         )
         return _as_uuid(value) if value else None
 
@@ -2629,13 +2718,16 @@ class ProcurementService:
         if dependents:
             raise DependentDocuments("receipt has dependent vendor bills", details={"vendor_bills": dependents})
         port = PostingPort(self.session, self.tenant_id)
+        # Reverse any estimated landed cost *before* the receipt's own T-02 reversal: the estimate
+        # added value-only cost to the same item_cost row, so removing the receipt value first
+        # would leave value > 0 at qty 0 and trip DM-COST-01.
+        landed_cost_reversal = await self._reverse_estimated_landed_cost_for_receipt(
+            receipt, reason=reason, actor_id=actor_id
+        )
         result = await port.reverse(
             str(receipt["posted_transaction_id"]),
             reason=reason,
             idempotency_key=idempotency_key or f"receipt-reverse:{receipt_id}",
-        )
-        landed_cost_reversal = await self._reverse_estimated_landed_cost_for_receipt(
-            receipt, reason=reason, actor_id=actor_id
         )
         await self._exec(
             "UPDATE procurement.item_receipt SET status = 'REVERSED', reversal_transaction_id = :txn, updated_at = now(), version = version + 1 "
@@ -3199,6 +3291,7 @@ class ProcurementService:
             bill=_as_uuid(bill_id),
         )
         variance_ids = []
+        variance_rows: list[dict[str, Any]] = []
         for candidate in variance_candidates:
             variance_id = uuid.uuid4()
             await self._exec(
@@ -3218,6 +3311,20 @@ class ProcurementService:
                 account=candidate["account_ref"],
             )
             variance_ids.append(str(variance_id))
+            variance_rows.append(
+                {
+                    "id": str(variance_id),
+                    "tenant_id": str(self.tenant_id),
+                    "vendor_bill_line_id": str(candidate["line"]["id"]),
+                    "purchase_order_line_id": str(candidate["po_line"]["id"]) if candidate["po_line"] else None,
+                    "item_receipt_line_id": str(candidate["receipt_line"]["id"]) if candidate["receipt_line"] else None,
+                    "variance_type": candidate["variance_type"],
+                    "variance_amount": candidate["amount"],
+                    "variance_qty": candidate["qty"],
+                    "account_ref": candidate["account_ref"],
+                    "status": "POSTED",
+                }
+            )
         await self._audit(
             "vendor_bill.matched",
             "procurement.vendor_bill",
@@ -3241,13 +3348,13 @@ class ProcurementService:
             return {
                 "match_status": match_status,
                 "exception_codes": unique_exceptions,
-                "variances": variance_ids,
+                "variances": variance_rows,
                 "requires_override": True,
             }
         return {
             "match_status": match_status,
             "exception_codes": unique_exceptions,
-            "variances": variance_ids,
+            "variances": variance_rows,
             "requires_override": False,
         }
 
@@ -3802,8 +3909,9 @@ class ProcurementService:
                 """
                 INSERT INTO procurement.vendor_credit_line
                     (id, tenant_id, vendor_credit_id, line_number, item_id, expense_account_ref, qty, unit_price, amount,
-                     item_receipt_line_id)
-                VALUES (:id, :tenant_id, :credit, :line, :item, :expense_ref, :qty, :price, :amount, :receipt_line)
+                     item_receipt_line_id, vendor_return_line_id)
+                VALUES (:id, :tenant_id, :credit, :line, :item, :expense_ref, :qty, :price, :amount, :receipt_line,
+                        :return_line)
                 """,
                 id=uuid.uuid4(),
                 credit=credit_id,
@@ -3814,6 +3922,7 @@ class ProcurementService:
                 price=unit_price,
                 amount=amount,
                 receipt_line=_as_uuid(line["item_receipt_line_id"]) if line.get("item_receipt_line_id") else None,
+                return_line=_as_uuid(line["vendor_return_line_id"]) if line.get("vendor_return_line_id") else None,
             )
         await self._audit(
             "vendor_credit.created", "procurement.vendor_credit", credit_id, {"total": str(money(total))}, actor_id
@@ -3898,6 +4007,115 @@ class ProcurementService:
         )
         return await self.get_credit(credit_id)
 
+    async def _po_ship_to(self, po_line_id: Any) -> Any:
+        if not po_line_id:
+            return None
+        row = await self._one(
+            "SELECT p.ship_to_location_id FROM procurement.purchase_order_line l "
+            "JOIN procurement.purchase_order p ON p.tenant_id = l.tenant_id AND p.id = l.purchase_order_id "
+            "WHERE l.tenant_id = :tenant_id AND l.id = :id",
+            id=_as_uuid(po_line_id),
+        )
+        return row["ship_to_location_id"] if row and row.get("ship_to_location_id") else None
+
+    async def _location_from_receipt_line(self, receipt_line: Mapping[str, Any] | None) -> Any:
+        if receipt_line is None:
+            return None
+        if receipt_line.get("location_id"):
+            return receipt_line["location_id"]
+        if receipt_line.get("item_receipt_id"):
+            header = await self._one(
+                "SELECT location_id, purchase_order_id FROM procurement.item_receipt WHERE tenant_id = :tenant_id AND id = :id",
+                id=_as_uuid(receipt_line["item_receipt_id"]),
+            )
+            if header and header.get("location_id"):
+                return header["location_id"]
+            if header and header.get("purchase_order_id"):
+                po = await self._one(
+                    "SELECT ship_to_location_id FROM procurement.purchase_order WHERE tenant_id = :tenant_id AND id = :id",
+                    id=_as_uuid(header["purchase_order_id"]),
+                )
+                if po and po.get("ship_to_location_id"):
+                    return po["ship_to_location_id"]
+        return await self._po_ship_to(receipt_line.get("purchase_order_line_id"))
+
+    async def _location_from_return_line(self, return_line: Mapping[str, Any] | None) -> Any:
+        if return_line is None:
+            return None
+        if return_line.get("location_id"):
+            return return_line["location_id"]
+        if return_line.get("item_receipt_line_id"):
+            receipt_line = await self._one(
+                "SELECT * FROM procurement.item_receipt_line WHERE tenant_id = :tenant_id AND id = :id",
+                id=_as_uuid(return_line["item_receipt_line_id"]),
+            )
+            loc = await self._location_from_receipt_line(receipt_line)
+            if loc:
+                return loc
+        return await self._po_ship_to(return_line.get("purchase_order_line_id"))
+
+    async def _credit_line_location(self, credit: Mapping[str, Any], line: Mapping[str, Any]) -> Any:
+        """Resolve the T-05 posting location from the linked return/receipt/PO (BUG-008)."""
+        if line.get("vendor_return_line_id"):
+            return_line = await self._one(
+                "SELECT * FROM procurement.vendor_return_authorization_line WHERE tenant_id = :tenant_id AND id = :id",
+                id=_as_uuid(line["vendor_return_line_id"]),
+            )
+            loc = await self._location_from_return_line(return_line)
+            if loc:
+                return loc
+        if line.get("item_receipt_line_id"):
+            receipt_line = await self._one(
+                "SELECT * FROM procurement.item_receipt_line WHERE tenant_id = :tenant_id AND id = :id",
+                id=_as_uuid(line["item_receipt_line_id"]),
+            )
+            loc = await self._location_from_receipt_line(receipt_line)
+            if loc:
+                return loc
+        if credit.get("vendor_return_id"):
+            lines = await self._all(
+                "SELECT * FROM procurement.vendor_return_authorization_line "
+                "WHERE tenant_id = :tenant_id AND vendor_return_authorization_id = :id ORDER BY line_number",
+                id=_as_uuid(credit["vendor_return_id"]),
+            )
+            matching = [row for row in lines if str(row.get("item_id")) == str(line.get("item_id"))] or lines
+            for return_line in matching:
+                loc = await self._location_from_return_line(return_line)
+                if loc:
+                    return loc
+            return_header = await self._one(
+                "SELECT purchase_order_id FROM procurement.vendor_return_authorization WHERE tenant_id = :tenant_id AND id = :id",
+                id=_as_uuid(credit["vendor_return_id"]),
+            )
+            if return_header and return_header.get("purchase_order_id"):
+                po = await self._one(
+                    "SELECT ship_to_location_id FROM procurement.purchase_order WHERE tenant_id = :tenant_id AND id = :id",
+                    id=_as_uuid(return_header["purchase_order_id"]),
+                )
+                if po and po.get("ship_to_location_id"):
+                    return po["ship_to_location_id"]
+        if credit.get("vendor_bill_id"):
+            bill_lines = await self._all(
+                "SELECT * FROM procurement.vendor_bill_line WHERE tenant_id = :tenant_id AND vendor_bill_id = :id "
+                "ORDER BY line_number",
+                id=_as_uuid(credit["vendor_bill_id"]),
+            )
+            matching = [row for row in bill_lines if str(row.get("item_id")) == str(line.get("item_id"))] or bill_lines
+            for bill_line in matching:
+                if bill_line.get("item_receipt_line_id"):
+                    loc = await self._location_from_receipt_line(
+                        await self._one(
+                            "SELECT * FROM procurement.item_receipt_line WHERE tenant_id = :tenant_id AND id = :id",
+                            id=_as_uuid(bill_line["item_receipt_line_id"]),
+                        )
+                    )
+                    if loc:
+                        return loc
+                loc = await self._po_ship_to(bill_line.get("purchase_order_line_id"))
+                if loc:
+                    return loc
+        return None
+
     async def post_credit(
         self, credit_id: Any, *, actor_id: str | None = None, idempotency_key: str | None = None
     ) -> dict[str, Any]:
@@ -3910,7 +4128,21 @@ class ProcurementService:
         for line in credit["lines"]:
             if not line.get("item_id"):
                 continue
-            location = await self._location_id(None)
+            location = await self._credit_line_location(credit, line)
+            if location is None:
+                location = await self._location_id(None)
+                if location is not None:
+                    location_row = await self._one(
+                        "SELECT is_unallocated FROM traceability.location WHERE tenant_id = :tenant_id AND id = :id",
+                        id=_as_uuid(location),
+                    )
+                    if location_row is not None and bool(location_row.get("is_unallocated")):
+                        # F6: never silently post an unlinked item credit to the UNALLOCATED sentinel.
+                        raise ValidationFailed(
+                            "credit item line has no linked return/receipt/PO/bill location and no "
+                            "non-unallocated location is available",
+                            details={"line_number": line.get("line_number")},
+                        )
             status_id = await self._default_status_id()
             if not location or not status_id:
                 raise ValidationFailed("credit item line needs a default location/status to post")

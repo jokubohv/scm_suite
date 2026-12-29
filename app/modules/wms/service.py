@@ -40,6 +40,7 @@ from app.modules.wms.errors import (
     DomainDisabled,
     DuplicateDocument,
     ExpiredLot,
+    InsufficientStock,
     InvalidStateTransition,
     NotFound,
     StaleVersion,
@@ -224,13 +225,16 @@ class WmsService:
         actor_id: Any = None,
     ) -> None:
         event_id = uuid.uuid4()
+        from app.core.context import audit_correlation
+
+        correlation = audit_correlation()
         await self._exec(
             """
             INSERT INTO platform.audit_event
                 (id, tenant_id, event_id, actor_type, actor_id, action, resource_type, resource_id, diff,
-                 source, occurred_at)
+                 source, request_id, trace_id, occurred_at)
             VALUES (:id, :tenant_id, :event_id, 'USER', :actor, :action, :resource_type, :resource_id,
-                    CAST(:diff AS jsonb), 'API', now())
+                    CAST(:diff AS jsonb), 'API', :request_id, :trace_id, now())
             """,
             id=event_id,
             event_id=event_id,
@@ -239,6 +243,8 @@ class WmsService:
             resource_type=resource_type,
             resource_id=str(resource_id),
             diff=json.dumps(_jsonable(dict(diff or {}))),
+            request_id=correlation["request_id"],
+            trace_id=correlation["trace_id"],
         )
 
     async def _emit(
@@ -1612,7 +1618,14 @@ class WmsService:
         validate_transition("putaway_task", task["status"], "COMPLETED")
         payload_lines = {int(line.get("line_number", index)): line
                          for index, line in enumerate(data.get("lines") or [], start=1)}
+        unknown_lines = sorted(set(payload_lines) - {int(line["line_number"]) for line in task["lines"]})
+        if unknown_lines:
+            raise ValidationFailed(
+                f"unknown putaway task line number(s): {unknown_lines}",
+                details={"line_numbers": unknown_lines},
+            )
         movements: list[dict[str, Any]] = []
+        source_requests: dict[tuple[Any, ...], Decimal] = {}
         total = ZERO
         item = await self._item(task["item_id"])
         uom_id = _as_uuid(task.get("uom_id")) or _as_uuid(item["base_uom_id"])
@@ -1620,11 +1633,26 @@ class WmsService:
             payload = payload_lines.get(int(line["line_number"]), {})
             destination = _as_uuid(payload.get("bin_id") or line["bin_id"])
             qty = _qty(payload.get("qty", line["qty"]))
+            planned = Decimal(str(line["qty"]))
+            if qty <= ZERO:
+                raise ValidationFailed(f"line {line['line_number']}: qty must be positive")
+            if qty > planned:
+                # BUG-002: never allow completion above the task line qty (e.g. 999 on a 1-unit task).
+                raise ValidationFailed(
+                    f"line {line['line_number']}: qty {qty} exceeds task qty {planned}",
+                    details={"line_number": int(line["line_number"]), "qty": str(qty), "task_qty": str(planned)},
+                )
             if destination is None:
                 raise ValidationFailed(f"line {line['line_number']}: destination bin is required")
             await self._require_bin(destination)
             source_bin = _as_uuid(task.get("source_bin_id"))
             status_id = _as_uuid(line["inventory_status_id"]) or await self._default_status_id()
+            if source_bin is not None:
+                source_key = (
+                    source_bin, _as_uuid(task["item_id"]), _as_uuid(task["location_id"]), status_id,
+                    _as_uuid(line["lot_id"]) if line.get("lot_id") else None,
+                )
+                source_requests[source_key] = source_requests.get(source_key, ZERO) + qty
             if _as_uuid(task.get("suggested_bin_id")) and destination != _as_uuid(task.get("suggested_bin_id")):
                 # Directed putaway allows a controlled override; the actual bin is recorded for evidence.
                 pass
@@ -1653,6 +1681,23 @@ class WmsService:
             total += qty
         if not movements:
             raise ValidationFailed("putaway task has no lines to complete")
+        for (source_bin, item_id, location_id, status_id, lot_id), requested in source_requests.items():
+            available = await self._one(
+                "SELECT COALESCE(SUM(qty_on_hand), 0) AS qty FROM inventory_ledger.inventory_balance_bin "
+                "WHERE tenant_id = :tenant_id AND item_id = :item AND location_id = :location AND bin_id = :bin "
+                "AND inventory_status_id = :status AND ownership = 'OWNED' "
+                "AND lot_id IS NOT DISTINCT FROM :lot AND serial_id IS NULL",
+                item=item_id, location=location_id, bin=source_bin, status=status_id, lot=lot_id,
+            )
+            on_hand = Decimal(str((available or {}).get("qty", 0)))
+            if on_hand < requested:
+                raise InsufficientStock(
+                    "source bin does not hold enough stock for this putaway task",
+                    details={
+                        "bin_id": str(source_bin), "item_id": str(item_id), "location_id": str(location_id),
+                        "available": str(on_hand), "requested": str(requested),
+                    },
+                )
         result = await self._posting().post_bin_transfer(
             transaction_date=_date(data.get("transaction_date")) or datetime.now(UTC).date(),
             source_doc_type="WMS_PUTAWAY_TASK",
@@ -2465,17 +2510,65 @@ class WmsService:
         transaction_id = shipment.get("posted_transaction_id")
         if target == "SHIPPED" and shipment["status"] in {"DRAFT", "READY"}:
             if shipment.get("is_manual_ship") and shipment["lines"]:
+                # BUG-022: a manual (bin-less) shipment must still decrement the bin projection
+                # when the location carries bin-level on-hand rows. Allocate the shipped qty across
+                # available bins (deterministic bin_id order) and carry those bins as T-12 details;
+                # any un-binned remainder stays at location level so the bin sum tracks location.
+                status_id = await self._default_status_id()
                 movements = []
                 for line in shipment["lines"]:
-                    movements.append(
-                        {
-                            "item_id": str(line["item_id"]),
-                            "location_id": str(shipment["location_id"]),
-                            "inventory_status_id": str(await self._default_status_id()),
-                            "qty": str(-_qty(line["qty"])),
-                            "lot_id": str(_as_uuid(line["lot_id"])) if line.get("lot_id") else None,
-                        }
+                    qty_value = _qty(line["qty"])
+                    lot_id = str(_as_uuid(line["lot_id"])) if line.get("lot_id") else None
+                    movement: dict[str, Any] = {
+                        "item_id": str(line["item_id"]),
+                        "location_id": str(shipment["location_id"]),
+                        "inventory_status_id": str(status_id),
+                        "qty": str(-qty_value),
+                        "lot_id": lot_id,
+                    }
+                    bin_rows = await self._all(
+                        "SELECT bin_id, COALESCE(SUM(qty_on_hand), 0) AS qty "
+                        "FROM inventory_ledger.inventory_balance_bin "
+                        "WHERE tenant_id = :tenant_id AND item_id = :item AND location_id = :location "
+                        "AND inventory_status_id = :status AND ownership = 'OWNED' "
+                        "AND lot_id IS NOT DISTINCT FROM :lot "
+                        "AND qty_on_hand > 0 GROUP BY bin_id ORDER BY bin_id",
+                        item=_as_uuid(line["item_id"]),
+                        location=_as_uuid(shipment["location_id"]),
+                        status=status_id,
+                        lot=_as_uuid(lot_id) if lot_id else None,
                     )
+                    if bin_rows:
+                        remaining = qty_value
+                        details: list[dict[str, Any]] = []
+                        for row in bin_rows:
+                            if remaining <= ZERO:
+                                break
+                            available = _qty(row["qty"])
+                            allocate = min(available, remaining)
+                            if allocate <= ZERO:
+                                continue
+                            details.append(
+                                {
+                                    "bin_id": str(row["bin_id"]),
+                                    "lot_id": lot_id,
+                                    "inventory_status_id": str(status_id),
+                                    "ownership": "OWNED",
+                                    "qty": str(-allocate),
+                                }
+                            )
+                            remaining -= allocate
+                        if remaining > ZERO:
+                            details.append(
+                                {
+                                    "lot_id": lot_id,
+                                    "inventory_status_id": str(status_id),
+                                    "ownership": "OWNED",
+                                    "qty": str(-remaining),
+                                }
+                            )
+                        movement["details"] = details
+                    movements.append(movement)
                 result = await self._posting().post_fulfillment(
                     transaction_date=_date((data or {}).get("transaction_date")) or datetime.now(UTC).date(),
                     source_doc_type="WMS_SHIPMENT",

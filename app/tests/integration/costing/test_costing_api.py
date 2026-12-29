@@ -150,6 +150,43 @@ async def test_standard_cost_overlap_guard(client: Any, seeded: dict[str, Any]) 
     assert overlapping.json()["code"] == "STANDARD_COST_OVERLAP"
 
 
+async def test_standard_cost_unknown_item_and_negative_cost_rejected(
+    client: Any, seeded: dict[str, Any]
+) -> None:
+    """BUG-036: unknown item -> 4xx and negative unit_cost -> 422 VALIDATION_FAILED."""
+    material = await create_category(client, code="MATNEG")
+    version = await client.post(
+        "/api/v1/cost-versions",
+        json={"code": "VNEG", "name": "Negative", "effective_from": "2026-01-01"},
+        headers=idem(),
+    )
+    assert version.status_code == 201, version.text
+    version_id = version.json()["id"]
+    base = {
+        "cost_category_id": _category_id(material),
+        "cost_version_id": version_id,
+        "effective_from": "2026-01-01",
+        "effective_to": "2026-12-31",
+    }
+    unknown = await client.post(
+        "/api/v1/standard-costs",
+        json={**base, "item_id": str(uuid4()), "unit_cost": "5"},
+        headers=idem(),
+    )
+    assert unknown.status_code in {404, 422}, unknown.text
+    negative = await client.post(
+        "/api/v1/standard-costs",
+        json={**base, "item_id": str(ITEM_A), "unit_cost": "-1"},
+        headers=idem(),
+    )
+    assert negative.status_code == 422, negative.text
+    assert negative.json()["code"] == "VALIDATION_FAILED"
+    # No standard cost row was created for either invalid request.
+    standards = await client.get("/api/v1/standard-costs", params={"item_id": str(ITEM_A)})
+    assert standards.status_code == 200
+    assert standards.json()["items"] == []
+
+
 async def test_revaluation_lifecycle(client: Any, db_session: Any, seeded: dict[str, Any]) -> None:
     # R-02: a revaluation revalues real on-hand stock and posts a T-24 transaction (not a bare flip).
     await db_session.execute(
@@ -223,6 +260,29 @@ async def test_revaluation_lifecycle(client: Any, db_session: Any, seeded: dict[
     invalid = await client.post(f"/api/v1/cost-revaluations/{revaluation_id}/approve", headers=idem())
     assert invalid.status_code == 409
     assert invalid.json()["code"] == "INVALID_STATE_TRANSITION"
+
+    # BUG-030: revaluation lifecycle writes platform.audit_event rows (create/submit/approve/post/reverse).
+    reversed_reval = await client.post(
+        f"/api/v1/cost-revaluations/{revaluation_id}/reverse", headers=idem()
+    )
+    assert reversed_reval.status_code == 200, reversed_reval.text
+    assert reversed_reval.json()["status"] == "REVERSED"
+    audits = (
+        await db_session.execute(
+            text(
+                "SELECT action, actor_id, request_id FROM platform.audit_event "
+                "WHERE tenant_id = :t AND resource_type = 'cost_revaluation' AND resource_id = :id "
+                "ORDER BY occurred_at"
+            ),
+            {"t": TENANT_ID, "id": revaluation_id},
+        )
+    ).mappings().all()
+    actions = {row["action"] for row in audits}
+    assert {
+        "cost_revaluation.created", "cost_revaluation.submit", "cost_revaluation.approve",
+        "cost_revaluation.post", "cost_revaluation.reverse",
+    } <= actions
+    assert all(row["actor_id"] is not None for row in audits)
 
 
 async def test_landed_cost_allocation_sums_to_line_amount(client: Any, db_session: Any, seeded: dict[str, Any]) -> None:
@@ -407,6 +467,25 @@ async def test_cogs_adjustment_lifecycle(client: Any, db_session: Any, seeded: d
         select(ct.item_cost).where(ct.item_cost.c.tenant_id == TENANT_ID, ct.item_cost.c.item_id == ITEM_A)
     )).mappings().one()
     assert Decimal(str(cost["value_base"])) == Decimal("50")
+
+    # BUG-030: COGS adjustment lifecycle emits audit events including reversal.
+    reversed_cogs = await client.post(f"/api/v1/cogs-adjustments/{adjustment_id}/reverse", headers=idem())
+    assert reversed_cogs.status_code == 200, reversed_cogs.text
+    assert reversed_cogs.json()["status"] == "REVERSED"
+    audits = (
+        await db_session.execute(
+            text(
+                "SELECT action FROM platform.audit_event "
+                "WHERE tenant_id = :t AND resource_type = 'cogs_adjustment' AND resource_id = :id "
+                "ORDER BY occurred_at"
+            ),
+            {"t": TENANT_ID, "id": adjustment_id},
+        )
+    ).scalars().all()
+    assert {
+        "cogs_adjustment.created", "cogs_adjustment.submit", "cogs_adjustment.approve",
+        "cogs_adjustment.post", "cogs_adjustment.reverse",
+    } <= set(audits)
 
 
 async def test_costing_group_and_balances(client: Any, db_session: Any, seeded: dict[str, Any]) -> None:

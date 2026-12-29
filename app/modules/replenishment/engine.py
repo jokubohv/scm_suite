@@ -300,12 +300,24 @@ def atp_query(
     earliest = next((row["bucket_date"] for row in rows if row.get("earliest_full_date") == row["bucket_date"] or row.get("earliest_full_date")), None)
     earliest_full = None
     if required_qty is not None:
-        cumulative = ZERO
-        for row in rows:
-            cumulative = q12(cumulative + row["supply_qty"] - row["demand_qty"])
-            if cumulative >= q12(required_qty):
-                earliest_full = row["bucket_date"]
-                break
+        # BUG-016 / atp-earliest-v1: the projection starts from the beginning availability
+        # (``begin_qty`` / prior projected balance), not from zero. On-hand coverage therefore
+        # satisfies a requirement on the first bucket instead of reporting can_meet=false.
+        required = q12(required_qty)
+        if rows:
+            first = rows[0]
+            cumulative = q12(first.get("begin_qty") or first.get("projected_available") or ZERO)
+            if cumulative - q12(first.get("demand_qty") or ZERO) >= required:
+                earliest_full = first["bucket_date"]
+            else:
+                for row in rows:
+                    if row is not first and row.get("begin_qty") is not None:
+                        # Respect a re-seeded beginning balance (e.g. explicit projection row).
+                        cumulative = q12(row["begin_qty"])
+                    cumulative = q12(cumulative + row["supply_qty"] - row["demand_qty"])
+                    if cumulative >= required:
+                        earliest_full = row["bucket_date"]
+                        break
     can_meet = True if required_qty is None else earliest_full is not None and (required_by is None or earliest_full <= required_by)
     del earliest
     return {

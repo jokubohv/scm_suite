@@ -58440,20 +58440,14 @@
             "title": "Sort Order"
           },
           "uom_id": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Uom Id"
+            "format": "uuid",
+            "title": "Uom Id",
+            "type": "string"
           }
         },
         "required": [
-          "member_item_id"
+          "member_item_id",
+          "uom_id"
         ],
         "title": "ItemKitMemberCreate",
         "type": "object"
@@ -176452,7 +176446,7 @@
           "base_uom": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/UomCreate"
+                "$ref": "#/components/schemas/UomTypeUnitCreate"
               },
               {
                 "type": "null"
@@ -176476,7 +176470,7 @@
           },
           "units": {
             "items": {
-              "$ref": "#/components/schemas/UomCreate"
+              "$ref": "#/components/schemas/UomTypeUnitCreate"
             },
             "title": "Units",
             "type": "array"
@@ -176655,6 +176649,68 @@
           "items"
         ],
         "title": "UomTypePage",
+        "type": "object"
+      },
+      "UomTypeUnitCreate": {
+        "description": "Nested UoM definition inside ``POST /uom-types`` (BUG-037: no parent ``uom_type_id``).",
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "conversion_factor": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversion Factor"
+          },
+          "is_base": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Base"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "rounding_precision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rounding Precision"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "UomTypeUnitCreate",
         "type": "object"
       },
       "UomTypeUpdate": {
@@ -255793,7 +255849,7 @@
           "platform-artifacts"
         ],
         "x-required-scopes": [
-          "platform.documentlink.read"
+          "platform.admin"
         ]
       }
     },
@@ -255982,7 +256038,7 @@
           "platform-artifacts"
         ],
         "x-required-scopes": [
-          "platform.documentlink.read"
+          "platform.admin"
         ]
       },
       "get": {
@@ -279971,6 +280027,16 @@
                 }
               ],
               "title": "Inventory Status Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_non_available",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Non Available",
+              "type": "boolean"
             }
           }
         ],

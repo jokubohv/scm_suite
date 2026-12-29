@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 from datetime import date
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Annotated, Any, NoReturn
 
 from fastapi import APIRouter, Body, Depends, Header, HTTPException, Response
@@ -370,6 +370,9 @@ def _parse_if_match(if_match: str | None) -> int | None:
         if len(raw) < 2 or not (raw.startswith('"') and raw.endswith('"')):
             raise _precondition_invalid("If-Match must be a positive version or quoted ETag")
         raw = raw[1:-1]
+    from app.core.etag import strip_etag_encoding_suffix
+
+    raw = strip_etag_encoding_suffix(raw)
     if not re.fullmatch(r"[1-9][0-9]*", raw):
         raise _precondition_invalid("If-Match must be a positive version or quoted ETag")
     return int(raw)
@@ -905,7 +908,22 @@ async def reorder_reminders(db: DbDep, principal: PrincipalDep, _: Read, item_id
 @router.get("/atp", response_model=AtpQueryOut, dependencies=[Depends(require_scope(READ))])
 async def atp_query(db: DbDep, principal: PrincipalDep, _: Read, item_id: str, location_id: str, qty: str | None = None, required_by: date | None = None, method: str | None = None) -> dict[str, Any]:
     try:
-        return await _service(db, principal).atp_query(item_id=item_id, location_id=location_id, qty=Decimal(qty) if qty else None, required_by=required_by, method=method)
+        if qty is None or str(qty).strip() == "":
+            parsed_qty = None
+        else:
+            try:
+                parsed_qty = Decimal(str(qty))
+            except (InvalidOperation, ValueError, TypeError) as exc:
+                raise PlanningError(
+                    "qty must be a numeric decimal value", code="VALIDATION_FAILED",
+                    details={"field": "qty"},
+                ) from exc
+            if not parsed_qty.is_finite():
+                raise PlanningError(
+                    "qty must be a finite decimal value", code="VALIDATION_FAILED",
+                    details={"field": "qty"},
+                )
+        return await _service(db, principal).atp_query(item_id=item_id, location_id=location_id, qty=parsed_qty, required_by=required_by, method=method)
     except Exception as exc:  # noqa: BLE001
         _raise(exc)
 

@@ -88,7 +88,12 @@ def _raise(exc: PlatformAdminError) -> NoReturn:
 def _parse_if_match(value: str | None) -> int | None:
     if value is None:
         return None
-    candidate = value.strip().strip('"')
+    candidate = value.strip()
+    if candidate[:2].upper() == "W/":
+        candidate = candidate[2:].strip()
+    from app.core.etag import strip_etag_encoding_suffix
+
+    candidate = strip_etag_encoding_suffix(candidate.strip('"'))
     try:
         return int(candidate)
     except ValueError:

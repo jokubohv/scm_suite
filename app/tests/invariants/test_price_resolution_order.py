@@ -12,6 +12,8 @@ from datetime import date
 from decimal import Decimal
 from uuid import UUID, uuid4
 
+import pytest
+
 from app.modules.pricing.engine import (
     CouponRow,
     ItemInfo,
@@ -199,6 +201,8 @@ def test_dm_price_04_source_recorded() -> None:
 
 def test_dm_price_05_currency_fallback() -> None:
     """DM-PRICE-05: fallback only when enabled and an FX rate exists; marked on the line."""
+    from app.modules.pricing.engine import EngineError
+
     snapshot = _base_snapshot(
         base_currency="USD",
         allow_base_fallback=True,
@@ -207,10 +211,17 @@ def test_dm_price_05_currency_fallback() -> None:
     line = resolve_prices(_request(currency_code="EUR"), snapshot)["lines"][0]
     assert line["fallback_used"] is True
     assert line["unit_price"] == "8.000000000000"
+    # BUG-028: no document-currency price with fallback disabled (or no FX) -> PRICE_CURRENCY_MISSING
+    # (409) instead of silently quoting zero/NONE for a non-base currency.
     disabled = _base_snapshot(base_currency="USD", allow_base_fallback=False)
-    no_fallback = resolve_prices(_request(currency_code="EUR"), disabled)["lines"][0]
-    assert no_fallback["fallback_used"] is False
-    assert no_fallback["price_source"] == "NONE"
+    with pytest.raises(EngineError) as excinfo:
+        resolve_prices(_request(currency_code="EUR"), disabled)
+    assert excinfo.value.code == "PRICE_CURRENCY_MISSING"
+    assert excinfo.value.status_code == 409
+    missing_fx = _base_snapshot(base_currency="USD", allow_base_fallback=True, fx_rates={})
+    with pytest.raises(EngineError) as excinfo2:
+        resolve_prices(_request(currency_code="EUR"), missing_fx)
+    assert excinfo2.value.code == "PRICE_CURRENCY_MISSING"
 
 
 def test_dm_price_06_coupon_usage_gates() -> None:

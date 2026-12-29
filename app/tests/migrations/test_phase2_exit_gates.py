@@ -32,7 +32,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 ORACLE_SNAPSHOT = REPO_ROOT / "inventory-data-model" / "phase2" / "expected-head-catalog.json"
 MODEL_JSON = REPO_ROOT / "inventory-data-model" / "inventory-data-model.json"
 MIGRATION_0035 = REPO_ROOT / "app" / "migrations" / "versions" / "0035_fields_fks_identity.py"
-HEAD_REVISION = "0044_reporting_completeness"
+HEAD_REVISION = "0045_defaults_approval_rounds"
 REVISION_0039 = "0039_serial_projection_writers"
 PARTITION_PARENTS = (
     "costing.cost_ledger_entry",
@@ -234,7 +234,9 @@ async def test_installed_oracle_and_metadata_reconciliation_on_fresh_head() -> N
             if row["table"] in metadata.tables
         }
         assert md_uqpk == installed_uqpk
-        assert len(md_uqpk) == 830  # 828 at 0042 + revenue_transaction pk + uq(tenant, transaction_number, line_number) at 0044
+        # 828 at 0042 + revenue_transaction pk + uq(tenant, transaction_number, line_number) at 0044
+        # - uq_approval_request_document at 0045 (replaced by partial unique index, not a constraint)
+        assert len(md_uqpk) == 829
 
         # 4. Explicit indexes: all metadata indexes installed; extras are the known 28 migration-only ones.
         md_indexes = {

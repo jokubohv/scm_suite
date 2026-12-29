@@ -127,6 +127,25 @@ def test_require_scope_and_role_admin_guards() -> None:
     assert ROLE_ADMIN_SCOPE in admin.scopes and USER_ADMIN_SCOPE in admin.scopes
 
 
+def test_warehouse_operator_setup_scopes_align_with_fs03_route_scopes() -> None:
+    """BUG-021: warehouse_operator holds the scopes the traceability setup routes actually enforce."""
+    from app.api.routers.traceability.router import ROUTE_SCOPES
+
+    ops = CATALOGUE.template("warehouse_operator").scopes
+    assert {
+        "inventory.location.manage", "inventory.bin.manage", "inventory.status.manage",
+    } <= ops
+    # Dead traceability.*.manage scopes (not enforced by any route) are removed from the template.
+    assert not {
+        "traceability.location.manage", "traceability.bin.manage", "traceability.status.manage",
+        "traceability.numbered.manage",
+    } & ops
+    assert ROUTE_SCOPES[("POST", "/api/v1/locations")] == "inventory.location.manage"
+    assert ROUTE_SCOPES[("POST", "/api/v1/bins")] == "inventory.bin.manage"
+    assert ROUTE_SCOPES[("POST", "/api/v1/zones")] == "inventory.bin.manage"
+    assert ROUTE_SCOPES[("POST", "/api/v1/inventory-statuses")] == "inventory.status.manage"
+
+
 def test_assignability_platform_and_service_scopes_rejected() -> None:
     assert REGISTRY.is_assignable("items.read") is True
     assert REGISTRY.is_assignable("platform.tenant.manage") is False

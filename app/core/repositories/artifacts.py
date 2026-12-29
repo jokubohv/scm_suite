@@ -38,10 +38,11 @@ from decimal import Decimal, InvalidOperation
 from typing import Any, Protocol, runtime_checkable
 from uuid import UUID, uuid4
 
-from sqlalchemy import and_, delete, insert, select, update
+from sqlalchemy import and_, delete, insert, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.context import audit_correlation
 from app.core.models import platform as p
 from app.core.security.errors import IdempotencyConflict, IdempotencyInProgress
 from app.core.security.idempotency import (
@@ -628,9 +629,54 @@ class ArtifactsRepository:
                 resource_id=resource_id,
                 diff=dict(diff or {}),
                 source="API",
+                **audit_correlation(),
                 occurred_at=self._clock(),
             )
         )
+
+    async def _audit_committed(
+        self,
+        *,
+        tenant_id: UUID,
+        actor_id: UUID | None,
+        action: str,
+        resource_type: str,
+        resource_id: str | None,
+        diff: Mapping[str, Any] | None = None,
+    ) -> None:
+        """Persist an audit row in its own committed transaction (BUG-032).
+
+        Refused append-only deletes raise ``409 DOCUMENT_LINK_APPEND_ONLY``; an audit row written in
+        the request transaction would roll back with the error. This helper commits the refusal
+        audit independently (with the tenant RLS GUC set) before the caller raises, so the
+        ``document_link.delete_rejected`` event survives.
+        """
+        from app.db.session import session_scope
+
+        event_id = uuid4()
+        correlation = audit_correlation()
+        async with session_scope() as audit_session:
+            await audit_session.execute(
+                text("SELECT set_config('app.tenant_id', :tenant_id, true)"),
+                {"tenant_id": str(tenant_id)},
+            )
+            await audit_session.execute(
+                insert(p.audit_event).values(
+                    id=event_id,
+                    tenant_id=tenant_id,
+                    event_id=event_id,
+                    actor_type="USER",
+                    actor_id=actor_id,
+                    action=action,
+                    resource_type=resource_type,
+                    resource_id=resource_id,
+                    diff=dict(diff or {}),
+                    source="API",
+                    request_id=correlation["request_id"],
+                    trace_id=correlation["trace_id"],
+                    occurred_at=self._clock(),
+                )
+            )
 
     # ------------------------------------------------------- attachments: create -----------
     async def _check_idempotency(
@@ -981,7 +1027,7 @@ class ArtifactsRepository:
         row = await self.get_document_link(tenant_uuid, link_uuid)
         if row is None:
             raise DocumentLinkNotFound("document link not found")
-        await self._audit(
+        await self._audit_committed(
             tenant_id=tenant_uuid,
             actor_id=actor_uuid,
             action="document_link.delete_rejected",

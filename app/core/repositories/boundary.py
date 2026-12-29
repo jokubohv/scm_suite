@@ -662,6 +662,8 @@ async def replay_outbox(
         # ``published_at``. The replay handoff is recorded as an append-only audit marker; the relay
         # owns the actual republish (relay role/tooling) using the returned event ids.
         audit_id = uuid4()
+        from app.core.context import audit_correlation
+
         await session.execute(
             p.audit_event.insert().values(
                 id=audit_id,
@@ -674,6 +676,7 @@ async def replay_outbox(
                 resource_id=None,
                 diff={"event_ids": matched_event_ids, "count": len(rows), "dry_run": False},
                 source="API",
+                **audit_correlation(),
                 occurred_at=datetime.now(UTC),
             )
         )

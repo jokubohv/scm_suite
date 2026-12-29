@@ -123,7 +123,7 @@ IfMatch = Annotated[str | None, Header(alias="If-Match")]
 #: RFC 9110 entity-tag form accepted for the optional ``If-Match`` precondition: a positive integer
 #: version (``3``), a quoted ETag (``"3"``) or the weak quoted form (``W/"3"``). ``*`` and non-positive
 #: values are rejected as malformed so stale/absent preconditions stay distinguishable.
-_IF_MATCH_RE = re.compile(r'^(?:W/)?(?:"([1-9][0-9]*)"|([1-9][0-9]*))$')
+_IF_MATCH_RE = re.compile(r'^(?:W/)?(?:"([1-9][0-9]*)(?:-(?:gzip|zstd|br|deflate))?"|([1-9][0-9]*)(?:-(?:gzip|zstd|br|deflate))?)$')
 
 
 def _parse_if_match(if_match: str | None) -> int | None:
@@ -956,7 +956,7 @@ async def create_revaluation(
     if replay is not None:
         return replay
     try:
-        row = await _service(db, principal).create_revaluation(body_dict)
+        row = await _service(db, principal).create_revaluation(body_dict, actor_id=principal.app_user_id)
     except Exception as exc:  # noqa: BLE001
         _raise(exc)
     return await _finish(
@@ -1009,7 +1009,9 @@ def _revaluation_transition(target: str) -> Any:
         if replay is not None:
             return replay
         try:
-            row = await _service(db, principal).transition_revaluation(revaluation_id, target)
+            row = await _service(db, principal).transition_revaluation(
+                revaluation_id, target, actor_id=principal.app_user_id
+            )
         except Exception as exc:  # noqa: BLE001
             _raise(exc)
         return await _finish(
@@ -1375,7 +1377,7 @@ async def create_cogs_adjustment(
     if replay is not None:
         return replay
     try:
-        row = await _service(db, principal).create_cogs_adjustment(body_dict)
+        row = await _service(db, principal).create_cogs_adjustment(body_dict, actor_id=principal.app_user_id)
     except Exception as exc:  # noqa: BLE001
         _raise(exc)
     return await _finish(
@@ -1426,7 +1428,9 @@ def _cogs_transition(target: str) -> Any:
         if replay is not None:
             return replay
         try:
-            row = await _service(db, principal).transition_cogs_adjustment(adjustment_id, target)
+            row = await _service(db, principal).transition_cogs_adjustment(
+                adjustment_id, target, actor_id=principal.app_user_id
+            )
         except Exception as exc:  # noqa: BLE001
             _raise(exc)
         return await _finish(

@@ -87,6 +87,8 @@ class TraceabilityRepository:
         resource_id: str | UUID | None,
         diff: Mapping[str, Any] | None = None,
     ) -> None:
+        from app.core.context import audit_correlation
+
         event_id = uuid.uuid4()
         table = platform_models.metadata.tables["platform.audit_event"]
         await self.session.execute(
@@ -101,6 +103,7 @@ class TraceabilityRepository:
                 resource_id=str(resource_id) if resource_id is not None else None,
                 diff=dict(diff or {}),
                 source="API",
+                **audit_correlation(),
                 occurred_at=_now(),
             )
         )

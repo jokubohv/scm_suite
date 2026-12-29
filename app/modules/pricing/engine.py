@@ -32,11 +32,14 @@ ZERO = Decimal("0")
 class EngineError(Exception):
     """Pure-engine error with a stable domain code (router maps to problem+json)."""
 
-    def __init__(self, code: str, message: str, *, details: Mapping[str, Any] | None = None) -> None:
+    def __init__(
+        self, code: str, message: str, *, details: Mapping[str, Any] | None = None, status_code: int = 422
+    ) -> None:
         super().__init__(message)
         self.code = code
         self.message = message
         self.details = dict(details or {})
+        self.status_code = int(status_code)
 
 
 # --------------------------------------------------------------------------- inputs ----------
@@ -730,7 +733,15 @@ def _resolve_one_line(
             qty=qty,
             document_date=request.document_date,
         )
-        rate = snapshot.fx_rates.get((snapshot.base_currency, request.currency_code, request.document_date))
+        # Use the latest effective rate on/before the document date (rate_date is a history key).
+        candidate_rates = [
+            (rate_date, rate_value)
+            for (base_code, quote_code, rate_date), rate_value in snapshot.fx_rates.items()
+            if base_code == snapshot.base_currency
+            and quote_code == request.currency_code
+            and rate_date <= request.document_date
+        ]
+        rate = max(candidate_rates, key=lambda item: item[0])[1] if candidate_rates else None
         if base_row is not None and rate is not None:
             price_row = PriceRow(
                 id=base_row.id,
@@ -788,6 +799,23 @@ def _resolve_one_line(
             unit_base = _q(unit_base + (rule_action.value or ZERO))
             source = "RULE"
         _trace_step(steps, "7", source="rule_action", applied=True, ids={"price_rule_id": rule.id}, reason=action_type)
+
+    if source == "NONE" and request.currency_code != snapshot.base_currency:
+        # BUG-028 / FS-02 §5.1 step 4: no document-currency price and base-currency fallback is
+        # disabled (or unavailable) -> 409 PRICE_CURRENCY_MISSING instead of a zero quote.
+        # Base-currency requests with no price stay 0/NONE per step 3e.
+        raise EngineError(
+            "PRICE_CURRENCY_MISSING",
+            "no price exists for the document currency and base-currency fallback is disabled or unavailable",
+            details={
+                "currency_code": request.currency_code,
+                "base_currency": snapshot.base_currency,
+                "allow_base_currency_fallback": snapshot.allow_base_fallback,
+                "price_level_id": str(level_id),
+                "item_id": str(line.item_id),
+            },
+            status_code=409,
+        )
 
     coupon_code: str | None = None
     pre_coupon_source: str | None = None

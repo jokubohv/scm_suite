@@ -437,6 +437,12 @@ class LedgerDocuments:
         if qty <= 0:
             raise ValidationFailed("qty must be > 0")
         source_type = str(payload.get("source_type") or "OTHER").upper()
+        if source_type not in {"SALES_ORDER", "WORK_ORDER", "TRANSFER_ORDER", "OTHER"}:
+            # BUG-036: invalid commitment source_type is a client validation error (422), not 500.
+            raise ValidationFailed(
+                "source_type must be one of SALES_ORDER, WORK_ORDER, TRANSFER_ORDER, OTHER",
+                details={"field": "source_type"},
+            )
         source_ref = str(payload.get("source_line_ref") or "")
         if not source_ref:
             raise ValidationFailed("source_line_ref is required")
@@ -517,6 +523,11 @@ class LedgerDocuments:
                 required_by=_as_date(payload["required_by_date"]) if payload.get("required_by_date") else None,
             )
         except IntegrityError as exc:
+            sqlstate = getattr(getattr(exc, "orig", None), "sqlstate", None) or getattr(
+                getattr(exc, "orig", None), "pgcode", None
+            )
+            if sqlstate and sqlstate != "23505":
+                raise ValidationFailed("commitment values violate a data constraint") from exc
             existing = await self._one(
                 "SELECT * FROM inventory_ledger.inventory_commitment WHERE tenant_id = :tenant_id AND source_type = :source AND source_line_ref = :ref AND status = 'ACTIVE'",
                 source=source_type,
@@ -1025,6 +1036,16 @@ class LedgerDocuments:
                 return await self.get_document("inventory_adjustment", existing["id"])
         elif raw_batch_id is not None or raw_row_id is not None:
             raise ValidationFailed("only IMPORT adjustments may carry import_batch_id/import_batch_row_id")
+        # BUG-036: validate line quantity/identity before any write so zero-delta lines return a
+        # stable 422 VALIDATION_FAILED instead of escalating a DB check constraint as a 500.
+        for index, line in enumerate(payload.get("lines") or [], start=1):
+            _as_uuid(line.get("item_id"), field="item_id")
+            _as_uuid(line.get("location_id"), field="location_id")
+            if quantize(line.get("qty_delta")) == 0:
+                raise ValidationFailed(
+                    f"line {index}: qty_delta must be non-zero",
+                    details={"line_number": index, "field": "qty_delta"},
+                )
         await self._exec(
             "INSERT INTO inventory_ledger.inventory_adjustment (id, tenant_id, document_number, status, transaction_date, memo, reason_code_id, adjustment_source, import_batch_id, import_batch_row_id, created_at, updated_at, created_by, version) "
             "VALUES (:id, :tenant_id, :number, 'DRAFT', :date, :memo, :reason, :source, :import_batch, :import_row, now(), now(), :actor, 1)",
@@ -1218,21 +1239,46 @@ class LedgerDocuments:
     ) -> dict[str, Any]:
         document_uuid = _as_uuid(document_id, field="id")
         header = await self._one(
-            f"SELECT posted_transaction_id FROM inventory_ledger.{table} WHERE tenant_id = :tenant_id AND id = :id",
+            f"SELECT status, posted_transaction_id FROM inventory_ledger.{table} "
+            "WHERE tenant_id = :tenant_id AND id = :id",
             id=document_uuid,
         )
         if header is None:
             raise TransactionNotFound("document not found")
+        status = str(header.get("status") or "")
+        if status == "REVERSED":
+            # BUG-020: repeating reverse on an already-REVERSED document is an idempotent replay of
+            # the existing reversal (no second ledger posting, no terminal-status update).
+            existing = await self._one(
+                "SELECT id, ledger_sequence FROM inventory_ledger.inventory_transaction "
+                "WHERE tenant_id = :tenant_id AND reversal_of_transaction_id = :original "
+                "ORDER BY ledger_sequence LIMIT 1",
+                original=header["posted_transaction_id"],
+            )
+            if existing is None:
+                raise InvalidStateTransition("document is REVERSED but no reversal transaction exists")
+            return {
+                "reversal_transaction_id": str(existing["id"]),
+                "ledger_sequence": int(existing["ledger_sequence"]),
+                "replayed": True,
+            }
         if header["posted_transaction_id"] is None:
             raise InvalidStateTransition("document has not been posted")
+        if status and status != "POSTED":
+            raise InvalidStateTransition(f"document is {status}; only POSTED documents can be reversed")
         reversal = await self.ledger.reverse(
             header["posted_transaction_id"], reason=reason, idempotency_key=idempotency_key
         )
         await self._exec(
-            f"UPDATE inventory_ledger.{table} SET status = 'REVERSED', updated_at = now(), version = version + 1 WHERE tenant_id = :tenant_id AND id = :id",
+            f"UPDATE inventory_ledger.{table} SET status = 'REVERSED', updated_at = now(), version = version + 1 "
+            "WHERE tenant_id = :tenant_id AND id = :id AND status = 'POSTED'",
             id=document_uuid,
         )
-        return {"reversal_transaction_id": reversal["transaction_id"], "ledger_sequence": reversal["ledger_sequence"]}
+        return {
+            "reversal_transaction_id": reversal["transaction_id"],
+            "ledger_sequence": reversal["ledger_sequence"],
+            "replayed": False,
+        }
 
     # -- worksheets ---------------------------------------------------------------------------
     async def _validated_worksheet_lines(
@@ -1289,6 +1335,12 @@ class LedgerDocuments:
                     "unit_cost": quantize(line["unit_cost"]) if line.get("unit_cost") is not None else None,
                 }
             )
+            if validated[-1]["new_qty"] < 0:
+                # BUG-036: worksheet new quantity cannot be negative (DB check would surface as 500).
+                raise ValidationFailed(
+                    f"line {index}: new_qty must be >= 0",
+                    details={"line_number": index, "field": "new_qty"},
+                )
         return validated
 
     async def _insert_validated_worksheet_line(
@@ -1851,6 +1903,13 @@ class LedgerDocuments:
                 "warnings": [],
                 "replayed": True,
             }
+        if header["status"] not in {"DRAFT", "PENDING_APPROVAL", "APPROVED"}:
+            # BUG-036 / G2-W05-0005: a VOID/CANCELLED transfer can never be posted; guard explicitly
+            # so the documented INVALID_STATE_TRANSITION is returned rather than the DB trigger error.
+            raise InvalidStateTransition(
+                f"transfer is {header['status']} and cannot be posted",
+                details={"transfer_id": str(document_uuid), "status": header["status"]},
+            )
         lines = await self._doc_lines("inventory_transfer_line", "inventory_transfer_id", document_uuid)
         status_id = await self._default_status_id()
         movements = []
@@ -2985,6 +3044,15 @@ class LedgerDocuments:
     async def post_return(self, payload: Mapping[str, Any], *, idempotency_key: str) -> dict[str, Any]:
         lines = payload.get("lines") or []
         status_id = await self._default_status_id()
+        # BUG-025: T-13 is a positive return receipt; reject zero/negative quantities before posting
+        # so a negative return can never write stock out as a "return".
+        for index, line in enumerate(lines, start=1):
+            line_qty = quantize(line.get("qty"))
+            if line_qty <= 0:
+                raise ValidationFailed(
+                    f"line {index}: return qty must be > 0",
+                    details={"line_number": index, "field": "qty"},
+                )
         movements = [
             {
                 "item_id": _as_uuid(line.get("item_id"), field="item_id"),

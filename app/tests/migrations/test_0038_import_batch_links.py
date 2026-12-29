@@ -66,7 +66,7 @@ def test_0038_revises_0037_and_is_registered_head() -> None:
     assert result.ok, result.errors
     position = result.revisions.index(HEAD_REVISION)
     assert position > 0 and result.revisions[position - 1] == PRIOR_REVISION
-    assert result.revisions[-7:] == [HEAD_REVISION, "0039_serial_projection_writers", "0040_phase3_closure", "0041_group_average_consolidation", "0042_source_document_registry", "0043_partition_defaults", "0044_reporting_completeness"]  # 0038 precedes 0039/0040/0041/0042/0043/0044
+    assert result.revisions[-8:] == [HEAD_REVISION, "0039_serial_projection_writers", "0040_phase3_closure", "0041_group_average_consolidation", "0042_source_document_registry", "0043_partition_defaults", "0044_reporting_completeness", "0045_defaults_approval_rounds"]  # 0038 precedes 0039..0045
 
     manifest = json.loads((REPO_ROOT / "design" / "feature-sets.json").read_text(encoding="utf-8"))
     registered = [entry for fs in manifest["feature_sets"] for entry in fs.get("migrations", [])]
@@ -502,4 +502,3 @@ async def test_dirty_0037_transaction_import_batch_orphan_preflight() -> None:
             await drop_temp_db(db_name)
         except Exception:  # pragma: no cover - defensive cleanup
             pass
-

@@ -1572,17 +1572,36 @@ class ItemMasterService:
         qty = Decimal(str(data.get("qty", 1)))
         if qty <= 0:
             raise KitMemberInvalid("qty must be > 0")
+        # BUG-042: uom_id is NOT NULL in the DB and required by the contract; validate explicitly so
+        # an omitted/unknown UoM is a clear 422 (never a mis-mapped "member already exists").
+        raw_uom = data.get("uom_id")
+        if raw_uom in (None, ""):
+            raise KitMemberInvalid("uom_id is required for kit members")
+        try:
+            uom_uuid = uuid.UUID(str(raw_uom))
+        except (TypeError, ValueError) as exc:
+            raise KitMemberInvalid("uom_id must be a valid UUID") from exc
+        uom_row = await self._one(
+            "SELECT id FROM item_master.uom WHERE tenant_id = :tenant_id AND id = :id", id=uom_uuid
+        )
+        if uom_row is None:
+            raise KitMemberInvalid("kit member uom not found")
         try:
             await self._exec(
                 "INSERT INTO item_master.kit_group_member (id, tenant_id, parent_item_id, member_item_id, qty, uom_id, is_optional, sort_order, member_type, created_at, updated_at, version) "
                 "VALUES (:id, :tenant_id, :parent, :member, :qty, :uom, :optional, :sort_order, :member_type, now(), now(), 1)",
                 id=uuid.uuid4(), parent=parent_uuid, member=member_uuid, qty=qty,
-                uom=uuid.UUID(str(data["uom_id"])) if data.get("uom_id") else None,
+                uom=uom_uuid,
                 optional=bool(data.get("is_optional", False)), sort_order=int(data.get("sort_order", 100)),
                 member_type="GROUP_MEMBER" if parent["code"] == "GROUP" else "KIT_COMPONENT",
             )
         except IntegrityError as exc:
-            raise KitMemberInvalid("member already exists in this kit/group") from exc
+            sqlstate = getattr(getattr(exc, "orig", None), "sqlstate", None) or getattr(
+                getattr(exc, "orig", None), "pgcode", None
+            )
+            if sqlstate == "23505":
+                raise KitMemberInvalid("member already exists in this kit/group") from exc
+            raise KitMemberInvalid("kit member violates a data constraint") from exc
         await self._emit("item.updated", item_id=parent_uuid, payload={"item_id": str(parent_uuid), "changed_fields": ["kit_members"], "version": 1, "is_active": True})
         return await self.list_kit_members(parent_uuid)
 
@@ -1593,6 +1612,18 @@ class ItemMasterService:
         values = {key: data[key] for key in ("qty", "uom_id", "is_optional", "sort_order") if key in data}
         if "qty" in values and Decimal(str(values["qty"])) <= 0:
             raise KitMemberInvalid("qty must be > 0")
+        if "uom_id" in values:
+            if values["uom_id"] in (None, ""):
+                raise KitMemberInvalid("uom_id is required for kit members")
+            try:
+                uom_uuid = uuid.UUID(str(values["uom_id"]))
+            except (TypeError, ValueError) as exc:
+                raise KitMemberInvalid("uom_id must be a valid UUID") from exc
+            if await self._one(
+                "SELECT id FROM item_master.uom WHERE tenant_id = :tenant_id AND id = :id", id=uom_uuid
+            ) is None:
+                raise KitMemberInvalid("kit member uom not found")
+            values["uom_id"] = uom_uuid
         if values:
             await self._exec(
                 "UPDATE item_master.kit_group_member SET " + ", ".join(f"{key} = :{key}" for key in values) + ", updated_at = now(), version = version + 1 "

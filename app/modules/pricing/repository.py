@@ -112,6 +112,8 @@ class PricingRepository:
         resource_id: str | UUID | None,
         diff: Mapping[str, Any] | None = None,
     ) -> None:
+        from app.core.context import audit_correlation
+
         event_id = uuid.uuid4()
         table = platform_models.metadata.tables["platform.audit_event"]
         await self.session.execute(
@@ -126,6 +128,7 @@ class PricingRepository:
                 resource_id=str(resource_id) if resource_id is not None else None,
                 diff=dict(diff or {}),
                 source="API",
+                **audit_correlation(),
                 occurred_at=_now(),
             )
         )
@@ -248,17 +251,34 @@ class PricingRepository:
         base = result.scalar_one_or_none()
         return str(base or "USD")
 
+    async def currency_exists(self, code: str) -> bool:
+        """Whether a currency code exists in the platform currency reference table (BUG-028)."""
+        table = platform_models.metadata.tables["platform.currency"]
+        result = await self.session.execute(select(table.c.code).where(table.c.code == str(code).upper()))
+        return result.scalar_one_or_none() is not None
+
     async def setting(self, tenant_id: str | UUID, key: str, default: Any = None) -> Any:
+        from app.core.tenant_settings import coerce_setting_value
+
         table = platform_models.metadata.tables["platform.tenant_setting"]
         result = await self.session.execute(
-            select(table.c.value).where(
+            select(table.c.value, table.c.value_type).where(
                 table.c.tenant_id == _as_uuid(tenant_id),
                 table.c.namespace == "pricing",
                 table.c.key == key,
             )
         )
-        value = result.scalar_one_or_none()
-        return value if value is not None else default
+        row = result.mappings().first()
+        if row is None:
+            return default
+        value = row["value"]
+        if value is None:
+            return default
+        if isinstance(default, bool):
+            # F4: legacy/string-encoded BOOL rows (e.g. JSON string "false") must not be truthy.
+            coerced = coerce_setting_value(value, "boolean", default)
+            return default if coerced is None else coerced
+        return coerce_setting_value(value, row.get("value_type"), default)
 
     async def ensure_default_level(self, tenant_id: str | UUID) -> dict[str, Any]:
         """Lazily ensure the tenant has a default price level (seed gap: DATA-MODEL §21.2)."""

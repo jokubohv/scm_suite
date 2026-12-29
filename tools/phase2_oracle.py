@@ -51,7 +51,7 @@ from typing import Any
 import asyncpg
 
 SCHEMA_VERSION = "phase2-head-catalog/2"
-EXPECTED_HEAD = "0044_reporting_completeness"
+EXPECTED_HEAD = "0045_defaults_approval_rounds"
 
 #: Fixed-window parents: parent -> (partition-key cast, first required month, last required month).
 FIXED_PARENT_WINDOWS: dict[str, tuple[str, tuple[int, int], tuple[int, int]]] = {

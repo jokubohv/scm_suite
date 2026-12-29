@@ -46,6 +46,21 @@ async def _seed_balance(db_session, tenant_id, qty: str = "5") -> None:
     )
 
 
+async def _disable_hold_approval(db_session, tenant_id) -> None:
+    """These invariants exercise the T-30 posting mechanics directly; disable the FS-00 gate.
+
+    Approval enforcement for holds (BUG-024) is covered by the quality API/integration suite.
+    """
+
+    await db_session.execute(
+        text(
+            "UPDATE platform.tenant_setting SET value = 'false'::jsonb "
+            "WHERE tenant_id = :t AND namespace = 'inventory' AND key = 'quality.hold_requires_approval'"
+        ),
+        {"t": tenant_id},
+    )
+
+
 async def _failed_inspection(db_session, service: QualityService, tenant_id):
     spec = await service.create_spec(
         tenant_id=tenant_id,
@@ -103,6 +118,7 @@ async def test_hold_moves_quantity_to_non_committable_status_via_t30(db_session)
     tenant_id = uuid4()
     service = QualityService(db_session)
     await seed_tenant(db_session, tenant_id, tenant_id.hex[:6].upper())
+    await _disable_hold_approval(db_session, tenant_id)
     await _seed_balance(db_session, tenant_id)
     inspection = await _failed_inspection(db_session, service, tenant_id)
     assert inspection["status"] == "FAILED"
@@ -193,6 +209,7 @@ async def test_hold_release_restores_available_status(db_session) -> None:
     tenant_id = uuid4()
     service = QualityService(db_session)
     await seed_tenant(db_session, tenant_id, tenant_id.hex[:6].upper())
+    await _disable_hold_approval(db_session, tenant_id)
     await _seed_balance(db_session, tenant_id)
     inspection = await _failed_inspection(db_session, service, tenant_id)
     positions = [

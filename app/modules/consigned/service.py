@@ -187,11 +187,16 @@ class ConsignedService:
         actor_id: Any = None,
     ) -> None:
         event_id = uuid.uuid4()
+        from app.core.context import audit_correlation
+
+        correlation = audit_correlation()
         await self._exec(
             """
             INSERT INTO platform.audit_event
-                (id, tenant_id, event_id, actor_type, actor_id, action, resource_type, resource_id, diff, source, occurred_at)
-            VALUES (:id, :tenant_id, :event_id, 'USER', :actor, :action, :resource_type, :resource_id, CAST(:diff AS jsonb), 'API', now())
+                (id, tenant_id, event_id, actor_type, actor_id, action, resource_type, resource_id, diff, source,
+                 request_id, trace_id, occurred_at)
+            VALUES (:id, :tenant_id, :event_id, 'USER', :actor, :action, :resource_type, :resource_id,
+                    CAST(:diff AS jsonb), 'API', :request_id, :trace_id, now())
             """,
             id=event_id,
             event_id=event_id,
@@ -200,6 +205,8 @@ class ConsignedService:
             resource_type=resource_type,
             resource_id=str(resource_id),
             diff=json.dumps(_jsonable(dict(diff or {}))),
+            request_id=correlation["request_id"],
+            trace_id=correlation["trace_id"],
         )
 
     async def _emit(self, event_type: str, aggregate_type: str, aggregate_id: Any, payload: Mapping[str, Any]) -> None:

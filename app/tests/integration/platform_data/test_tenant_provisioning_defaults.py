@@ -54,7 +54,14 @@ async def _counts(db_session, tenant_id: UUID) -> dict[str, int]:
     settings = await db_session.scalar(select(func.count()).select_from(p.tenant_settings).where(p.tenant_settings.c.tenant_id == tenant_id))
     flags = await db_session.scalar(select(func.count()).select_from(p.feature_flag).where(p.feature_flag.c.tenant_id == tenant_id))
     approvals = await db_session.scalar(select(func.count()).select_from(p.approval_definition).where(p.approval_definition.c.tenant_id == tenant_id))
-    return {"sequences": int(sequences), "settings": int(settings), "flags": int(flags), "approval_definitions": int(approvals)}
+    jobs = await db_session.scalar(select(func.count()).select_from(p.job_definition).where(p.job_definition.c.tenant_id == tenant_id))
+    return {
+        "sequences": int(sequences),
+        "settings": int(settings),
+        "flags": int(flags),
+        "approval_definitions": int(approvals),
+        "job_definitions": int(jobs),
+    }
 
 
 async def test_fresh_tenant_clones_all_defaults_and_replay_is_idempotent(db_session) -> None:
@@ -64,7 +71,9 @@ async def test_fresh_tenant_clones_all_defaults_and_replay_is_idempotent(db_sess
     assert await _counts(db_session, tenant_id) == expected_default_counts()
 
     replay = await provision_tenant_defaults(db_session, tenant_id)
-    assert replay == {"sequences": 0, "settings": 0, "flags": 0, "approval_definitions": 0}
+    assert replay == {
+        "sequences": 0, "settings": 0, "flags": 0, "approval_definitions": 0, "job_definitions": 0,
+    }
     assert await _counts(db_session, tenant_id) == expected_default_counts()
 
     flags = (await db_session.execute(select(p.feature_flag.c.is_enabled).where(p.feature_flag.c.tenant_id == tenant_id))).scalars().all()
@@ -82,6 +91,26 @@ async def test_fresh_tenant_clones_all_defaults_and_replay_is_idempotent(db_sess
     )).all())
     assert ("inventory", "counts.tolerance_qty") in setting_keys
     assert ("manufacturing", "bom.max_depth") in setting_keys
+    # BUG-028: pricing base-currency fallback default must be seeded.
+    assert ("pricing", "allow_base_currency_fallback") in setting_keys
+    fallback = (await db_session.execute(
+        select(p.tenant_settings.c.value, p.tenant_settings.c.value_type).where(
+            p.tenant_settings.c.tenant_id == tenant_id,
+            p.tenant_settings.c.namespace == "pricing",
+            p.tenant_settings.c.key == "allow_base_currency_fallback",
+        )
+    )).one()
+    assert fallback[0] is False and str(fallback[1]).upper() == "BOOL"
+    # BUG-024 / BUG-026: default hold + warranty override approval definitions are provisioned.
+    doc_types = set((await db_session.execute(
+        select(p.approval_definition.c.document_type).where(p.approval_definition.c.tenant_id == tenant_id)
+    )).scalars().all())
+    assert {"INVENTORY_COUNT", "INVENTORY_WORKSHEET", "QUALITY_HOLD", "WARRANTY_CLAIM_OVERRIDE"} <= doc_types
+    # BUG-003: the SYSTEM-seeded job catalogue is cloned per tenant (e.g. reporting/ledger jobs).
+    job_names = set((await db_session.execute(
+        select(p.job_definition.c.name).where(p.job_definition.c.tenant_id == tenant_id)
+    )).scalars().all())
+    assert {"reporting.refresh_views", "ledger.reconcile_balances"} <= job_names
     sequence_types = set((await db_session.execute(
         select(p.number_sequence.c.doc_type).where(p.number_sequence.c.tenant_id == tenant_id)
     )).scalars().all())
@@ -114,6 +143,8 @@ async def test_backfill_existing_tenant_and_isolation(db_session) -> None:
     other_tenant = await _seed_tenant(db_session, f"OTHER-{uuid4().hex[:6]}")
     counts = await backfill_tenant_defaults(db_session, existing_tenant)
     assert counts == expected_default_counts()
-    assert await _counts(db_session, other_tenant) == {"sequences": 0, "settings": 0, "flags": 0, "approval_definitions": 0}
+    assert await _counts(db_session, other_tenant) == {
+        "sequences": 0, "settings": 0, "flags": 0, "approval_definitions": 0, "job_definitions": 0,
+    }
     replay = await backfill_tenant_defaults(db_session, existing_tenant)
     assert all(value == 0 for value in replay.values())

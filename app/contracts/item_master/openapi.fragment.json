@@ -55387,20 +55387,14 @@
                     "title": "Sort Order"
                   },
                   "uom_id": {
-                    "anyOf": [
-                      {
-                        "format": "uuid",
-                        "type": "string"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
-                    "title": "Uom Id"
+                    "format": "uuid",
+                    "title": "Uom Id",
+                    "type": "string"
                   }
                 },
                 "required": [
-                  "member_item_id"
+                  "member_item_id",
+                  "uom_id"
                 ],
                 "title": "ItemKitMemberCreate",
                 "type": "object"
@@ -115575,6 +115569,7 @@
                   "base_uom": {
                     "anyOf": [
                       {
+                        "description": "Nested UoM definition inside ``POST /uom-types`` (BUG-037: no parent ``uom_type_id``).",
                         "properties": {
                           "code": {
                             "title": "Code",
@@ -115627,18 +115622,12 @@
                               }
                             ],
                             "title": "Rounding Precision"
-                          },
-                          "uom_type_id": {
-                            "format": "uuid",
-                            "title": "Uom Type Id",
-                            "type": "string"
                           }
                         },
                         "required": [
-                          "uom_type_id",
                           "code"
                         ],
-                        "title": "UomCreate",
+                        "title": "UomTypeUnitCreate",
                         "type": "object"
                       },
                       {
@@ -115663,6 +115652,7 @@
                   },
                   "units": {
                     "items": {
+                      "description": "Nested UoM definition inside ``POST /uom-types`` (BUG-037: no parent ``uom_type_id``).",
                       "properties": {
                         "code": {
                           "title": "Code",
@@ -115715,18 +115705,12 @@
                             }
                           ],
                           "title": "Rounding Precision"
-                        },
-                        "uom_type_id": {
-                          "format": "uuid",
-                          "title": "Uom Type Id",
-                          "type": "string"
                         }
                       },
                       "required": [
-                        "uom_type_id",
                         "code"
                       ],
-                      "title": "UomCreate",
+                      "title": "UomTypeUnitCreate",
                       "type": "object"
                     },
                     "title": "Units",

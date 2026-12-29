@@ -9,9 +9,12 @@ Surface (FS-00 §6 rows + task-44):
   Scope ``platform.attachment.manage``. ``POST`` is idempotent (``Idempotency-Key`` required).
 * **document links** — create/list/detail/delete ``platform.document_link`` provenance edges. Creation is
   idempotent by natural key; deletion is **guarded**: the table is append-only (``DM-PLAT-02``), so the
-  DELETE endpoint audits the refused attempt and returns ``409 DOCUMENT_LINK_APPEND_ONLY`` without
-  touching the row. Scope ``platform.documentlink.read`` (the catalogue has no ``documentlink.manage``;
-  all link operations are platform-admin read/manage verbs under the one catalogued scope).
+  DELETE endpoint audits the refused attempt (in an independent committed transaction) and returns
+  ``409 DOCUMENT_LINK_APPEND_ONLY`` without touching the row. Reads use ``platform.documentlink.read``
+  (held by every role template incl. Read-Only Analyst). **Writes** (POST/DELETE) require the
+  tenant-admin scope ``platform.admin`` (BUG-029): appending provenance edges is a mutation, so the
+  read-only template must not be able to write. Both canonical and ``/admin`` alias routes apply the
+  same scopes.
 * **finance journal intents** — read-only ``GET /api/v1/finance/journal-intents`` (+ detail). **D2
   boundary:** intents are written only by the posting engine inside a posting transaction; this router
   never inserts, updates or deletes an intent (no GL mutation; status transitions belong to the
@@ -64,6 +67,7 @@ router = APIRouter(prefix="/api/v1", responses=PROBLEM_RESPONSES, tags=["platfor
 # Capability scopes — all catalogued in design/permissions.json (never invent a scope string).
 ATTACHMENT_MANAGE = "platform.attachment.manage"
 DOCUMENTLINK_READ = "platform.documentlink.read"
+DOCUMENTLINK_WRITE = "platform.admin"  # BUG-029: writes are tenant-admin only; never in readonly
 FINANCE_READ = "platform.finance.read"
 REFERENCE_READ = "platform.reference.read"
 
@@ -76,13 +80,13 @@ ROUTE_SCOPES: dict[tuple[str, str], str] = {
     ("POST", "/api/v1/admin/attachments"): ATTACHMENT_MANAGE,
     ("GET", "/api/v1/admin/attachments"): ATTACHMENT_MANAGE,
     ("DELETE", "/api/v1/admin/attachments/{attachment_id}"): ATTACHMENT_MANAGE,
-    ("POST", "/api/v1/document-links"): DOCUMENTLINK_READ,
+    ("POST", "/api/v1/document-links"): DOCUMENTLINK_WRITE,
     ("GET", "/api/v1/document-links"): DOCUMENTLINK_READ,
     ("GET", "/api/v1/document-links/{link_id}"): DOCUMENTLINK_READ,
-    ("DELETE", "/api/v1/document-links/{link_id}"): DOCUMENTLINK_READ,
-    ("POST", "/api/v1/admin/document-links"): DOCUMENTLINK_READ,
+    ("DELETE", "/api/v1/document-links/{link_id}"): DOCUMENTLINK_WRITE,
+    ("POST", "/api/v1/admin/document-links"): DOCUMENTLINK_WRITE,
     ("GET", "/api/v1/admin/document-links"): DOCUMENTLINK_READ,
-    ("DELETE", "/api/v1/admin/document-links/{link_id}"): DOCUMENTLINK_READ,
+    ("DELETE", "/api/v1/admin/document-links/{link_id}"): DOCUMENTLINK_WRITE,
     ("GET", "/api/v1/finance/journal-intents"): FINANCE_READ,
     ("GET", "/api/v1/finance/journal-intents/{intent_id}"): FINANCE_READ,
     ("GET", "/api/v1/finance/journal-intents/{id}"): FINANCE_READ,
@@ -108,6 +112,7 @@ RepoDep = Annotated[ArtifactsRepository, Depends(_repo)]
 # Route-level scope markers (the actor principal itself is injected separately for tenant/actor ids).
 AttachmentManager = Annotated[object, Depends(require_scope(ATTACHMENT_MANAGE))]
 DocumentLinkReader = Annotated[object, Depends(require_scope(DOCUMENTLINK_READ))]
+DocumentLinkWriter = Annotated[object, Depends(require_scope(DOCUMENTLINK_WRITE))]
 FinanceReader = Annotated[object, Depends(require_scope(FINANCE_READ))]
 ReferenceReader = Annotated[object, Depends(require_scope(REFERENCE_READ))]
 
@@ -288,20 +293,20 @@ async def delete_attachment(
 @router.post(
     "/document-links", response_model=PlatformObject,
     status_code=201,
-    dependencies=[Depends(require_scope(DOCUMENTLINK_READ))],
+    dependencies=[Depends(require_scope(DOCUMENTLINK_WRITE))],
 )
 @router.post(
     "/admin/document-links", response_model=PlatformObject,
     status_code=201,
     include_in_schema=False,
-    dependencies=[Depends(require_scope(DOCUMENTLINK_READ))],
+    dependencies=[Depends(require_scope(DOCUMENTLINK_WRITE))],
 )
 async def create_document_link(
     payload: DocumentLinkCreate,
     repo: RepoDep,
     principal: PrincipalDep,
     response: Response,
-    _: DocumentLinkReader,
+    _: DocumentLinkWriter,
 ) -> dict[str, Any]:
     """Create a provenance link; duplicate natural keys return the existing row (idempotent)."""
     try:
@@ -370,17 +375,17 @@ async def get_document_link(
     return {"link": serialize_document_link(row)}
 
 
-@router.delete("/document-links/{link_id}", response_model=PlatformObject, response_model_exclude_none=True, dependencies=[Depends(require_scope(DOCUMENTLINK_READ))])
+@router.delete("/document-links/{link_id}", response_model=PlatformObject, response_model_exclude_none=True, dependencies=[Depends(require_scope(DOCUMENTLINK_WRITE))])
 @router.delete(
     "/admin/document-links/{link_id}", response_model=PlatformObject,
     include_in_schema=False,
-    dependencies=[Depends(require_scope(DOCUMENTLINK_READ))],
+    dependencies=[Depends(require_scope(DOCUMENTLINK_WRITE))],
 )
 async def delete_document_link(
     link_id: UUID,
     repo: RepoDep,
     principal: PrincipalDep,
-    _: DocumentLinkReader,
+    _: DocumentLinkWriter,
 ) -> dict[str, Any]:
     """Guarded delete: document_link is append-only (DM-PLAT-02); the attempt is audited + refused."""
     try:

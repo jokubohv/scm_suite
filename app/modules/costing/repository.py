@@ -905,6 +905,8 @@ class CostingRepository:
         effective_date: date,
         fiscal_period_id: str | None = None,
         period_shifted: bool = False,
+        reversal_of_transaction_id: str | None = None,
+        reversal_of_line_id: str | None = None,
     ) -> dict[str, Any]:
         """Persist one valuation result inside the caller's transaction (FS-04 step 13).
 
@@ -1014,6 +1016,93 @@ class CostingRepository:
             )
             entries.append(row)
             entry_seq += 1
+
+        # 3b. Standard purchase-price variance (FS-05 §5.4 / T-01): every PPV VARIANCE cost entry
+        # persists a cost_variance fact (OPEN on receipt). A reversal (T-02) reverses the VARIANCE
+        # cost entry and CLOSES the original OPEN fact rather than creating a second fact, mirroring
+        # the landed-cost absorption-variance reversal convention.
+        variance_entries = [
+            (index, draft)
+            for index, draft in enumerate(result.cost_entries)
+            if draft.movement_type == "VARIANCE"
+            and draft.variance_type == "PURCHASE_PRICE"
+            and draft.value_delta != 0
+        ]
+        if variance_entries:
+            account_ref = next(
+                (intent.account_ref for intent in result.gl_intents if intent.posting_rule_id == "BILLVAR"),
+                "PURCHASE_PRICE",
+            )
+            for index, draft in variance_entries:
+                if reversal_of_transaction_id is None:
+                    await self._insert(
+                        t.cost_variance,
+                        {
+                            "variance_type": "PURCHASE_PRICE",
+                            "item_id": UUID(str(item_cost_row["item_id"])),
+                            "inventory_transaction_id": UUID(str(transaction_id)) if transaction_id else None,
+                            "inventory_transaction_line_id": (
+                                UUID(str(inventory_transaction_line_id)) if inventory_transaction_line_id else None
+                            ),
+                            "amount_base": draft.value_delta,
+                            "account_ref": account_ref,
+                            "fiscal_period_id": UUID(str(fiscal_period_id)) if fiscal_period_id else None,
+                            "status": "OPEN",
+                            "detail": {
+                                "status": "OPEN",
+                                "posting_type": "T-01",
+                                "source": "STANDARD_RECEIPT_PPV",
+                                "variance_unit_cost": format(draft.unit_cost, "f"),
+                                "variance_amount": format(draft.value_delta, "f"),
+                            },
+                        },
+                    )
+                    continue
+                conditions = [
+                    t.cost_variance.c.tenant_id == self.tenant_id,
+                    t.cost_variance.c.variance_type == "PURCHASE_PRICE",
+                    t.cost_variance.c.status == "OPEN",
+                ]
+                if reversal_of_line_id:
+                    conditions.append(
+                        t.cost_variance.c.inventory_transaction_line_id == UUID(str(reversal_of_line_id))
+                    )
+                else:
+                    conditions.append(
+                        t.cost_variance.c.inventory_transaction_id == UUID(str(reversal_of_transaction_id))
+                    )
+                original_rows = (
+                    await self.session.execute(select(t.cost_variance).where(*conditions))
+                ).mappings().all()
+                detail_patch = {
+                    "status": "CLOSED",
+                    "processed_at": datetime.now(UTC).isoformat(),
+                    "reversal_transaction_id": str(transaction_id) if transaction_id else None,
+                    "reversal_cost_entry_id": str(entries[index]["id"]),
+                    "reversal_amount": format(draft.value_delta, "f"),
+                }
+                if not original_rows:
+                    await self._insert(
+                        t.cost_variance,
+                        {
+                            "variance_type": "PURCHASE_PRICE",
+                            "item_id": UUID(str(item_cost_row["item_id"])),
+                            "inventory_transaction_id": UUID(str(transaction_id)) if transaction_id else None,
+                            "inventory_transaction_line_id": (
+                                UUID(str(inventory_transaction_line_id)) if inventory_transaction_line_id else None
+                            ),
+                            "amount_base": draft.value_delta,
+                            "account_ref": account_ref,
+                            "fiscal_period_id": UUID(str(fiscal_period_id)) if fiscal_period_id else None,
+                            "status": "CLOSED",
+                            "detail": detail_patch,
+                        },
+                    )
+                    continue
+                for original in original_rows:
+                    detail = dict(original.get("detail") or {})
+                    detail.update(detail_patch)
+                    await self._update(t.cost_variance, original["id"], {"status": "CLOSED", "detail": detail})
 
         # 4. Append the layer consumption trail (never update/delete), one row per CONSUME action,
         #    linked to the aggregate outbound cost entry. ``consumption_seq`` is the next per-layer
