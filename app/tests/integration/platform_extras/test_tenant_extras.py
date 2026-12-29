@@ -87,8 +87,10 @@ async def test_offboard_guards_and_validation(extras_client, db_session, princip
     platform_admin = principal(SYSTEM_ID, scopes=PLATFORM_ADMIN_SCOPES)
     principal_holder.set(platform_admin)
     path = f"/api/v1/platform/tenants/{tenant_id}/offboard"
-    missing_key = await extras_client.post(path, json={"reason": "contract ended", "export": True})
-    assert missing_key.status_code == 422
+    missing_key = await extras_client.post(
+        path, json={"reason": "contract ended", "export": True}, headers={"X-Test-Omit-Idempotency-Key": "1"}
+    )
+    assert missing_key.status_code == 400
     assert missing_key.json()["code"] == "IDEMPOTENCY_KEY_REQUIRED"
     too_short = await extras_client.post(
         path, json={"reason": "x", "export": True}, headers={"Idempotency-Key": "bad-reason"}
@@ -130,6 +132,14 @@ async def test_bootstrap_admin_invitation_without_plaintext_token(operator_clien
     )
     assert denied.status_code == 401
     assert denied.json()["code"] == "SUPER_ADMIN_TOKEN_INVALID"
+    missing_key = await operator_client.post(
+        path,
+        json={"email": "New.Admin@Boot.Example"},
+        headers={"X-Test-Omit-Idempotency-Key": "1"},
+    )
+    assert missing_key.status_code == 400, missing_key.text
+    assert missing_key.headers["content-type"].startswith("application/problem+json")
+    assert missing_key.json()["code"] == "IDEMPOTENCY_KEY_REQUIRED"
     headers = {"Idempotency-Key": "bootstrap-1"}
     response = await operator_client.post(path, json={"email": "New.Admin@Boot.Example"}, headers=headers)
     assert response.status_code == 200, response.text

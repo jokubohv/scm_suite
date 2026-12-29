@@ -31,7 +31,7 @@ echo "deploy: applying migrations"
 compose run --rm --no-TTY migrate </dev/null
 echo "deploy: applying existing-db role grants"
 compose exec -T postgres sh -c \
-  'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "ALTER ROLE platform_auth BYPASSRLS; GRANT USAGE ON SCHEMA platform TO platform_auth; GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA platform TO platform_auth; GRANT DELETE ON item_master.item_related, item_master.kit_group_member TO platform_app;"'
+  'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "ALTER ROLE platform_auth BYPASSRLS; GRANT USAGE ON SCHEMA platform TO platform_auth; GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA platform TO platform_auth; GRANT DELETE ON item_master.item_related, item_master.kit_group_member TO platform_app; GRANT SELECT, INSERT, UPDATE, DELETE ON platform.idempotency_key TO platform_app; REVOKE UPDATE, DELETE ON TABLE platform.audit_event, platform.outbox_event, platform.finance_journal_intent, platform.approval_action, platform.document_link FROM platform_auth;"'
 echo "deploy: applying existing-db RLS/flag backfills"
 compose exec -T postgres sh -c \
   'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f -' < deployment/backfill-existing-db.sql

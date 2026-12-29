@@ -229,7 +229,7 @@ inventory_count_line = mk(
         UniqueConstraint("tenant_id", "inventory_count_id", "line_number", name="uq_inventory_count_line_number"),
         CheckConstraint(f"count_status IN {LINE_STATUSES!r}".replace("'", "'"), name="ck_inventory_count_line_status"),
         CheckConstraint("counted_qty IS NULL OR counted_qty >= 0", name="ck_inventory_count_line_counted"),
-        CheckConstraint("snapshot_qty = snapshot_qty", name="ck_inventory_count_line_snapshot"),
+        CheckConstraint("snapshot_qty >= 0", name="ck_inventory_count_line_snapshot"),
         CheckConstraint(f"ownership IN {OWNERSHIPS!r}".replace("'", "'"), name="ck_inventory_count_line_ownership"),
         CheckConstraint("serial_id IS NULL OR (counted_qty IS NULL OR counted_qty <= 1)", name="ck_inventory_count_line_serial_qty"),
         CheckConstraint("line_number > 0", name="ck_inventory_count_line_number_positive"),
@@ -243,6 +243,8 @@ inventory_count_line = mk(
         _fk("location_id", "traceability", "location"),
         _fk("bin_id", "traceability", "bin", nullable=True),
         _fk("inventory_status_id", "traceability", "inventory_status"),
+        _fk("lot_id", "traceability", "lot", nullable=True),
+        _fk("serial_id", "traceability", "serial_number", nullable=True),
     ],
     indexes=[("count_status", "inventory_count_id", "count_status"), ("item_location", "item_id", "location_id")],
 )
@@ -260,6 +262,8 @@ inventory_count_snapshot = Table(
     Column("serial_id", UUID_T, nullable=True),
     Column("inventory_status_id", UUID_T, nullable=False),
     Column("ownership", Text, nullable=False, server_default=text("'OWNED'")),
+    Column("uom_id", UUID_T, nullable=True),
+    Column("qty_class", Text, nullable=True, server_default=text("'ON_HAND'")),
     Column("snapshot_qty", QTY, nullable=False),
     Column("snapshot_value_base", MONEY, nullable=False, server_default=text("0")),
     Column("snapshot_ledger_sequence", Integer, nullable=True),
@@ -274,6 +278,7 @@ inventory_count_snapshot = Table(
         name="uq_inventory_count_snapshot_position", postgresql_nulls_not_distinct=True,
     ),
     CheckConstraint(f"ownership IN {OWNERSHIPS!r}".replace("'", "'"), name="ck_inventory_count_snapshot_ownership"),
+    CheckConstraint("qty_class = 'ON_HAND'", name="ck_snapshot_qty_class"),
     _tenant_fk("inventory_count_snapshot"),
     ForeignKeyConstraint(
         ["tenant_id", "inventory_count_id"],
@@ -288,6 +293,10 @@ inventory_count_snapshot = Table(
     _fk("item_id", "item_master", "item"),
     _fk("location_id", "traceability", "location"),
     _fk("inventory_status_id", "traceability", "inventory_status"),
+    _fk("bin_id", "traceability", "bin", nullable=True),
+    _fk("lot_id", "traceability", "lot", nullable=True),
+    _fk("serial_id", "traceability", "serial_number", nullable=True),
+    _fk("uom_id", "item_master", "uom", nullable=True),
 )
 Index("ix_inventory_count_snapshot_count", inventory_count_snapshot.c.tenant_id, inventory_count_snapshot.c.inventory_count_id)
 Index("ix_inventory_count_snapshot_item", inventory_count_snapshot.c.tenant_id, inventory_count_snapshot.c.item_id)

@@ -18,7 +18,7 @@ async def test_posting_port_persists_costing_entries(db_session) -> None:
     port = PostingPort(db_session, world["tenant_id"])
     result = await port.post_receipt(
         transaction_date="2026-10-23",
-        source_doc_type="PURCHASE_RECEIPT",
+        source_doc_type="ITEM_RECEIPT",
         source_doc_id=None,
         idempotency_key="costing-adapter-1",
         movements=[{

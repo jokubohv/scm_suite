@@ -15,6 +15,20 @@ class ValidationFailed(ProcurementError):
     http_status = 422
 
 
+class PreconditionInvalid(ValidationFailed):
+    """Malformed or contradictory ``If-Match``/body-version precondition (FS-08 PATCH writes)."""
+
+    code = "PRECONDITION_INVALID"
+    http_status = 422
+
+
+class StaleVersion(ProcurementError):
+    """Optimistic-concurrency mismatch: the row version no longer matches ``If-Match``."""
+
+    code = "STALE_VERSION"
+    http_status = 412
+
+
 class NotFound(ProcurementError):
     code = "NOT_FOUND"
     http_status = 404
@@ -75,7 +89,9 @@ __all__ = [
     "ItemNotPurchasable",
     "MatchException",
     "NotFound",
+    "PreconditionInvalid",
     "ProcurementError",
     "QuantityExceedsOrder",
+    "StaleVersion",
     "ValidationFailed",
 ]

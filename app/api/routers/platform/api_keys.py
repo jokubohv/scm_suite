@@ -21,6 +21,7 @@ from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, Field
 
 from app.api.deps import DbDep, PrincipalDep, SettingsDep, require_scope, scope_registry
+from app.api.idempotency import IdempotencyHeader
 from app.api.routing import SCMAPIRoute
 from app.api.schemas.common import PROBLEM_RESPONSES
 from app.api.schemas.platform import PlatformObject
@@ -156,13 +157,14 @@ async def revoke_api_key_alias(
     principal: PrincipalDep,
     request: Request,
     response: Response,
+    idempotency_key: IdempotencyHeader = None,
 ) -> dict[str, Any]:
     """Canonical FS-00 §6 revoke path (``{reason}``) — alias of DELETE, idempotent and audited.
 
     The durable idempotency ledger makes retries replay the stored key state instead of re-revoking or
     producing a different response; a different payload under the same key is rejected (409).
     """
-    key = (request.headers.get("Idempotency-Key") or "").strip()
+    key = (idempotency_key or "").strip()
     if not key:
         raise _invalid("IDEMPOTENCY_KEY_REQUIRED", "Idempotency-Key header is required for this endpoint")
     fingerprint = build_fingerprint(

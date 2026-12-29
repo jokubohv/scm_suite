@@ -35,7 +35,13 @@ async def create_tenant(session: Any, *, code: str) -> uuid.UUID:
     return tenant_id
 
 
-async def create_member(session: Any, *, tenant_id: uuid.UUID, email: str) -> dict[str, Any]:
+async def create_member(
+    session: Any,
+    *,
+    tenant_id: uuid.UUID,
+    email: str,
+    scopes: frozenset[str] | None = None,
+) -> dict[str, Any]:
     identity_id, user_id = uuid.uuid4(), uuid.uuid4()
     await session.execute(
         insert(user_identity).values(id=identity_id, email=email.lower(), display_name="Item Admin", status="ACTIVE")
@@ -48,7 +54,7 @@ async def create_member(session: Any, *, tenant_id: uuid.UUID, email: str) -> di
     )
     token, _ = token_service().issue_access_token(
         identity_id=str(identity_id), app_user_id=str(user_id), tenant_id=str(tenant_id),
-        token_version=0, scopes=ITEM_SCOPES,
+        token_version=0, scopes=ITEM_SCOPES if scopes is None else scopes,
     )
     return {"tenant_id": tenant_id, "identity_id": identity_id, "app_user_id": user_id, "headers": {"Authorization": f"Bearer {token}"}}
 

@@ -1,14 +1,18 @@
-"""Tenant provisioning defaults registry (FS-00) — sequences/settings/flags + count approval.
+"""Tenant provisioning defaults registry (FS-00) — sequences/settings/flags + count/worksheet approval.
 
 Values mirror the per-tenant seeds declared by migrations ``0013``–``0030`` (and the FS-00 base seed
 data).  Provisioning and the existing-tenant backfill both read this single registry so new tenants and
 already-provisioned tenants converge on the same rows.  Generated once from the migration constants;
 keep in sync when a migration adds a new seeded object (unit test asserts registry ↔ seed catalogue).
 
-Configurable default: ``INVENTORY_COUNT_APPROVAL_DEFINITION`` is the enabled single-step definition
-inserted by provisioning.  Override it per tenant by editing the definition row (``platform.
-approval_definition``) or pass explicit ``name/steps`` to
-:func:`provision_tenant_defaults`; provisioning never overwrites an existing definition.
+Configurable defaults: ``INVENTORY_COUNT_APPROVAL_DEFINITION`` and
+``INVENTORY_WORKSHEET_APPROVAL_DEFINITION`` are the enabled single-step definitions inserted by
+provisioning (FS-07 count approvals and FS-04 worksheet approvals).  Override them per tenant by
+editing the definition row (``platform.approval_definition``) or pass explicit ``name/steps`` to
+:func:`provision_tenant_defaults` (count definition); provisioning never overwrites an existing
+definition.  Existing tenants get the worksheet definition via the backfill CLI
+(``python -m app.seed.backfill`` / :func:`backfill_tenant_defaults`) or by creating an enabled
+``INVENTORY_WORKSHEET`` definition through the platform approval-definition admin API.
 """
 
 from __future__ import annotations
@@ -34,6 +38,26 @@ INVENTORY_COUNT_APPROVAL_DEFINITION: dict[str, Any] = {
             "name": "Inventory count approval",
             "mode": "SEQUENTIAL",
             "roles": ["warehouse_operator"],
+            "required_approvals": 1,
+        }
+    ],
+    "is_enabled": True,
+    "priority": 100,
+}
+
+#: Enabled single-step default approval definition for required inventory worksheets (FS-04 bridge).
+INVENTORY_WORKSHEET_APPROVAL_DEFINITION: dict[str, Any] = {
+    "name": "Default inventory worksheet approval",
+    "condition": {},
+    "steps": [
+        {
+            "step": 1,
+            "name": "Inventory worksheet approval",
+            "mode": "SEQUENTIAL",
+            # Only the admin role template holds ``inventory.worksheet.approve`` (and the
+            # worksheet.post scope pair is a break-glass admin exception in the catalogue), so
+            # the default definition must authorize ``admin`` to be usable by a real token/role.
+            "roles": ["admin"],
             "required_approvals": 1,
         }
     ],
@@ -313,6 +337,39 @@ async def _insert_flag(session: AsyncSession, tenant_id: uuid.UUID, flag_key: st
     return True
 
 
+async def _insert_approval_definition(
+    session: AsyncSession,
+    tenant_id: uuid.UUID,
+    *,
+    document_type: str,
+    definition: Mapping[str, Any],
+    name: str | None = None,
+    steps: Sequence[Mapping[str, Any]] | None = None,
+    condition: Mapping[str, Any] | None = None,
+    priority: int | None = None,
+) -> bool:
+    chosen_name = name or str(definition["name"])
+    existing = await session.execute(
+        select(p.approval_definition.c.id).where(
+            p.approval_definition.c.tenant_id == tenant_id,
+            p.approval_definition.c.document_type == document_type,
+            p.approval_definition.c.name == chosen_name,
+        )
+    )
+    if existing.first() is not None:
+        return False
+    await session.execute(
+        p.approval_definition.insert().values(
+            id=uuid.uuid4(), tenant_id=tenant_id, document_type=document_type, name=chosen_name,
+            condition=dict(condition if condition is not None else definition["condition"]),
+            steps=list(steps if steps is not None else definition["steps"]),
+            is_enabled=bool(definition["is_enabled"]),
+            priority=int(priority if priority is not None else definition["priority"]),
+        )
+    )
+    return True
+
+
 async def _insert_count_approval(
     session: AsyncSession,
     tenant_id: uuid.UUID,
@@ -322,27 +379,37 @@ async def _insert_count_approval(
     condition: Mapping[str, Any] | None = None,
     priority: int | None = None,
 ) -> bool:
-    definition = INVENTORY_COUNT_APPROVAL_DEFINITION
-    chosen_name = name or str(definition["name"])
-    existing = await session.execute(
-        select(p.approval_definition.c.id).where(
-            p.approval_definition.c.tenant_id == tenant_id,
-            p.approval_definition.c.document_type == "INVENTORY_COUNT",
-            p.approval_definition.c.name == chosen_name,
-        )
+    return await _insert_approval_definition(
+        session,
+        tenant_id,
+        document_type="INVENTORY_COUNT",
+        definition=INVENTORY_COUNT_APPROVAL_DEFINITION,
+        name=name,
+        steps=steps,
+        condition=condition,
+        priority=priority,
     )
-    if existing.first() is not None:
-        return False
-    await session.execute(
-        p.approval_definition.insert().values(
-            id=uuid.uuid4(), tenant_id=tenant_id, document_type="INVENTORY_COUNT", name=chosen_name,
-            condition=dict(condition if condition is not None else definition["condition"]),
-            steps=list(steps if steps is not None else definition["steps"]),
-            is_enabled=bool(definition["is_enabled"]),
-            priority=int(priority if priority is not None else definition["priority"]),
-        )
+
+
+async def _insert_worksheet_approval(
+    session: AsyncSession,
+    tenant_id: uuid.UUID,
+    *,
+    name: str | None = None,
+    steps: Sequence[Mapping[str, Any]] | None = None,
+    condition: Mapping[str, Any] | None = None,
+    priority: int | None = None,
+) -> bool:
+    return await _insert_approval_definition(
+        session,
+        tenant_id,
+        document_type="INVENTORY_WORKSHEET",
+        definition=INVENTORY_WORKSHEET_APPROVAL_DEFINITION,
+        name=name,
+        steps=steps,
+        condition=condition,
+        priority=priority,
     )
-    return True
 
 
 async def provision_tenant_defaults(
@@ -353,11 +420,12 @@ async def provision_tenant_defaults(
     include_settings: bool = True,
     include_flags: bool = True,
     include_count_approval: bool = True,
+    include_worksheet_approval: bool = True,
     approval_name: str | None = None,
     approval_steps: Sequence[Mapping[str, Any]] | None = None,
     approval_condition: Mapping[str, Any] | None = None,
 ) -> dict[str, int]:
-    """Idempotently clone the tenant-scoped defaults (sequences/settings/flags + count approval).
+    """Idempotently clone the tenant-scoped defaults (sequences/settings/flags + approvals).
 
     Safe for new tenants (called by the platform-admin create flow) and for existing tenants (backfill
     CLI). Returns inserted counts; existing rows are never modified, so replay is a no-op.
@@ -383,6 +451,10 @@ async def provision_tenant_defaults(
                 session, tenant_uuid, name=approval_name, steps=approval_steps, condition=approval_condition
             )
         )
+    if include_worksheet_approval:
+        counts["approval_definitions"] += int(
+            await _insert_worksheet_approval(session, tenant_uuid)
+        )
     return counts
 
 
@@ -406,12 +478,13 @@ def expected_default_counts() -> dict[str, int]:
         "sequences": len(TENANT_SEQUENCE_DEFAULTS),
         "settings": len(TENANT_SETTING_DEFAULTS),
         "flags": len(TENANT_FLAG_DEFAULTS),
-        "approval_definitions": 1,
+        "approval_definitions": 2,
     }
 
 
 __all__ = [
     "INVENTORY_COUNT_APPROVAL_DEFINITION",
+    "INVENTORY_WORKSHEET_APPROVAL_DEFINITION",
     "SYSTEM_TENANT_ID",
     "TENANT_FLAG_DEFAULTS",
     "TENANT_SEQUENCE_DEFAULTS",

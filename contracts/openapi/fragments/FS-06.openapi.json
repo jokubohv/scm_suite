@@ -23,6 +23,7 @@
   "paths": {
     "/api/v1/items/{id}/lots": {
       "get": {
+        "deprecated": true,
         "operationId": "fs06_get_api_v1_items_id_lots",
         "parameters": [
           {
@@ -1760,6 +1761,7 @@
     },
     "/api/v1/items/{id}/serials": {
       "get": {
+        "deprecated": true,
         "operationId": "fs06_get_api_v1_items_id_serials",
         "parameters": [
           {
@@ -1803,22 +1805,6 @@
                 }
               ],
               "title": "Location Id"
-            }
-          },
-          {
-            "in": "query",
-            "name": "customer_ref",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Customer Ref"
             }
           },
           {
@@ -5293,22 +5279,6 @@
                 }
               ],
               "title": "Location Id"
-            }
-          },
-          {
-            "in": "query",
-            "name": "customer_ref",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Customer Ref"
             }
           },
           {
@@ -10515,6 +10485,7 @@
     },
     "/api/v1/lots/{id}": {
       "get": {
+        "deprecated": true,
         "operationId": "fs06_get_api_v1_lots_id",
         "parameters": [
           {
@@ -12204,6 +12175,7 @@
         "x-skeleton": false
       },
       "patch": {
+        "deprecated": true,
         "operationId": "fs06_patch_api_v1_lots_id",
         "parameters": [
           {
@@ -12230,6 +12202,15 @@
                 }
               ],
               "title": "If-Match"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "title": "Idempotency-Key",
+              "type": "string"
             }
           }
         ],
@@ -13962,6 +13943,7 @@
     },
     "/api/v1/lots/{id}/inactivate": {
       "post": {
+        "deprecated": true,
         "operationId": "fs06_post_api_v1_lots_id_inactivate",
         "parameters": [
           {
@@ -17392,6 +17374,15 @@
                 }
               ],
               "title": "If-Match"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "title": "Idempotency-Key",
+              "type": "string"
             }
           }
         ],
@@ -27785,22 +27776,6 @@
           },
           {
             "in": "query",
-            "name": "customer_ref",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Customer Ref"
-            }
-          },
-          {
-            "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
@@ -29507,17 +29482,6 @@
               "schema": {
                 "additionalProperties": false,
                 "properties": {
-                  "customer_ref": {
-                    "anyOf": [
-                      {
-                        "type": "string"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
-                    "title": "Customer Ref"
-                  },
                   "item_id": {
                     "format": "uuid",
                     "title": "Item Id",
@@ -29531,18 +29495,6 @@
                   "serial_number": {
                     "title": "Serial Number",
                     "type": "string"
-                  },
-                  "specific_cost": {
-                    "anyOf": [
-                      {
-                        "pattern": "^\\d+(\\.\\d+)?$",
-                        "type": "string"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
-                    "title": "Specific Cost"
                   }
                 },
                 "required": [
@@ -31224,6 +31176,7 @@
     },
     "/api/v1/serials/{id}": {
       "get": {
+        "deprecated": true,
         "operationId": "fs06_get_api_v1_serials_id",
         "parameters": [
           {
@@ -32915,6 +32868,7 @@
     },
     "/api/v1/serials/{id}/history": {
       "get": {
+        "deprecated": true,
         "operationId": "fs06_get_api_v1_serials_id_history",
         "parameters": [
           {

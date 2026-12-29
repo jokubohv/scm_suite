@@ -13,6 +13,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import insert, text
 
+from app.core.models import platform as platform_models
 from app.modules.inventory_ledger import tables as ledger
 from app.modules.quality.service import QualityService
 from app.tests.integration.quality.conftest import (
@@ -151,6 +152,33 @@ async def test_hold_moves_quantity_to_non_committable_status_via_t30(db_session)
     )
     assert links == 1
 
+    # D-09/P4-3: the T-30 posting also carries the ledger provenance edge from the registered legacy
+    # dotted code `quality.inspection` to the posted transaction (balanced status move: abs qty 0/0).
+    t30_row = (
+        await db_session.execute(
+            text(
+                "SELECT id, total_qty_base, total_value_base FROM inventory_ledger.inventory_transaction "
+                "WHERE tenant_id = :t AND transaction_type = 'T-30' AND source_doc_id = :i"
+            ),
+            {"t": tenant_id, "i": inspection["id"]},
+        )
+    ).mappings().one()
+    ledger_links = (
+        await db_session.execute(
+            text(
+                "SELECT link_type, from_type, from_id, to_type, to_id, qty, amount_base "
+                "FROM platform.document_link WHERE tenant_id = :t AND from_type = 'quality.inspection' "
+                "AND from_id = :i AND link_type = 'LEDGER_SOURCE' AND to_type = 'INVENTORY_TRANSACTION'"
+            ),
+            {"t": tenant_id, "i": inspection["id"]},
+        )
+    ).mappings().all()
+    assert len(ledger_links) == 1
+    source_edge = ledger_links[0]
+    assert str(source_edge["to_id"]) == str(t30_row["id"]) and str(source_edge["from_id"]) == str(inspection["id"])
+    assert Decimal(str(source_edge["qty"])) == abs(Decimal(str(t30_row["total_qty_base"])))
+    assert Decimal(str(source_edge["amount_base"])) == abs(Decimal(str(t30_row["total_value_base"])))
+
     # Quality tables carry no quantities: the only movement record is the ledger transaction.
     quantity_columns = await db_session.scalar(
         text(
@@ -202,3 +230,68 @@ async def test_hold_release_restores_available_status(db_session) -> None:
         {"t": tenant_id},
     )
     assert t30 == 2
+
+    # P4-3b: QUALITY_RELEASE uses the shared document-link helper/registry validation while
+    # retaining the legacy ``inventory.transaction`` target type; the release T-30 also carries
+    # its own LEDGER_SOURCE edge.
+    release_links = (
+        await db_session.execute(
+            text(
+                "SELECT link_type, from_type, from_id, to_type, to_id, qty FROM platform.document_link "
+                "WHERE tenant_id = :t AND from_type = 'quality.inspection' AND from_id = :i "
+                "AND link_type IN ('QUALITY_RELEASE', 'LEDGER_SOURCE') ORDER BY link_type"
+            ),
+            {"t": tenant_id, "i": inspection["id"]},
+        )
+    ).mappings().all()
+    release = next(row for row in release_links if row["link_type"] == "QUALITY_RELEASE")
+    assert release["from_type"] == "quality.inspection" and release["to_type"] == "inventory.transaction"
+    assert str(release["to_id"]) == released["inventory_transaction_id"]
+    assert Decimal(str(release["qty"])) == Decimal("2")
+    assert any(
+        row["link_type"] == "LEDGER_SOURCE"
+        and str(row["to_id"]) == released["inventory_transaction_id"]
+        and row["to_type"] == "INVENTORY_TRANSACTION"
+        for row in release_links
+    )
+
+
+async def test_quality_image_link_uses_shared_helper_and_is_idempotent(db_session) -> None:
+    tenant_id = uuid4()
+    service = QualityService(db_session)
+    await seed_tenant(db_session, tenant_id, tenant_id.hex[:6].upper())
+    inspection = await _failed_inspection(db_session, service, tenant_id)
+    attachment_id = uuid4()
+    await db_session.execute(
+        insert(platform_models.attachment_metadata).values(
+            id=attachment_id,
+            tenant_id=tenant_id,
+            entity_type="quality.inspection",
+            entity_id=inspection["id"],
+            filename="defect.jpg",
+            content_type="image/jpeg",
+            size_bytes=10,
+            storage_key=f"tenant/{tenant_id}/defect.jpg",
+            is_quality_image=True,
+        )
+    )
+    first = await service.attach_image(
+        tenant_id=tenant_id, inspection_id=inspection["id"], attachment_id=attachment_id
+    )
+    second = await service.attach_image(
+        tenant_id=tenant_id, inspection_id=inspection["id"], attachment_id=attachment_id
+    )
+    assert first["is_quality_image"] is True and second["is_quality_image"] is True
+    rows = (
+        await db_session.execute(
+            text(
+                "SELECT link_type, from_type, from_id, to_type, to_id FROM platform.document_link "
+                "WHERE tenant_id = :t AND link_type = 'QUALITY_IMAGE'"
+            ),
+            {"t": tenant_id},
+        )
+    ).mappings().all()
+    assert len(rows) == 1  # helper idempotency: replay does not append a duplicate edge
+    link = rows[0]
+    assert link["from_type"] == "quality.inspection" and str(link["from_id"]) == str(inspection["id"])
+    assert link["to_type"] == "platform.attachment" and str(link["to_id"]) == str(attachment_id)

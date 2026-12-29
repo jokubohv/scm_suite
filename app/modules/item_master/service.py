@@ -20,7 +20,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import custom_fields as fs00_custom_fields
+from app.core.document_links import create_document_link
 from app.core.outbox import emit
+from app.modules.costing.methods import COSTING_METHODS, DEFAULT_COSTING_METHOD
 from app.modules.item_master.errors import (
     BarcodeInvalid,
     ItemHasActiveChildren,
@@ -259,6 +261,17 @@ class ItemMasterService:
             ]
         return [_jsonable(entry) for entry in types]
 
+    async def get_uom_type(self, uom_type_id: str) -> dict[str, Any]:
+        """Single UoM type row (``SELECT *`` so the row's ``version`` drives the GET ETag)."""
+        await self.ensure_reference()
+        row = await self._one(
+            "SELECT * FROM item_master.uom_type WHERE tenant_id = :tenant_id AND id = :id",
+            id=uuid.UUID(str(uom_type_id)),
+        )
+        if row is None:
+            raise ItemNotFound("uom type not found")
+        return _row(row)
+
     async def create_uom_type(self, data: Mapping[str, Any]) -> dict[str, Any]:
         await self.ensure_reference()
         code = str(data.get("code") or "").strip().upper()
@@ -298,6 +311,17 @@ class ItemMasterService:
         )
         return [_jsonable(row) for row in rows]
 
+    async def get_uom(self, uom_id: str) -> dict[str, Any]:
+        """Single UoM row (``SELECT *`` so the row's ``version`` drives the GET ETag)."""
+        await self.ensure_reference()
+        row = await self._one(
+            "SELECT * FROM item_master.uom WHERE tenant_id = :tenant_id AND id = :id",
+            id=uuid.UUID(str(uom_id)),
+        )
+        if row is None:
+            raise ItemNotFound("uom not found")
+        return _row(row)
+
     async def create_uom(self, data: Mapping[str, Any]) -> dict[str, Any]:
         await self.ensure_reference()
         type_id = data.get("uom_type_id")
@@ -324,7 +348,9 @@ class ItemMasterService:
         row = await self._one("SELECT * FROM item_master.uom WHERE tenant_id = :tenant_id AND id = :id", id=uom_id)
         return _row(row) if row else {"id": str(uom_id)}
 
-    async def update_uom_type(self, type_id: str, data: Mapping[str, Any]) -> dict[str, Any]:
+    async def update_uom_type(self, type_id: str, data: Mapping[str, Any], *, expected_version: int | None = None) -> dict[str, Any]:
+        await self._check_extension_version("uom_type", id_value=uuid.UUID(str(type_id)),
+                                            expected_version=expected_version)
         values = {key: data[key] for key in ("name", "is_active") if key in data}
         if values.get("is_active") is False:
             referenced = await self._scalar(
@@ -344,8 +370,9 @@ class ItemMasterService:
             raise ItemNotFound("uom type not found")
         return _row(row)
 
-    async def update_uom(self, uom_id: str, data: Mapping[str, Any]) -> dict[str, Any]:
+    async def update_uom(self, uom_id: str, data: Mapping[str, Any], *, expected_version: int | None = None) -> dict[str, Any]:
         uom_uuid = uuid.UUID(str(uom_id))
+        await self._check_extension_version("uom", id_value=uom_uuid, expected_version=expected_version)
         values = {key: data[key] for key in ("name", "conversion_factor", "rounding_precision", "is_active") if key in data}
         if "conversion_factor" in values and Decimal(str(values["conversion_factor"])) <= 0:
             raise UomAssignmentInvalid("conversion_factor must be > 0")
@@ -505,7 +532,21 @@ class ItemMasterService:
             raise ItemMasterError("category code or name already exists", code="CATEGORY_EXISTS") from exc
         return {"id": str(category_id), "code": code, "name": name}
 
-    async def update_category(self, category_id: str, data: Mapping[str, Any]) -> dict[str, Any]:
+    async def _check_extension_version(self, table: str, *, id_key: str = "id", id_value: Any,
+                                       expected_version: int | None) -> None:
+        """Enforce the public If-Match integer against a mutable row's ``version``."""
+        if expected_version is None:
+            return
+        row = await self._one(
+            f"SELECT version FROM item_master.{table} WHERE tenant_id = :tenant_id AND {id_key} = :id",
+            id=id_value,
+        )
+        if row is None or int(row["version"]) != int(expected_version):
+            raise item_error("version mismatch (If-Match)", code="STALE_VERSION", http_status=412)
+
+    async def update_category(self, category_id: str, data: Mapping[str, Any], *, expected_version: int | None = None) -> dict[str, Any]:
+        await self._check_extension_version("item_category", id_value=uuid.UUID(str(category_id)),
+                                            expected_version=expected_version)
         values = {key: data[key] for key in ("name", "sort_order", "is_active") if key in data}
         if values:
             sets = ", ".join(f"{key} = :{key}" for key in values)
@@ -561,9 +602,25 @@ class ItemMasterService:
         return _row(row)
 
     # -- items --------------------------------------------------------------------------------
+    @staticmethod
+    def normalise_costing_method(value: Any) -> str:
+        """Validate/normalise a costing method against the shared 7-value D-08 vocabulary."""
+        method = str(value).upper()
+        if method not in COSTING_METHODS:
+            raise ItemMasterError(
+                "invalid costing_method; expected one of " + ", ".join(COSTING_METHODS),
+                code="COSTING_METHOD_INVALID",
+            )
+        return method
+
     async def create_item(self, data: Mapping[str, Any]) -> dict[str, Any]:
         await self.ensure_reference()
         type_row = await self._item_type(str(data.get("item_type_code") or "INVENTORY"))
+        # Validate the costing method before any row is written so an invalid method cannot leave a
+        # partially-created item behind (the session rolls back too, but rejection is side-effect free).
+        raw_inventory = data.get("inventory")
+        if isinstance(raw_inventory, Mapping) and raw_inventory.get("costing_method") is not None:
+            self.normalise_costing_method(raw_inventory["costing_method"])
         item_number = str(data.get("item_number") or "").strip()
         display_name = str(data.get("display_name") or item_number)
         if not item_number:
@@ -703,7 +760,7 @@ class ItemMasterService:
         if item is None:
             raise ItemNotFound("item not found")
         if expected_version is not None and int(item["version"]) != int(expected_version):
-            raise item_error("version mismatch (If-Match)", code="PRECONDITION_FAILED", http_status=412)
+            raise item_error("version mismatch (If-Match)", code="STALE_VERSION", http_status=412)
         allowed = {key: data[key] for key in ("display_name", "description", "item_category_id", "upc_code", "external_ref") if key in data}
         if allowed:
             sets = ", ".join(f"{key} = :{key}" for key in allowed)
@@ -778,13 +835,14 @@ class ItemMasterService:
             "must_be_whole_base_unit", "stock_uom_id",
         }
         payload = {key: data[key] for key in allowed if key in data}
-        if payload.get("costing_method") and str(payload["costing_method"]) not in {"AVERAGE", "FIFO", "LIFO", "STANDARD", "GROUP_AVERAGE", "SPECIFIC"}:
-            raise ItemMasterError("invalid costing_method", code="COSTING_METHOD_INVALID")
+        if payload.get("costing_method") is not None:
+            # D-08: one 7-value vocabulary (AVERAGE/FIFO/GROUP_AVERAGE/LIFO/LOT/SPECIFIC/STANDARD).
+            payload["costing_method"] = self.normalise_costing_method(payload["costing_method"])
         for key in ("reorder_point", "preferred_stock_level", "safety_stock", "seasonal_demand"):
             if key in payload and Decimal(str(payload[key])) < 0:
                 raise PlanningValuesInvalid(f"{key} must be >= 0")
         if existing is None:
-            payload.setdefault("costing_method", "AVERAGE")
+            payload.setdefault("costing_method", DEFAULT_COSTING_METHOD)
             payload.setdefault("initial_cost", None)
             payload.setdefault("stock_uom_id", base_uom_id)
             payload["item_id"] = item_id
@@ -798,7 +856,7 @@ class ItemMasterService:
             )
         else:
             if expected_version is not None and int(existing["version"]) != int(expected_version):
-                raise item_error("version mismatch (If-Match)", code="PRECONDITION_FAILED", http_status=412)
+                raise item_error("version mismatch (If-Match)", code="STALE_VERSION", http_status=412)
             immutable = {"costing_method", "stock_uom_id", "initial_cost"}
             for key in immutable:
                 if key in payload and payload[key] is not None and existing.get(key) != payload[key]:
@@ -815,16 +873,22 @@ class ItemMasterService:
                 )
         return await self.get_extension(item_id, "inventory")
 
-    async def upsert_extension(self, item_id: uuid.UUID | str, extension: str, data: Mapping[str, Any]) -> dict[str, Any]:
+    async def upsert_extension(self, item_id: uuid.UUID | str, extension: str, data: Mapping[str, Any],
+                               *, expected_version: int | None = None) -> dict[str, Any]:
         item_uuid = uuid.UUID(str(item_id))
         item = await self._require_item(item_uuid)
         if extension == "inventory":
             if not item.get("is_active"):
                 raise ItemInactive("inactive item")
-            return await self._upsert_inventory(item_uuid, data, base_uom_id=data.get("stock_uom_id"), expected_version=data.get("expected_version"))
+            return await self._upsert_inventory(
+                item_uuid, data, base_uom_id=data.get("stock_uom_id"),
+                expected_version=expected_version if expected_version is not None else data.get("expected_version"),
+            )
         if extension not in {"purchasing", "sales", "accounting"}:
             raise item_error("unknown extension", code="ITEM_EXTENSION_UNKNOWN", http_status=404)
         existing = await self._one(f"SELECT * FROM item_master.item_{extension} WHERE tenant_id = :tenant_id AND item_id = :item", item=item_uuid)
+        if expected_version is not None and (existing is None or int(existing["version"]) != int(expected_version)):
+            raise item_error("version mismatch (If-Match)", code="STALE_VERSION", http_status=412)
         payload = {key: value for key, value in data.items() if key not in {"expected_version", "actor_id"}}
         if extension == "purchasing":
             if payload.get("purchase_price") is not None and Decimal(str(payload["purchase_price"])) < 0:
@@ -944,6 +1008,13 @@ class ItemMasterService:
         )
         return [_jsonable(row) for row in rows]
 
+    async def get_location(self, item_id: uuid.UUID | str, location_id: str) -> dict[str, Any]:
+        """Single item-location row; enforces the LOCATION data-scope filter via ``list_locations``."""
+        rows = await self.list_locations(item_id, location_id=str(location_id))
+        if not rows:
+            raise ItemLocationNotFound("item location settings not found")
+        return rows[0]
+
     async def replace_locations(self, item_id: uuid.UUID | str, locations: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
         item_uuid = uuid.UUID(str(item_id))
         await self._require_item(item_uuid)
@@ -1007,7 +1078,7 @@ class ItemMasterService:
         if existing is None:
             raise ItemLocationNotFound("item location settings not found")
         if expected_version is not None and int(existing["version"]) != int(expected_version):
-            raise item_error("version mismatch (If-Match)", code="PRECONDITION_FAILED", http_status=412)
+            raise item_error("version mismatch (If-Match)", code="STALE_VERSION", http_status=412)
         payload = self._planning_payload(data)
         if payload:
             await self._exec(
@@ -1054,7 +1125,7 @@ class ItemMasterService:
             if existing is None:
                 raise ItemLocationNotFound("item location settings not found")
             if expected_version is not None and int(existing["version"]) != int(expected_version):
-                raise item_error("version mismatch (If-Match)", code="PRECONDITION_FAILED", http_status=412)
+                raise item_error("version mismatch (If-Match)", code="STALE_VERSION", http_status=412)
             if payload:
                 await self._exec(
                     "UPDATE item_master.item_location SET " + ", ".join(f"{key} = :{key}" for key in payload) + ", updated_at = now(), version = version + 1 "
@@ -1067,7 +1138,7 @@ class ItemMasterService:
             if existing is None:
                 raise PlanningValuesInvalid("item has no inventory settings")
             if expected_version is not None and int(existing["version"]) != int(expected_version):
-                raise item_error("version mismatch (If-Match)", code="PRECONDITION_FAILED", http_status=412)
+                raise item_error("version mismatch (If-Match)", code="STALE_VERSION", http_status=412)
             if payload:
                 await self._exec(
                     "UPDATE item_master.item_inventory SET " + ", ".join(f"{key} = :{key}" for key in payload) + ", updated_at = now(), version = version + 1 "
@@ -1083,6 +1154,40 @@ class ItemMasterService:
         }
         await self._emit("item.planning_values.updated", item_id=item_uuid, payload=event_payload, aggregate_version=version)
         return {"item_id": str(item_uuid), "location_id": str(location_id) if location_id else None, "values": _jsonable(payload), "source": source, "policy_version": policy_version, "version": version}
+
+    async def get_planning_values(
+        self, item_id: uuid.UUID | str, *, location_id: str | None = None
+    ) -> dict[str, Any]:
+        """Current planning values + row version for item-level or item-location planning writes.
+
+        Exact-path read for ``POST .../planning-values``: item-level reads ``item_inventory``
+        (same row/version as ``GET /items/{item_id}/inventory``); location-level reads
+        ``item_location`` (same row/version as ``GET /items/{item_id}/locations/{location_id}``)
+        and enforces the LOCATION data scope.
+        """
+        item_uuid = uuid.UUID(str(item_id))
+        planning_keys = (
+            "reorder_point", "preferred_stock_level", "safety_stock", "lead_time_days",
+            "seasonal_demand", "auto_calculate_planning",
+        )
+        if location_id:
+            rows = await self.list_locations(item_uuid, location_id=str(location_id))
+            if not rows:
+                raise ItemLocationNotFound("item location settings not found")
+            row = rows[0]
+            return {
+                "item_id": str(item_uuid),
+                "location_id": str(row["location_id"]),
+                "values": {key: row.get(key) for key in planning_keys},
+                "version": int(row["version"]),
+            }
+        row = await self.get_extension(item_uuid, "inventory")
+        return {
+            "item_id": str(item_uuid),
+            "location_id": None,
+            "values": {key: row.get(key) for key in planning_keys},
+            "version": int(row["version"]),
+        }
 
     async def availability_settings(self, item_id: uuid.UUID | str) -> dict[str, Any]:
         item = await self._one("SELECT id FROM item_master.item WHERE tenant_id = :tenant_id AND id = :id", id=uuid.UUID(str(item_id)))
@@ -1110,6 +1215,15 @@ class ItemMasterService:
             item=uuid.UUID(str(item_id)), **({"barcode_type": str(barcode_type).upper()} if barcode_type else {}),
         )
         return [_jsonable(row) for row in rows]
+
+    async def get_barcode(self, item_id: uuid.UUID | str, barcode_id: str) -> dict[str, Any]:
+        row = await self._one(
+            "SELECT * FROM item_master.item_barcode WHERE tenant_id = :tenant_id AND item_id = :item AND id = :id",
+            item=uuid.UUID(str(item_id)), id=uuid.UUID(str(barcode_id)),
+        )
+        if row is None:
+            raise ItemNotFound("barcode not found")
+        return _row(row)
 
     def _validate_barcode(self, barcode: str, barcode_type: str) -> None:
         barcode_type = barcode_type.upper()
@@ -1150,9 +1264,11 @@ class ItemMasterService:
         row = await self._one("SELECT * FROM item_master.item_barcode WHERE tenant_id = :tenant_id AND id = :id", id=barcode_id)
         return _row(row) if row else {"id": str(barcode_id)}
 
-    async def update_barcode(self, item_id: uuid.UUID | str, barcode_id: str, data: Mapping[str, Any]) -> dict[str, Any]:
+    async def update_barcode(self, item_id: uuid.UUID | str, barcode_id: str, data: Mapping[str, Any],
+                             *, expected_version: int | None = None) -> dict[str, Any]:
         item_uuid = uuid.UUID(str(item_id))
         barcode_uuid = uuid.UUID(str(barcode_id))
+        await self._check_extension_version("item_barcode", id_value=barcode_uuid, expected_version=expected_version)
         if data.get("is_primary"):
             await self._exec("UPDATE item_master.item_barcode SET is_primary = false WHERE tenant_id = :tenant_id AND item_id = :item AND is_primary", item=item_uuid)
         values = {key: data[key] for key in ("is_primary", "uom_id", "is_active") if key in data}
@@ -1425,6 +1541,17 @@ class ItemMasterService:
         )
         return {"parent_type": (parent or {}).get("code"), "members": [_jsonable(row) for row in rows]}
 
+    async def get_kit_member(self, item_id: uuid.UUID | str, member_id: str) -> dict[str, Any]:
+        row = await self._one(
+            "SELECT m.*, i.item_number AS member_item_number FROM item_master.kit_group_member m "
+            "JOIN item_master.item i ON i.tenant_id = m.tenant_id AND i.id = m.member_item_id "
+            "WHERE m.tenant_id = :tenant_id AND m.parent_item_id = :parent AND m.id = :id",
+            parent=uuid.UUID(str(item_id)), id=uuid.UUID(str(member_id)),
+        )
+        if row is None:
+            raise ItemNotFound("kit member not found")
+        return _row(row)
+
     async def add_kit_member(self, item_id: uuid.UUID | str, data: Mapping[str, Any]) -> dict[str, Any]:
         parent_uuid = uuid.UUID(str(item_id))
         parent = await self._one(
@@ -1459,7 +1586,10 @@ class ItemMasterService:
         await self._emit("item.updated", item_id=parent_uuid, payload={"item_id": str(parent_uuid), "changed_fields": ["kit_members"], "version": 1, "is_active": True})
         return await self.list_kit_members(parent_uuid)
 
-    async def update_kit_member(self, item_id: uuid.UUID | str, member_id: str, data: Mapping[str, Any]) -> dict[str, Any]:
+    async def update_kit_member(self, item_id: uuid.UUID | str, member_id: str, data: Mapping[str, Any],
+                                *, expected_version: int | None = None) -> dict[str, Any]:
+        await self._check_extension_version("kit_group_member", id_value=uuid.UUID(str(member_id)),
+                                            expected_version=expected_version)
         values = {key: data[key] for key in ("qty", "uom_id", "is_optional", "sort_order") if key in data}
         if "qty" in values and Decimal(str(values["qty"])) <= 0:
             raise KitMemberInvalid("qty must be > 0")
@@ -1602,10 +1732,17 @@ class ItemMasterService:
         if source_custom_fields:
             payload["custom_fields"] = source_custom_fields
         target = await self.create_item(payload)
-        await self._exec(
-            "INSERT INTO platform.document_link (id, tenant_id, link_type, from_type, from_id, to_type, to_id, version) "
-            "VALUES (:id, :tenant_id, 'TYPE_MIGRATION', 'ITEM', :source, 'ITEM', :target, 1) ON CONFLICT DO NOTHING",
-            id=uuid.uuid4(), source=source_uuid, target=uuid.UUID(str(target["id"])),
+        # P4-3b: shared helper validates the payload and inserts idempotently (ITEM is a platform
+        # entity type, not a source-document registry code).
+        await create_document_link(
+            self.session,
+            tenant_id=self.tenant_id,
+            link_type="TYPE_MIGRATION",
+            from_type="ITEM",
+            from_id=source_uuid,
+            to_type="ITEM",
+            to_id=uuid.UUID(str(target["id"])),
+            created_by=actor_id,
         )
         await self.inactivate(source_uuid, reason=str(data.get("reason") or "type migration"), actor_id=actor_id)
         return {

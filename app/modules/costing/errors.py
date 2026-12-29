@@ -48,6 +48,19 @@ class CostingValidationError(CostingError):
     status_code = 422
 
 
+class CostingPreconditionInvalid(CostingValidationError):
+    """Malformed ``If-Match`` header or body/header version mismatch (422)."""
+
+    code = "PRECONDITION_INVALID"
+
+
+class CostingStaleVersion(CostingError):
+    """Optimistic-concurrency failure: the row version does not match ``If-Match`` (412)."""
+
+    code = "STALE_VERSION"
+    status_code = 412
+
+
 class CostingNotFound(CostingError):
     code = "COSTING_NOT_FOUND"
     status_code = 404
@@ -100,7 +113,9 @@ __all__ = [
     "CostingIncomplete",
     "CostingNotFound",
     "CostingPolicyViolation",
+    "CostingPreconditionInvalid",
     "CostingRecalcRequired",
+    "CostingStaleVersion",
     "CostingStateError",
     "CostingValidationError",
 ]

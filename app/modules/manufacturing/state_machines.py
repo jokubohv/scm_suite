@@ -12,7 +12,10 @@ WORK_ORDER_TRANSITIONS: dict[str, frozenset[str]] = {
     "PLANNED": frozenset({"FIRM_PLANNED", "RELEASED", "CANCELLED", "VOID"}),
     "FIRM_PLANNED": frozenset({"RELEASED", "CANCELLED", "VOID"}),
     "RELEASED": frozenset({"IN_PROCESS", "BUILT", "CLOSED", "VOID"}),
-    "IN_PROCESS": frozenset({"BUILT", "RELEASED", "VOID"}),
+    # M-22: a WIP work order with partial issues/completions is closed from IN_PROCESS so the remaining
+    # WIP value can be written off with the value-only T-19 close (``close_work_order`` already admitted
+    # IN_PROCESS; DESIGN §19 lists BUILT→CLOSED / RELEASED→CLOSED only — recorded as a Phase 3 deviation).
+    "IN_PROCESS": frozenset({"BUILT", "RELEASED", "CLOSED", "VOID"}),
     "BUILT": frozenset({"CLOSED", "RELEASED"}),
     "CLOSED": frozenset({"RELEASED"}),  # documented reopen for non-WIP only (service guard)
     "CANCELLED": frozenset(),

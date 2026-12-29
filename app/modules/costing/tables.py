@@ -1,4 +1,10 @@
-"""SQLAlchemy Core metadata for the 25 ``costing`` tables (FS-05, DATA-MODEL §8).
+"""SQLAlchemy Core metadata for the 24 ``costing`` tables (FS-05, DATA-MODEL §8).
+
+Phase 4 / D-07 consolidation (``0041_group_average_consolidation``): the repo-only
+``group_average_balance`` mirror was removed.  The canonical group-average cost object is the
+``item_cost`` row ``(item, location_costing_group)`` (``location_id IS NULL``); the
+``GET /api/v1/group-average-balances`` read derives from those rows (NetSuite Group Average Costing
+maintains one average cost per item across the group and has no separate group-balance record).
 
 Migration ``0011_costing`` / ``0012_costing_standard`` compile this metadata into explicit PostgreSQL
 DDL; module repositories query these tables with async SQLAlchemy Core. No ORM imports and no
@@ -38,6 +44,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 
 from app.migrations.base import NAMING_CONVENTION
+from app.modules.costing.methods import COSTING_METHODS
 
 metadata = MetaData(schema="costing", naming_convention=NAMING_CONVENTION)
 
@@ -46,7 +53,7 @@ MONEY = Numeric(38, 12)
 QTY = Numeric(38, 12)
 STAMP = DateTime(timezone=True)
 
-METHODS = ("AVERAGE", "FIFO", "LIFO", "GROUP_AVERAGE", "STANDARD", "SPECIFIC", "LOT")
+METHODS = COSTING_METHODS
 LAYER_STATUSES = ("OPEN", "EXHAUSTED", "REVALUED")
 COST_STATUSES = ("CURRENT", "PENDING_RECALC", "UNDERWATER")
 GROUP_STATUSES = ("ACTIVE", "BALANCING", "INACTIVE")
@@ -123,7 +130,8 @@ def _fk(local: str, ref_schema: str, ref_table: str, *, nullable: bool = False) 
 
 # ==============================================================================================
 # 0011_costing — cost objects, layers, ledger, categories/templates, variances, COGS,
-#                 landed cost, group average (18 tables)
+#                 landed cost, location costing groups (17 tables; group_average_balance removed
+#                 by 0041 / D-07 — the canonical group cost object is the (item, group) item_cost row)
 # ==============================================================================================
 item_cost = mk(
     "item_cost",
@@ -386,7 +394,23 @@ cogs_adjustment = mk(
         CheckConstraint(f"adjustment_type IN {COGS_ADJUSTMENT_TYPES!r}".replace("'", "'"), name="ck_cogs_adjustment_type"),
         CheckConstraint("status IN ('DRAFT','PENDING_APPROVAL','APPROVED','POSTED','REVERSED')", name="ck_cogs_adjustment_status"),
         CheckConstraint("reason <> ''", name="ck_cogs_adjustment_reason"),
-        UniqueConstraint("tenant_id", "posted_transaction_id", name="uq_cogs_adjustment_posted", postgresql_nulls_not_distinct=True),
+        # One posted transaction per document, but many unposted (NULL) documents per tenant: the
+        # partial unique index replaces the old NULLS NOT DISTINCT constraint (migration 0033).
+        Index(
+            "uq_cogs_adjustment_posted",
+            "tenant_id",
+            "posted_transaction_id",
+            unique=True,
+            postgresql_where=text("posted_transaction_id IS NOT NULL"),
+        ),
+        # Document number is generated on transition (COGS-<id8>) and NULL while draft; unique when set.
+        Index(
+            "uq_cogs_adjustment_document_number",
+            "tenant_id",
+            "document_number",
+            unique=True,
+            postgresql_where=text("document_number IS NOT NULL"),
+        ),
     ],
     indexes=[("type_created", "adjustment_type", "created_at")],
 )
@@ -401,6 +425,8 @@ cogs_adjustment_line = mk(
         Column("adjusts_period_id", UUID_T, nullable=True),
         Column("value_delta", MONEY, nullable=False),
         Column("estimated", Boolean, nullable=False, server_default=text("false")),
+        # Child line, never written today; multiple lines may share one T-25 txn -> no partial unique
+        # here (0034 excludes it; the cogs_adjustment header is guarded since 0033).
         Column("posted_transaction_id", UUID_T, nullable=True),
     ],
     extra=[
@@ -447,7 +473,20 @@ landed_cost = mk(
         CheckConstraint(f"status IN {LANDED_STATUSES!r}".replace("'", "'"), name="ck_landed_status"),
         CheckConstraint("total_amount >= 0", name="ck_landed_total"),
         ForeignKeyConstraint(["currency_code"], ["platform.currency.code"], name="fk_landed_currency"),
-        UniqueConstraint("tenant_id", "posted_transaction_id", name="uq_landed_posted", postgresql_nulls_not_distinct=True),
+        Index(
+            "uq_landed_posted",
+            "tenant_id",
+            "posted_transaction_id",
+            unique=True,
+            postgresql_where=text("posted_transaction_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_landed_cost_document_number",
+            "tenant_id",
+            "document_number",
+            unique=True,
+            postgresql_where=text("document_number IS NOT NULL"),
+        ),
     ],
     indexes=[("vendor_date", "vendor_id", "transaction_date"), ("status", "status")],
 )
@@ -599,37 +638,6 @@ location_costing_group_member = mk(
         _fk("location_id", "traceability", "location"),
     ],
     indexes=[("group", "location_costing_group_id")],
-)
-
-group_average_balance = mk(
-    "group_average_balance",
-    [
-        Column("item_id", UUID_T, nullable=False),
-        Column("location_costing_group_id", UUID_T, nullable=False),
-        Column("qty_on_hand", QTY, nullable=False, server_default=text("0")),
-        Column("value_base", MONEY, nullable=False, server_default=text("0")),
-        Column("avg_cost", MONEY, nullable=False, server_default=text("0")),
-        Column("last_cost_ledger_seq", BigInteger, nullable=True),
-        Column("status", Text, nullable=False, server_default=text("'CURRENT'")),
-    ],
-    extra=[
-        UniqueConstraint("tenant_id", "item_id", "location_costing_group_id", name="uq_group_balance"),
-        CheckConstraint("qty_on_hand <> 0 OR value_base = 0", name="ck_group_balance_price"),
-        CheckConstraint("status IN ('CURRENT','BALANCING','UNDERWATER')", name="ck_group_balance_status"),
-        _fk("item_id", "item_master", "item"),
-        ForeignKeyConstraint(
-            ["tenant_id", "location_costing_group_id"],
-            ["costing.location_costing_group.tenant_id", "costing.location_costing_group.id"],
-            name="fk_group_balance_group",
-        ),
-    ],
-    indexes=[("group", "location_costing_group_id")],
-)
-Index(
-    "ix_group_balance_noncurrent",
-    group_average_balance.c.tenant_id,
-    group_average_balance.c.status,
-    postgresql_where=text("status <> 'CURRENT'"),
 )
 
 # ==============================================================================================
@@ -792,7 +800,20 @@ cost_revaluation = mk(
             name="ck_revaluation_status",
         ),
         CheckConstraint("reason <> ''", name="ck_revaluation_reason"),
-        UniqueConstraint("tenant_id", "posted_transaction_id", name="uq_revaluation_posted", postgresql_nulls_not_distinct=True),
+        Index(
+            "uq_revaluation_posted",
+            "tenant_id",
+            "posted_transaction_id",
+            unique=True,
+            postgresql_where=text("posted_transaction_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_cost_revaluation_document_number",
+            "tenant_id",
+            "document_number",
+            unique=True,
+            postgresql_where=text("document_number IS NOT NULL"),
+        ),
         ForeignKeyConstraint(
             ["tenant_id", "cost_version_id"], ["costing.cost_version.tenant_id", "costing.cost_version.id"],
             name="fk_revaluation_version",
@@ -838,7 +859,6 @@ REVISION_0011_TABLES: tuple[Table, ...] = (
     location_costing_group,
     location_costing_group_member,
     item_cost,
-    group_average_balance,
     cost_layer,
     cost_layer_consumption,
     cost_ledger_entry,
@@ -865,4 +885,4 @@ REVISION_0012_TABLES: tuple[Table, ...] = (
 ALL_TABLES: tuple[Table, ...] = REVISION_0011_TABLES + REVISION_0012_TABLES
 PARTITIONED_TABLES: tuple[Table, ...] = (cost_layer_consumption, cost_ledger_entry)
 
-assert len(ALL_TABLES) == 25
+assert len(ALL_TABLES) == 24

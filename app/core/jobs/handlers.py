@@ -23,6 +23,7 @@ from uuid import UUID
 from sqlalchemy import text
 
 from app.core.jobs.types import JobContext, JobKind, JobSpec
+from app.core.posting_freeze import guard_job_posting
 
 __all__ = ["JOB_SPECS", "SEEDED_FEATURE_SETS"]
 
@@ -88,6 +89,116 @@ async def _tenant_setting(session: Any, tenant_id: str, key: str) -> Any:
     return row.scalar_one_or_none()
 
 
+# --------------------------------------------------------------------------- partition maintenance --
+# P4-4a / D-01: month-partition maintenance for the six partitioned parents. The SQL functions
+# (0036 costing/traceability + 0043 platform/replenishment) are idempotent and advisory-locked; these
+# handlers only call them and report the created counts and remaining DEFAULT rows. They issue DDL
+# (CREATE TABLE / DETACH / ATTACH partitions), so the worker's DB role must own the partitioned
+# parents and have CREATE on their schemas (migration/owner role, not platform_app).
+PARTITION_PARENTS_BY_SCHEMA: dict[str, tuple[str, ...]] = {
+    "costing": ("cost_ledger_entry", "cost_layer_consumption"),
+    "traceability": ("serial_number_history",),
+    "platform": ("audit_event", "outbox_event"),
+    "replenishment": ("demand_history",),
+}
+
+
+def _parse_month_value(value: Any, field: str) -> date | None:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value.date().replace(day=1)
+    if isinstance(value, date):
+        return value.replace(day=1)
+    text_value = str(value).strip()
+    if len(text_value) == 7:
+        text_value = f"{text_value}-01"
+    try:
+        parsed = datetime.strptime(text_value[:10], "%Y-%m-%d").date()
+    except ValueError as exc:
+        raise ValueError(f"partition maintenance payload {field} must be YYYY-MM or YYYY-MM-DD") from exc
+    return parsed.replace(day=1)
+
+
+def _add_months(month: date, delta: int) -> date:
+    total = month.year * 12 + (month.month - 1) + delta
+    return date(total // 12, total % 12 + 1, 1)
+
+
+async def _assert_partition_maintenance_privileges(ctx: JobContext, schemas: tuple[str, ...]) -> None:
+    """Fail fast with an actionable message if the worker role cannot run partition DDL."""
+    parents = [f"{schema}.{table}" for schema in schemas for table in PARTITION_PARENTS_BY_SCHEMA[schema]]
+    result = await ctx.session.execute(
+        text(
+            """
+            SELECT n.nspname || '.' || c.relname AS parent,
+                   pg_has_role(current_user, c.relowner, 'USAGE') AS owns_parent,
+                   has_schema_privilege(current_user, n.nspname, 'CREATE') AS can_create
+              FROM pg_class c
+              JOIN pg_namespace n ON n.oid = c.relnamespace
+             WHERE c.relkind = 'p'
+               AND n.nspname || '.' || c.relname = ANY(:parents)
+            """
+        ),
+        {"parents": parents},
+    )
+    rows = {row["parent"]: row for row in result.mappings().all()}
+    missing = [
+        parent
+        for parent in parents
+        if parent not in rows or not rows[parent]["owns_parent"] or not rows[parent]["can_create"]
+    ]
+    if missing:
+        raise RuntimeError(
+            "partition maintenance requires a DB role that owns the partitioned parent tables and has "
+            "CREATE on their schemas (run the job with the migration/owner DATABASE_URL; platform_app "
+            f"cannot issue partition DDL). Missing privilege for: {', '.join(missing)}"
+        )
+
+
+async def _run_partition_maintenance(ctx: JobContext, schemas: tuple[str, ...]) -> dict[str, Any]:
+    from_month = _parse_month_value(ctx.get("from_month"), "from_month")
+    through_month = _parse_month_value(ctx.get("through_month"), "through_month")
+    if from_month is None and through_month is None:
+        current = datetime.now(UTC).date().replace(day=1)
+        from_month = current
+        through_month = _add_months(current, 2)
+    elif from_month is None:
+        raise ValueError("partition maintenance payload requires from_month when through_month is set")
+    elif through_month is None:
+        through_month = _add_months(from_month, 2)
+    if from_month > through_month:
+        raise ValueError("partition maintenance from_month is after through_month")
+
+    await _assert_partition_maintenance_privileges(ctx, schemas)
+    created: dict[str, int] = {}
+    for schema in schemas:
+        count = await ctx.session.scalar(
+            text(f"SELECT {schema}.ensure_month_partitions(CAST(:from_month AS date), CAST(:through_month AS date))"),
+            {"from_month": from_month, "through_month": through_month},
+        )
+        created[schema] = int(count or 0)
+
+    default_rows: dict[str, int] = {}
+    for schema in schemas:
+        for table_name in PARTITION_PARENTS_BY_SCHEMA[schema]:
+            default_table = f"{schema}.{table_name}_default"
+            exists = await ctx.session.scalar(text("SELECT to_regclass(:name)"), {"name": default_table})
+            if exists is None:
+                default_rows[default_table] = -1
+                continue
+            count = await ctx.session.scalar(text(f"SELECT count(*) FROM {default_table}"))
+            default_rows[default_table] = int(count or 0)
+    return {
+        "job": ctx.job_name,
+        "from_month": f"{from_month:%Y-%m}",
+        "through_month": f"{through_month:%Y-%m}",
+        "created": created,
+        "total_created": sum(created.values()),
+        "default_rows": default_rows,
+    }
+
+
 # =========================================================================== FS-00 platform =======
 async def platform_outbox_relay_job(ctx: JobContext) -> dict[str, Any]:
     return _skip(
@@ -110,6 +221,11 @@ async def platform_sso_health_monitor_job(ctx: JobContext) -> dict[str, Any]:
 
 async def platform_scheduler_job(ctx: JobContext) -> dict[str, Any]:
     return _skip("external scheduler/RQ cron drives jobs; this worker executes resolved job names")
+
+
+async def platform_partition_maintenance_job(ctx: JobContext) -> dict[str, Any]:
+    """P4-4a: month-partition maintenance for ``platform.audit_event`` and ``platform.outbox_event``."""
+    return await _run_partition_maintenance(ctx, ("platform",))
 
 
 # =========================================================================== FS-01 item ===========
@@ -171,41 +287,91 @@ async def traceability_deferred_fk_close_job(ctx: JobContext) -> dict[str, Any]:
 
 # =========================================================================== FS-04 ledger ==========
 async def ledger_reconcile_balances_job(ctx: JobContext) -> dict[str, Any]:
+    """C-03 / G-16: compare balances against detail truth at detail grain, including ``qty_class``.
+
+    Truth is ``SUM(detail.qty_base)`` joined to the line for its ``qty_class``, physical lines only
+    (``line.qty_base <> 0`` excludes value-only lines). The comparison is a FULL JOIN so both a wrong
+    balance and a non-zero detail position with no balance row are reported; a consistent ledger that
+    holds ON_HAND and IN_TRANSIT positions for the same (item, location, ...) key has zero mismatches
+    (the old job grouped without ``qty_class`` and only LEFT-JOINed from balances, so every in-transit
+    position produced a false mismatch and missing balances were invisible).
+
+    ``availability_mismatch`` (F3/M4): ``qty_available`` is generated as
+    ``GREATEST(qty_on_hand - qty_committed, 0)``; a position may legitimately be over-committed when a
+    backordered commitment exists (COMPLETE commit mode), so the old
+    ``qty_on_hand <> qty_committed + qty_available`` formula false-positived valid over-commit. The
+    metric now compares the generated column to its own generation expression: it is a schema-shape
+    invariant (expected 0; only detects a drifted column definition) and is NOT evidence of correct
+    over-commit policy. The meaningful signal is ``over_committed_balances``, which counts stock KEYS
+    where the aggregate-row ``qty_committed`` exceeds total ON_HAND across aggregate + lot + serial
+    rows (B1/M4); over-commit with a backordered commitment is legal and non-gating.
+    """
     mismatches = await ctx.session.execute(
         text(
             """
             WITH detail_totals AS (
-                SELECT d.tenant_id, l.item_id, l.location_id, d.inventory_status_id,
-                       d.ownership, d.lot_id, d.serial_id, sum(d.qty_base) AS detail_qty
+                SELECT l.tenant_id, l.item_id, l.location_id, d.inventory_status_id,
+                       d.ownership, l.qty_class, d.lot_id, d.serial_id, sum(d.qty_base) AS detail_qty
                   FROM inventory_ledger.inventory_transaction_detail d
                   JOIN inventory_ledger.inventory_transaction_line l
                     ON l.tenant_id = d.tenant_id AND l.id = d.inventory_transaction_line_id
                  WHERE d.tenant_id = :tenant
-                 GROUP BY d.tenant_id, l.item_id, l.location_id, d.inventory_status_id,
-                          d.ownership, d.lot_id, d.serial_id
+                   AND l.qty_base <> 0
+                 GROUP BY l.tenant_id, l.item_id, l.location_id, d.inventory_status_id,
+                          d.ownership, l.qty_class, d.lot_id, d.serial_id
             )
-            SELECT count(*) AS mismatches
+            SELECT count(*) FILTER (WHERE b.id IS NULL) AS missing_balances,
+                   count(*) FILTER (WHERE b.id IS NOT NULL) AS mismatched_balances
               FROM inventory_ledger.inventory_balance b
-              LEFT JOIN detail_totals d
+              FULL JOIN detail_totals d
                 ON d.tenant_id = b.tenant_id AND d.item_id = b.item_id
                AND d.location_id = b.location_id AND d.inventory_status_id = b.inventory_status_id
-               AND d.ownership = b.ownership
+               AND d.ownership = b.ownership AND d.qty_class = b.qty_class
                AND d.lot_id IS NOT DISTINCT FROM b.lot_id
                AND d.serial_id IS NOT DISTINCT FROM b.serial_id
-             WHERE b.tenant_id = :tenant
-               AND b.qty_on_hand <> COALESCE(d.detail_qty, 0)
+             WHERE COALESCE(b.tenant_id, d.tenant_id) = :tenant
+               AND (
+                    (b.id IS NULL AND COALESCE(d.detail_qty, 0) <> 0)
+                 OR (b.id IS NOT NULL AND b.qty_on_hand IS DISTINCT FROM COALESCE(d.detail_qty, 0))
+               )
             """
         ),
         {"tenant": ctx.tenant_id},
     )
+    mismatch_row = dict(mismatches.mappings().one())
+    missing_balances = int(mismatch_row["missing_balances"] or 0)
+    mismatched_balances = int(mismatch_row["mismatched_balances"] or 0)
     summary = await ctx.session.execute(
         text(
             """
+            WITH key_onhand AS (
+                -- B1/M4: qty_committed is projected on the ON_HAND aggregate row (lot/serial NULL)
+                -- while on-hand stock may sit on lot/serial rows. Over-commit is a stock-KEY fact:
+                -- compare aggregate committed with total ON_HAND across aggregate + lot + serial rows.
+                SELECT item_id, location_id, inventory_status_id, ownership,
+                       COALESCE(SUM(qty_on_hand), 0) AS key_qty_on_hand
+                  FROM inventory_ledger.inventory_balance
+                 WHERE tenant_id = :tenant AND qty_class = 'ON_HAND'
+                 GROUP BY item_id, location_id, inventory_status_id, ownership
+            )
             SELECT count(*) AS balances,
-                   count(*) FILTER (WHERE qty_on_hand < 0) AS negative_balances,
-                   count(*) FILTER (WHERE qty_on_hand <> qty_committed + qty_available) AS availability_mismatch
-              FROM inventory_ledger.inventory_balance
-             WHERE tenant_id = :tenant
+                   count(*) FILTER (WHERE b.qty_on_hand < 0) AS negative_balances,
+                   -- M4 honesty: qty_available is a GENERATED column
+                   -- (GREATEST(qty_on_hand - qty_committed, 0)), so comparing it to its own
+                   -- generation expression is a schema-shape invariant (always 0 on a healthy DB);
+                   -- it is kept only to detect a drifted column definition. It is NOT evidence that
+                   -- over-commit is correct -- use over_committed_balances for that.
+                   count(*) FILTER (WHERE b.qty_available IS DISTINCT FROM GREATEST(b.qty_on_hand - b.qty_committed, 0))
+                       AS availability_mismatch,
+                   count(*) FILTER (
+                       WHERE b.qty_class = 'ON_HAND' AND b.lot_id IS NULL AND b.serial_id IS NULL
+                         AND b.qty_committed > COALESCE(k.key_qty_on_hand, b.qty_on_hand)
+                   ) AS over_committed_balances
+              FROM inventory_ledger.inventory_balance b
+              LEFT JOIN key_onhand k
+                ON k.item_id = b.item_id AND k.location_id = b.location_id
+               AND k.inventory_status_id = b.inventory_status_id AND k.ownership = b.ownership
+             WHERE b.tenant_id = :tenant
             """
         ),
         {"tenant": ctx.tenant_id},
@@ -215,8 +381,21 @@ async def ledger_reconcile_balances_job(ctx: JobContext) -> dict[str, Any]:
         "balances": int(row["balances"]),
         "negative_balances": int(row["negative_balances"]),
         "availability_mismatch": int(row["availability_mismatch"]),
-        "detail_balance_mismatch": int(mismatches.scalar_one() or 0),
+        # F3/W5: over-commit is a policy-allowed state when a backordered commitment exists
+        # (COMPLETE commit mode); available is generated as GREATEST(on_hand - committed, 0), so
+        # `on_hand <> committed + available` was a false positive. `over_committed_balances` now
+        # counts stock KEYS whose aggregate qty_committed exceeds total ON_HAND (aggregate + lot +
+        # serial rows) -- B1/M4. It is non-gating: over-commit with a backorder is legal.
+        "over_committed_balances": int(row["over_committed_balances"]),
+        "detail_balance_mismatch": missing_balances + mismatched_balances,
+        "missing_balances": missing_balances,
+        "mismatched_balances": mismatched_balances,
     }
+
+
+async def ledger_partition_maintenance_job(ctx: JobContext) -> dict[str, Any]:
+    """P4-4a: month-partition maintenance for costing + serial-history parents (0036 functions)."""
+    return await _run_partition_maintenance(ctx, ("costing", "traceability"))
 
 
 # =========================================================================== FS-05 costing =========
@@ -356,6 +535,11 @@ async def replenishment_ordering_job(ctx: JobContext) -> dict[str, Any]:
 
     payload = {key: value for key, value in ctx.payload.items() if key not in {"job", "run_key"}}
     return await PlanningService(ctx.session, ctx.tenant_id).order_items(**payload)
+
+
+async def replenishment_partition_maintenance_job(ctx: JobContext) -> dict[str, Any]:
+    """P4-4a: month-partition maintenance for ``replenishment.demand_history`` (0043 function)."""
+    return await _run_partition_maintenance(ctx, ("replenishment",))
 
 
 # =========================================================================== FS-12 quality ==========
@@ -580,6 +764,7 @@ async def pricing_apply_effective_updates_job(ctx: JobContext) -> dict[str, Any]
 
 
 async def costing_cogs_true_up_job(ctx: JobContext) -> dict[str, Any]:
+    guard_job_posting("costing.cogs.true_up")
     from app.modules.costing.service import CostingService
 
     service = CostingService(ctx.session, ctx.tenant_id)
@@ -597,6 +782,7 @@ async def costing_cogs_true_up_job(ctx: JobContext) -> dict[str, Any]:
 
 
 async def costing_landedcost_allocate_job(ctx: JobContext) -> dict[str, Any]:
+    guard_job_posting("costing.landedcost.allocate")
     from app.modules.costing.service import CostingService
 
     service = CostingService(ctx.session, ctx.tenant_id)
@@ -614,6 +800,7 @@ async def costing_landedcost_allocate_job(ctx: JobContext) -> dict[str, Any]:
 
 
 async def costing_standards_revalue_job(ctx: JobContext) -> dict[str, Any]:
+    guard_job_posting("costing.standards.revalue")
     from app.modules.costing.service import CostingService
 
     service = CostingService(ctx.session, ctx.tenant_id)
@@ -813,6 +1000,7 @@ async def quality_trigger_evaluate_job(ctx: JobContext) -> dict[str, Any]:
 
 
 async def ledger_import_process_job(ctx: JobContext) -> dict[str, Any]:
+    guard_job_posting("ledger.import.process")
     from app.modules.inventory_ledger.facade import PostingPort
 
     port = PostingPort(ctx.session, ctx.tenant_id)
@@ -885,6 +1073,12 @@ JOB_SPECS: dict[str, JobSpec] = {
             "FS-00",
             "SSO connection health is checked on demand by the auth context; no scheduled probe",
             "SSO health monitor",
+        ),
+        _sweep(
+            "platform.partition.maintenance",
+            "FS-00",
+            platform_partition_maintenance_job,
+            "Create future month partitions and move DEFAULT rows for platform.audit_event/outbox_event (requires owner DDL role)",
         ),
         # FS-01 item master
         _sweep(
@@ -962,11 +1156,11 @@ JOB_SPECS: dict[str, JobSpec] = {
             ledger_import_process_job,
             "Validate/post UPLOADED and VALIDATED ledger import batches",
         ),
-        _noop(
+        _sweep(
             "ledger.partition.maintenance",
             "FS-04",
-            "no partitioned ledger parent tables exist in the current schema; migrations own partition DDL",
-            "Ledger partition maintenance",
+            ledger_partition_maintenance_job,
+            "Create future month partitions and move DEFAULT rows for costing/traceability parents (requires owner DDL role)",
         ),
         _sweep(
             "ledger.reconcile_balances",
@@ -1046,7 +1240,7 @@ JOB_SPECS: dict[str, JobSpec] = {
         _noop(
             "procurement.partition.maintenance",
             "FS-08",
-            "no partitioned procurement parent tables exist in the current schema; migrations own partition DDL",
+            "no procurement table is partitioned; the six partitioned parents are covered by the ledger, platform and replenishment partition-maintenance jobs",
             "Procurement partition maintenance",
         ),
         _command(
@@ -1076,6 +1270,12 @@ JOB_SPECS: dict[str, JobSpec] = {
         _sweep("replenishment.aim", "FS-10", replenishment_aim_job, "Run AIM replenishment calculation"),
         _sweep(
             "replenishment.ordering", "FS-10", replenishment_ordering_job, "Order replenishment suggestions per rules"
+        ),
+        _sweep(
+            "replenishment.partition.maintenance",
+            "FS-10",
+            replenishment_partition_maintenance_job,
+            "Create future month partitions and move DEFAULT rows for replenishment.demand_history (requires owner DDL role)",
         ),
         # FS-12 quality
         _sweep(

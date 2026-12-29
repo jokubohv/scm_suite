@@ -1,0 +1,3439 @@
+{
+  "meta": {
+    "generated_by": "tools/refresh_fk_appendix.py (task-66 R-31 metadata FK name alignment)",
+    "repo_baseline": "main @ 8058075",
+    "verified_snapshot": "2026-12-28 task-66 R-31 metadata FK name alignment (head 0044_reporting_completeness); metadata FK names pinned to installed 0044 DDL names; full 0035/0037/0038 metadata FK refresh from installed oracle + SQLAlchemy metadata",
+    "oracle_head": "0044_reporting_completeness",
+    "definitions": {
+      "migration_only_fks": "FK constraints added by migration DDL on the 86 core tables whose constraint name is not declared in SQLAlchemy metadata. 43 total = 1 (0005) + 3 (0006) + 6 (0007) + 8 (0008) + 21 (0013) + 1 (0015) + 3 (0017). Includes 4 target tables outside the core (pricing.*, procurement.*).",
+      "cross_entity_edges": "Installed FK edges whose child and target tables both belong to the 86 core tables and whose child and parent map to different logical entities (52 entity ids), including both metadata and migration-only constraints. Deduplicated by (child_entity, parent_entity, child_table, child_columns, target_table, target_columns).",
+      "entity_pairs": "Distinct (child_entity, parent_entity) pairs among cross_entity_edges: 135.",
+      "name_drifted_metadata_fks": "Installed FKs whose DDL name differs from the SQLAlchemy metadata name. R-31 aligned the 4 I-05 rows to the installed 0044 names (inventory_balance/inventory_balance_bin/inventory_balance_lot tenant FKs pinned as *_tenant_id_fkey; consignment transfer-line FK pinned as the 63-char truncated fk_consignment_ownership_transfer_consignment_ownership_transfe), so this list is empty (0 rows). Counted as metadata declarations; the 43 migration-only rows stay distinct.",
+      "source": "metadata = declared in app/modules/<module>/tables.py; migration = added by migration DDL under app/migrations/versions/; installed truth = phase2/expected-head-catalog.json."
+    },
+    "counts": {
+      "migration_only_fk_count": 43,
+      "cross_entity_edges": 151,
+      "cross_entity_metadata_edges": 116,
+      "cross_entity_migration_edges": 35,
+      "distinct_entity_pairs": 135
+    },
+    "metadata_fk_total_all_targets": 257,
+    "migration_only_fk_total": 43,
+    "installed_fk_total_expected": 300,
+    "entity_count": 52,
+    "core_table_count": 86,
+    "name_drifted_metadata_fk_count": 0
+  },
+  "migration_only_fks": [
+    {
+      "name": "fk_uom_type_base",
+      "child_table": "item_master.uom_type",
+      "child_columns": [
+        "tenant_id",
+        "base_uom_id"
+      ],
+      "target_table": "item_master.uom",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "on_delete": "NO ACTION",
+      "source": "migration",
+      "source_ref": "app/migrations/versions/0005_item_master_uom.py:59-60"
+    },
+    {
+      "name": "fk_item_sales_price_level_id",
+      "child_table": "item_master.item_sales",
+      "child_columns": [
+        "tenant_id",
+        "price_level_id"
+      ],
+      "target_table": "pricing.price_level",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "on_delete": "NO ACTION",
+      "source": "migration",
+      "source_ref": "app/migrations/versions/0006_pricing.py:30-34,247-269,294"
+    },
+    {
+      "name": "fk_item_sales_pricing_group_id",
+      "child_table": "item_master.item_sales",
+      "child_columns": [
+        "tenant_id",
+        "pricing_group_id"
+      ],
+      "target_table": "pricing.pricing_group",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "on_delete": "NO ACTION",
+      "source": "migration",
+      "source_ref": "app/migrations/versions/0006_pricing.py:30-34,247-269,294"
+    },
+    {
+      "name": "fk_item_sales_quantity_pricing_schedule_id",
+      "child_table": "item_master.item_sales",
+      "child_columns": [
+        "tenant_id",
+        "quantity_pricing_schedule_id"
+      ],
+      "target_table": "pricing.price_schedule",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "on_delete": "NO ACTION",
+      "source": "migration",
+      "source_ref": "app/migrations/versions/0006_pricing.py:30-34,247-269,294"
+    },
+    {
+      "name": "fk_item_bin_bin_id",
+      "child_table": "item_master.item_bin",
+      "child_columns": [
+        "tenant_id",
+        "bin_id"
+      ],
+      "target_table": "traceability.bin",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "on_delete": "NO ACTION",
+      "source": "migration",
+      "source_ref": "app/migrations/versions/0007_traceability_registry.py:37-44,257-289"
+    },
+    {
+      "name": "fk_item_bin_location_id",
+      "child_table": "item_master.item_bin",
+      "child_columns": [
+        "tenant_id",
+        "location_id"
+      ],
+      "target_table": "traceability.location",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "on_delete": "NO ACTION",
+      "source": "migration",
+      "source_ref": "app/migrations/versions/0007_traceability_registry.py:37-44,257-289"
+    },
+    {
+      "name": "fk_item_inventory_default_status_id",
+      "child_table": "item_master.item_inventory",
+      "child_columns": [
+        "tenant_id",
+        "default_status_id"
+      ],
+      "target_table": "traceability.inventory_status",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "on_delete": "NO ACTION",
+      "source": "migration",
+      "source_ref": "app/migrations/versions/0007_traceability_registry.py:37-44,257-289"
+    },
+    {
+      "name": "fk_item_location_default_bin_id",
+      "child_table": "item_master.item_location",
+      "child_columns": [
+        "tenant_id",
+        "default_bin_id"
+      ],
+      "target_table": "traceability.bin",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "on_delete": "NO ACTION",
+      "source": "migration",
+      "source_ref": "app/migrations/versions/0007_traceability_registry.py:37-44,257-289"
+    },
+    {
+      "name": "fk_item_location_default_status_id",
+      "child_table": "item_master.item_location",
+      "child_columns": [
+        "tenant_id",
+        "default_status_id"
+      ],
+      "target_table": "traceability.inventory_status",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "on_delete": "NO ACTION",
+      "source": "migration",
+      "source_ref": "app/migrations/versions/0007_traceability_registry.py:37-44,257-289"
+    },
+    {
+      "name": "fk_item_location_location_id",
+      "child_table": "item_master.item_location",
+      "child_columns": [
+        "tenant_id",
+        "location_id"
+      ],
+      "target_table": "traceability.location",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "on_delete": "NO ACTION",
+      "source": "migration",
+      "source_ref": "app/migrations/versions/0007_traceability_registry.py:37-44,257-289"
+    },
+    {
+      "name": "fk_adj_line_item",
+      "child_table": "inventory_ledger.inventory_adjustment_line",
+      "child_columns": [
+        "tenant_id",
+        "item_id"
+      ],
+      "target_table": "item_master.item",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "on_delete": "NO ACTION",
+      "source": "migration",
+      "source_ref": "app/migrations/versions/0008_ledger_core.py:133-169"
+    },
+    {
+      "name": "fk_dist_line_item",
+      "child_table": "inventory_ledger.inventory_distribution_line",
+      "child_columns": [
+        "tenant_id",
+        "item_id"
+      ],
+      "target_table": "item_master.item",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "on_delete": "NO ACTION",
+      "source": "migration",
+      "source_ref": "app/migrations/versions/0008_ledger_core.py:133-169"
+    },
+    {
+      "name": "fk_line_item",
+      "child_table": "inventory_ledger.inventory_transaction_line",
+      "child_columns": [
+        "tenant_id",
+        "item_id"
+      ],
+      "target_table": "item_master.item",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "on_delete": "NO ACTION",
+      "source": "migration",
+      "source_ref": "app/migrations/versions/0008_ledger_core.py:133-169"
+    },
+    {
+      "name": "fk_line_location",
+      "child_table": "inventory_ledger.inventory_transaction_line",
+      "child_columns": [
+        "tenant_id",
+        "location_id"
+      ],
+      "target_table": "traceability.location",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "on_delete": "NO ACTION",
+      "source": "migration",
+      "source_ref": "app/migrations/versions/0008_ledger_core.py:133-169"
+    },
+    {
+      "name": "fk_line_status",
+      "child_table": "inventory_ledger.inventory_transaction_line",
+      "child_columns": [
+        "tenant_id",
+        "inventory_status_id"
+      ],
+      "target_table": "traceability.inventory_status",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "on_delete": "NO ACTION",
+      "source": "migration",
+      "source_ref": "app/migrations/versions/0008_ledger_core.py:133-169"
+    },
+    {
+      "name": "fk_line_uom",
+      "child_table": "inventory_ledger.inventory_transaction_line",
+      "child_columns": [
+        "tenant_id",
+        "uom_id"
+      ],
+      "target_table": "item_master.uom",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "on_delete": "NO ACTION",
+      "source": "migration",
+      "source_ref": "app/migrations/versions/0008_ledger_core.py:133-169"
+    },
+    {
+      "name": "fk_to_line_item",
+      "child_table": "inventory_ledger.transfer_order_line",
+      "child_columns": [
+        "tenant_id",
+        "item_id"
+      ],
+      "target_table": "item_master.item",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "on_delete": "NO ACTION",
+      "source": "migration",
+      "source_ref": "app/migrations/versions/0008_ledger_core.py:133-169"
+    },
+    {
+      "name": "fk_transfer_line_item",
+      "child_table": "inventory_ledger.inventory_transfer_line",
+      "child_columns": [
+        "tenant_id",
+        "item_id"
+      ],
+      "target_table": "item_master.item",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "on_delete": "NO ACTION",
+      "source": "migration",
+      "source_ref": "app/migrations/versions/0008_ledger_core.py:133-169"
+    },
+    {
+      "name": "fk_inventory_adjustment_line_lot_id",
+      "child_table": "inventory_ledger.inventory_adjustment_line",
+      "child_columns": [
+        "tenant_id",
+        "lot_id"
+      ],
+      "target_table": "traceability.lot",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "on_delete": "NO ACTION",
+      "source": "migration",
+      "source_ref": "app/migrations/versions/0013_numbered_inventory.py:50-73,525-540"
+    },
+    {
+      "name": "fk_inventory_adjustment_line_serial_id",
+      "child_table": "inventory_ledger.inventory_adjustment_line",
+      "child_columns": [
+        "tenant_id",
+        "serial_id"
+      ],
+      "target_table": "traceability.serial_number",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "on_delete": "NO ACTION",
+      "source": "migration",
+      "source_ref": "app/migrations/versions/0013_numbered_inventory.py:50-73,525-540"
+    },
+    {
+      "name": "fk_inventory_balance_bin_lot_id",
+      "child_table": "inventory_ledger.inventory_balance_bin",
+      "child_columns": [
+        "tenant_id",
+        "lot_id"
+      ],
+      "target_table": "traceability.lot",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "on_delete": "NO ACTION",
+      "source": "migration",
+      "source_ref": "app/migrations/versions/0013_numbered_inventory.py:50-73,525-540"
+    },
+    {
+      "name": "fk_inventory_balance_bin_serial_id",
+      "child_table": "inventory_ledger.inventory_balance_bin",
+      "child_columns": [
+        "tenant_id",
+        "serial_id"
+      ],
+      "target_table": "traceability.serial_number",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "on_delete": "NO ACTION",
+      "source": "migration",
+      "source_ref": "app/migrations/versions/0013_numbered_inventory.py:50-73,525-540"
+    },
+    {
+      "name": "fk_inventory_balance_lot_id",
+      "child_table": "inventory_ledger.inventory_balance",
+      "child_columns": [
+        "tenant_id",
+        "lot_id"
+      ],
+      "target_table": "traceability.lot",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "on_delete": "NO ACTION",
+      "source": "migration",
+      "source_ref": "app/migrations/versions/0013_numbered_inventory.py:50-73,525-540"
+    },
+    {
+      "name": "fk_inventory_balance_lot_lot_id",
+      "child_table": "inventory_ledger.inventory_balance_lot",
+      "child_columns": [
+        "tenant_id",
+        "lot_id"
+      ],
+      "target_table": "traceability.lot",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "on_delete": "NO ACTION",
+      "source": "migration",
+      "source_ref": "app/migrations/versions/0013_numbered_inventory.py:50-73,525-540"
+    },
+    {
+      "name": "fk_inventory_balance_serial_id",
+      "child_table": "inventory_ledger.inventory_balance",
+      "child_columns": [
+        "tenant_id",
+        "serial_id"
+      ],
+      "target_table": "traceability.serial_number",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "on_delete": "NO ACTION",
+      "source": "migration",
+      "source_ref": "app/migrations/versions/0013_numbered_inventory.py:50-73,525-540"
+    },
+    {
+      "name": "fk_inventory_commitment_allocation_lot_id",
+      "child_table": "inventory_ledger.inventory_commitment_allocation",
+      "child_columns": [
+        "tenant_id",
+        "lot_id"
+      ],
+      "target_table": "traceability.lot",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "on_delete": "NO ACTION",
+      "source": "migration",
+      "source_ref": "app/migrations/versions/0013_numbered_inventory.py:50-73,525-540"
+    },
+    {
+      "name": "fk_inventory_commitment_allocation_serial_id",
+      "child_table": "inventory_ledger.inventory_commitment_allocation",
+      "child_columns": [
+        "tenant_id",
+        "serial_id"
+      ],
+      "target_table": "traceability.serial_number",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "on_delete": "NO ACTION",
+      "source": "migration",
+      "source_ref": "app/migrations/versions/0013_numbered_inventory.py:50-73,525-540"
+    },
+    {
+      "name": "fk_inventory_distribution_line_lot_id",
+      "child_table": "inventory_ledger.inventory_distribution_line",
+      "child_columns": [
+        "tenant_id",
+        "lot_id"
+      ],
+      "target_table": "traceability.lot",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "on_delete": "NO ACTION",
+      "source": "migration",
+      "source_ref": "app/migrations/versions/0013_numbered_inventory.py:50-73,525-540"
+    },
+    {
+      "name": "fk_inventory_distribution_line_serial_id",
+      "child_table": "inventory_ledger.inventory_distribution_line",
+      "child_columns": [
+        "tenant_id",
+        "serial_id"
+      ],
+      "target_table": "traceability.serial_number",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "on_delete": "NO ACTION",
+      "source": "migration",
+      "source_ref": "app/migrations/versions/0013_numbered_inventory.py:50-73,525-540"
+    },
+    {
+      "name": "fk_inventory_transaction_detail_lot_id",
+      "child_table": "inventory_ledger.inventory_transaction_detail",
+      "child_columns": [
+        "tenant_id",
+        "lot_id"
+      ],
+      "target_table": "traceability.lot",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "on_delete": "NO ACTION",
+      "source": "migration",
+      "source_ref": "app/migrations/versions/0013_numbered_inventory.py:50-73,525-540"
+    },
+    {
+      "name": "fk_inventory_transaction_detail_serial_id",
+      "child_table": "inventory_ledger.inventory_transaction_detail",
+      "child_columns": [
+        "tenant_id",
+        "serial_id"
+      ],
+      "target_table": "traceability.serial_number",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "on_delete": "NO ACTION",
+      "source": "migration",
+      "source_ref": "app/migrations/versions/0013_numbered_inventory.py:50-73,525-540"
+    },
+    {
+      "name": "fk_inventory_transaction_line_lot_id",
+      "child_table": "inventory_ledger.inventory_transaction_line",
+      "child_columns": [
+        "tenant_id",
+        "lot_id"
+      ],
+      "target_table": "traceability.lot",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "on_delete": "NO ACTION",
+      "source": "migration",
+      "source_ref": "app/migrations/versions/0013_numbered_inventory.py:50-73,525-540"
+    },
+    {
+      "name": "fk_inventory_transaction_line_serial_id",
+      "child_table": "inventory_ledger.inventory_transaction_line",
+      "child_columns": [
+        "tenant_id",
+        "serial_id"
+      ],
+      "target_table": "traceability.serial_number",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "on_delete": "NO ACTION",
+      "source": "migration",
+      "source_ref": "app/migrations/versions/0013_numbered_inventory.py:50-73,525-540"
+    },
+    {
+      "name": "fk_inventory_transfer_line_lot_id",
+      "child_table": "inventory_ledger.inventory_transfer_line",
+      "child_columns": [
+        "tenant_id",
+        "lot_id"
+      ],
+      "target_table": "traceability.lot",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "on_delete": "NO ACTION",
+      "source": "migration",
+      "source_ref": "app/migrations/versions/0013_numbered_inventory.py:50-73,525-540"
+    },
+    {
+      "name": "fk_inventory_worksheet_line_lot_id",
+      "child_table": "inventory_ledger.inventory_worksheet_line",
+      "child_columns": [
+        "tenant_id",
+        "lot_id"
+      ],
+      "target_table": "traceability.lot",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "on_delete": "NO ACTION",
+      "source": "migration",
+      "source_ref": "app/migrations/versions/0013_numbered_inventory.py:50-73,525-540"
+    },
+    {
+      "name": "fk_inventory_worksheet_line_serial_id",
+      "child_table": "inventory_ledger.inventory_worksheet_line",
+      "child_columns": [
+        "tenant_id",
+        "serial_id"
+      ],
+      "target_table": "traceability.serial_number",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "on_delete": "NO ACTION",
+      "source": "migration",
+      "source_ref": "app/migrations/versions/0013_numbered_inventory.py:50-73,525-540"
+    },
+    {
+      "name": "fk_item_cost_lot_id",
+      "child_table": "costing.item_cost",
+      "child_columns": [
+        "tenant_id",
+        "lot_id"
+      ],
+      "target_table": "traceability.lot",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "on_delete": "NO ACTION",
+      "source": "migration",
+      "source_ref": "app/migrations/versions/0013_numbered_inventory.py:50-73,525-540"
+    },
+    {
+      "name": "fk_item_cost_serial_id",
+      "child_table": "costing.item_cost",
+      "child_columns": [
+        "tenant_id",
+        "serial_id"
+      ],
+      "target_table": "traceability.serial_number",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "on_delete": "NO ACTION",
+      "source": "migration",
+      "source_ref": "app/migrations/versions/0013_numbered_inventory.py:50-73,525-540"
+    },
+    {
+      "name": "fk_transfer_order_line_lot_id",
+      "child_table": "inventory_ledger.transfer_order_line",
+      "child_columns": [
+        "tenant_id",
+        "lot_id"
+      ],
+      "target_table": "traceability.lot",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "on_delete": "NO ACTION",
+      "source": "migration",
+      "source_ref": "app/migrations/versions/0013_numbered_inventory.py:50-73,525-540"
+    },
+    {
+      "name": "fk_item_purchasing_preferred_vendor",
+      "child_table": "item_master.item_purchasing",
+      "child_columns": [
+        "tenant_id",
+        "preferred_vendor_id"
+      ],
+      "target_table": "procurement.vendor",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "on_delete": "SET NULL",
+      "source": "migration",
+      "source_ref": "app/migrations/versions/0015_procurement_vendors.py:213-217"
+    },
+    {
+      "name": "fk_landed_cost_vendor",
+      "child_table": "costing.landed_cost",
+      "child_columns": [
+        "tenant_id",
+        "vendor_id"
+      ],
+      "target_table": "procurement.vendor",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "on_delete": "SET NULL",
+      "source": "migration",
+      "source_ref": "app/migrations/versions/0017_procurement_billing.py:58-60"
+    },
+    {
+      "name": "fk_landed_alloc_receipt_line",
+      "child_table": "costing.landed_cost_allocation",
+      "child_columns": [
+        "tenant_id",
+        "item_receipt_line_id"
+      ],
+      "target_table": "procurement.item_receipt_line",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "on_delete": "NO ACTION",
+      "source": "migration",
+      "source_ref": "app/migrations/versions/0017_procurement_billing.py:61-64"
+    },
+    {
+      "name": "fk_cost_variance_vendor_bill_line",
+      "child_table": "costing.cost_variance",
+      "child_columns": [
+        "tenant_id",
+        "vendor_bill_line_id"
+      ],
+      "target_table": "procurement.vendor_bill_line",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "on_delete": "NO ACTION",
+      "source": "migration",
+      "source_ref": "app/migrations/versions/0017_procurement_billing.py:65-68"
+    }
+  ],
+  "name_drifted_metadata_fks": [],
+  "cross_entity_edges": [
+    {
+      "child_entity": "Bin",
+      "parent_entity": "Location",
+      "child_table": "traceability.bin",
+      "child_columns": [
+        "tenant_id",
+        "location_id"
+      ],
+      "target_table": "traceability.location",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_bin_location",
+      "source_ref": "app/modules/traceability/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "Bin",
+      "parent_entity": "UnitOfMeasure",
+      "child_table": "traceability.bin",
+      "child_columns": [
+        "tenant_id",
+        "capacity_uom_id"
+      ],
+      "target_table": "item_master.uom",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_bin_capacity_uom",
+      "source_ref": "app/modules/traceability/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "Bin",
+      "parent_entity": "Zone",
+      "child_table": "traceability.bin",
+      "child_columns": [
+        "tenant_id",
+        "zone_id"
+      ],
+      "target_table": "traceability.zone",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_bin_zone",
+      "source_ref": "app/modules/traceability/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "CogsAdjustment",
+      "parent_entity": "Item",
+      "child_table": "costing.cogs_adjustment_line",
+      "child_columns": [
+        "tenant_id",
+        "item_id"
+      ],
+      "target_table": "item_master.item",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_item_item_id",
+      "source_ref": "app/modules/costing/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "CogsAdjustment",
+      "parent_entity": "ItemCost",
+      "child_table": "costing.cogs_adjustment_line",
+      "child_columns": [
+        "tenant_id",
+        "item_cost_id"
+      ],
+      "target_table": "costing.item_cost",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_cogs_line_item_cost",
+      "source_ref": "app/modules/costing/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "CommitmentAllocation",
+      "parent_entity": "Bin",
+      "child_table": "inventory_ledger.inventory_commitment_allocation",
+      "child_columns": [
+        "tenant_id",
+        "bin_id"
+      ],
+      "target_table": "traceability.bin",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_inventory_commitment_allocation_bin_id",
+      "source_ref": "app/modules/inventory_ledger/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "CommitmentAllocation",
+      "parent_entity": "InventoryCommitment",
+      "child_table": "inventory_ledger.inventory_commitment_allocation",
+      "child_columns": [
+        "tenant_id",
+        "commitment_id"
+      ],
+      "target_table": "inventory_ledger.inventory_commitment",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_alloc_commitment",
+      "source_ref": "app/modules/inventory_ledger/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "CommitmentAllocation",
+      "parent_entity": "Lot",
+      "child_table": "inventory_ledger.inventory_commitment_allocation",
+      "child_columns": [
+        "tenant_id",
+        "lot_id"
+      ],
+      "target_table": "traceability.lot",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "migration",
+      "constraint": "fk_inventory_commitment_allocation_lot_id",
+      "source_ref": "app/migrations/versions/0013_numbered_inventory.py:50-73,525-540",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "CommitmentAllocation",
+      "parent_entity": "Serial",
+      "child_table": "inventory_ledger.inventory_commitment_allocation",
+      "child_columns": [
+        "tenant_id",
+        "serial_id"
+      ],
+      "target_table": "traceability.serial_number",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "migration",
+      "constraint": "fk_inventory_commitment_allocation_serial_id",
+      "source_ref": "app/migrations/versions/0013_numbered_inventory.py:50-73,525-540",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "ConsignmentAgreement",
+      "parent_entity": "InventoryStatus",
+      "child_table": "consigned.consignment_agreement_item",
+      "child_columns": [
+        "tenant_id",
+        "consigned_status_id"
+      ],
+      "target_table": "traceability.inventory_status",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_inventory_status_consigned_status_id",
+      "source_ref": "app/modules/consigned/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "ConsignmentAgreement",
+      "parent_entity": "InventoryStatus",
+      "child_table": "consigned.consignment_agreement_item",
+      "child_columns": [
+        "tenant_id",
+        "owned_status_id"
+      ],
+      "target_table": "traceability.inventory_status",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_inventory_status_owned_status_id",
+      "source_ref": "app/modules/consigned/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "ConsignmentAgreement",
+      "parent_entity": "Item",
+      "child_table": "consigned.consignment_agreement_item",
+      "child_columns": [
+        "tenant_id",
+        "item_id"
+      ],
+      "target_table": "item_master.item",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_item_item_id",
+      "source_ref": "app/modules/consigned/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "ConsignmentAgreement",
+      "parent_entity": "Location",
+      "child_table": "consigned.consignment_agreement_item",
+      "child_columns": [
+        "tenant_id",
+        "location_id"
+      ],
+      "target_table": "traceability.location",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_location_location_id",
+      "source_ref": "app/modules/consigned/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "ConsignmentConsumption",
+      "parent_entity": "ConsignmentAgreement",
+      "child_table": "consigned.consignment_consumption",
+      "child_columns": [
+        "tenant_id",
+        "consignment_agreement_id"
+      ],
+      "target_table": "consigned.consignment_agreement",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_consignment_agreement_consignment_agreement_id",
+      "source_ref": "app/modules/consigned/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "ConsignmentConsumption",
+      "parent_entity": "ConsignmentOwnershipTransfer",
+      "child_table": "consigned.consignment_consumption",
+      "child_columns": [
+        "tenant_id",
+        "source_transfer_line_id"
+      ],
+      "target_table": "consigned.consignment_ownership_transfer_line",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_consignment_ownership_transfer_line_source_transfer_line_id",
+      "source_ref": "app/modules/consigned/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "ConsignmentConsumption",
+      "parent_entity": "ConsignmentOwnershipTransfer",
+      "child_table": "consigned.consignment_consumption",
+      "child_columns": [
+        "tenant_id",
+        "source_transfer_id"
+      ],
+      "target_table": "consigned.consignment_ownership_transfer",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_consignment_ownership_transfer_source_transfer_id",
+      "source_ref": "app/modules/consigned/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "ConsignmentConsumption",
+      "parent_entity": "Item",
+      "child_table": "consigned.consignment_consumption",
+      "child_columns": [
+        "tenant_id",
+        "item_id"
+      ],
+      "target_table": "item_master.item",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_item_item_id",
+      "source_ref": "app/modules/consigned/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "ConsignmentConsumption",
+      "parent_entity": "Location",
+      "child_table": "consigned.consignment_consumption",
+      "child_columns": [
+        "tenant_id",
+        "location_id"
+      ],
+      "target_table": "traceability.location",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_location_location_id",
+      "source_ref": "app/modules/consigned/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "ConsignmentOwnershipTransfer",
+      "parent_entity": "Bin",
+      "child_table": "consigned.consignment_ownership_transfer_line",
+      "child_columns": [
+        "tenant_id",
+        "bin_id"
+      ],
+      "target_table": "traceability.bin",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_bin_bin_id",
+      "source_ref": "app/modules/consigned/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "ConsignmentOwnershipTransfer",
+      "parent_entity": "ConsignmentAgreement",
+      "child_table": "consigned.consignment_ownership_transfer",
+      "child_columns": [
+        "tenant_id",
+        "consignment_agreement_id"
+      ],
+      "target_table": "consigned.consignment_agreement",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_consignment_agreement_consignment_agreement_id",
+      "source_ref": "app/modules/consigned/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "ConsignmentOwnershipTransfer",
+      "parent_entity": "Item",
+      "child_table": "consigned.consignment_ownership_transfer_line",
+      "child_columns": [
+        "tenant_id",
+        "item_id"
+      ],
+      "target_table": "item_master.item",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_item_item_id",
+      "source_ref": "app/modules/consigned/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "ConsignmentOwnershipTransfer",
+      "parent_entity": "Location",
+      "child_table": "consigned.consignment_ownership_transfer_line",
+      "child_columns": [
+        "tenant_id",
+        "location_id"
+      ],
+      "target_table": "traceability.location",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_location_location_id",
+      "source_ref": "app/modules/consigned/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "ConsignmentOwnershipTransfer",
+      "parent_entity": "UnitOfMeasure",
+      "child_table": "consigned.consignment_ownership_transfer_line",
+      "child_columns": [
+        "tenant_id",
+        "uom_id"
+      ],
+      "target_table": "item_master.uom",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_uom_uom_id",
+      "source_ref": "app/modules/consigned/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "CostCategory",
+      "parent_entity": "ItemCategory",
+      "child_table": "costing.cost_template",
+      "child_columns": [
+        "tenant_id",
+        "item_category_id"
+      ],
+      "target_table": "item_master.item_category",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_item_category_item_category_id",
+      "source_ref": "app/modules/costing/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "CostCategory",
+      "parent_entity": "ItemType",
+      "child_table": "costing.cost_template",
+      "child_columns": [
+        "tenant_id",
+        "item_type_id"
+      ],
+      "target_table": "item_master.item_type_definition",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_item_type_definition_item_type_id",
+      "source_ref": "app/modules/costing/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "CostLayer",
+      "parent_entity": "ItemCost",
+      "child_table": "costing.cost_layer",
+      "child_columns": [
+        "tenant_id",
+        "item_cost_id"
+      ],
+      "target_table": "costing.item_cost",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_layer_item_cost",
+      "source_ref": "app/modules/costing/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "CostLayerConsumption",
+      "parent_entity": "CostLayer",
+      "child_table": "costing.cost_layer_consumption",
+      "child_columns": [
+        "tenant_id",
+        "cost_layer_id"
+      ],
+      "target_table": "costing.cost_layer",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_consumption_layer",
+      "source_ref": "app/modules/costing/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "CostLedgerEntry",
+      "parent_entity": "CostLayer",
+      "child_table": "costing.cost_ledger_entry",
+      "child_columns": [
+        "tenant_id",
+        "layer_id"
+      ],
+      "target_table": "costing.cost_layer",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_entry_layer",
+      "source_ref": "app/modules/costing/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "CostLedgerEntry",
+      "parent_entity": "ItemCost",
+      "child_table": "costing.cost_ledger_entry",
+      "child_columns": [
+        "tenant_id",
+        "item_cost_id"
+      ],
+      "target_table": "costing.item_cost",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_entry_item_cost",
+      "source_ref": "app/modules/costing/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "CostRevaluation",
+      "parent_entity": "CostVersion",
+      "child_table": "costing.cost_revaluation",
+      "child_columns": [
+        "tenant_id",
+        "cost_version_id"
+      ],
+      "target_table": "costing.cost_version",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_revaluation_version",
+      "source_ref": "app/modules/costing/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "CostRevaluation",
+      "parent_entity": "Item",
+      "child_table": "costing.cost_revaluation_line",
+      "child_columns": [
+        "tenant_id",
+        "item_id"
+      ],
+      "target_table": "item_master.item",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_item_item_id",
+      "source_ref": "app/modules/costing/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "CostRevaluation",
+      "parent_entity": "Location",
+      "child_table": "costing.cost_revaluation_line",
+      "child_columns": [
+        "tenant_id",
+        "location_id"
+      ],
+      "target_table": "traceability.location",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_location_location_id",
+      "source_ref": "app/modules/costing/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "CostVariance",
+      "parent_entity": "Item",
+      "child_table": "costing.cost_variance",
+      "child_columns": [
+        "tenant_id",
+        "item_id"
+      ],
+      "target_table": "item_master.item",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_item_item_id",
+      "source_ref": "app/modules/costing/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "CountRecount",
+      "parent_entity": "InventoryCountLine",
+      "child_table": "counts.inventory_count_recount",
+      "child_columns": [
+        "tenant_id",
+        "inventory_count_line_id"
+      ],
+      "target_table": "counts.inventory_count_line",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_inventory_count_recount_line",
+      "source_ref": "app/modules/counts/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "CountSnapshot",
+      "parent_entity": "Bin",
+      "child_table": "counts.inventory_count_snapshot",
+      "child_columns": [
+        "tenant_id",
+        "bin_id"
+      ],
+      "target_table": "traceability.bin",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_bin_bin_id",
+      "source_ref": "app/modules/counts/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "CountSnapshot",
+      "parent_entity": "InventoryCount",
+      "child_table": "counts.inventory_count_snapshot",
+      "child_columns": [
+        "tenant_id",
+        "inventory_count_id"
+      ],
+      "target_table": "counts.inventory_count",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_inventory_count_snapshot_count",
+      "source_ref": "app/modules/counts/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "CountSnapshot",
+      "parent_entity": "InventoryStatus",
+      "child_table": "counts.inventory_count_snapshot",
+      "child_columns": [
+        "tenant_id",
+        "inventory_status_id"
+      ],
+      "target_table": "traceability.inventory_status",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_inventory_status_inventory_status_id",
+      "source_ref": "app/modules/counts/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "CountSnapshot",
+      "parent_entity": "Item",
+      "child_table": "counts.inventory_count_snapshot",
+      "child_columns": [
+        "tenant_id",
+        "item_id"
+      ],
+      "target_table": "item_master.item",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_item_item_id",
+      "source_ref": "app/modules/counts/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "CountSnapshot",
+      "parent_entity": "Location",
+      "child_table": "counts.inventory_count_snapshot",
+      "child_columns": [
+        "tenant_id",
+        "location_id"
+      ],
+      "target_table": "traceability.location",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_location_location_id",
+      "source_ref": "app/modules/counts/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "CountSnapshot",
+      "parent_entity": "Lot",
+      "child_table": "counts.inventory_count_snapshot",
+      "child_columns": [
+        "tenant_id",
+        "lot_id"
+      ],
+      "target_table": "traceability.lot",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_lot_lot_id",
+      "source_ref": "app/modules/counts/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "CountSnapshot",
+      "parent_entity": "Serial",
+      "child_table": "counts.inventory_count_snapshot",
+      "child_columns": [
+        "tenant_id",
+        "serial_id"
+      ],
+      "target_table": "traceability.serial_number",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_serial_number_serial_id",
+      "source_ref": "app/modules/counts/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "CountSnapshot",
+      "parent_entity": "UnitOfMeasure",
+      "child_table": "counts.inventory_count_snapshot",
+      "child_columns": [
+        "tenant_id",
+        "uom_id"
+      ],
+      "target_table": "item_master.uom",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_uom_uom_id",
+      "source_ref": "app/modules/counts/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "ImportBatch",
+      "parent_entity": "InventoryTransaction",
+      "child_table": "inventory_ledger.import_batch_row",
+      "child_columns": [
+        "tenant_id",
+        "inventory_transaction_id"
+      ],
+      "target_table": "inventory_ledger.inventory_transaction",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_import_batch_row_inventory_transaction_id",
+      "source_ref": "app/modules/inventory_ledger/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryAdjustment",
+      "parent_entity": "ImportBatch",
+      "child_table": "inventory_ledger.inventory_adjustment",
+      "child_columns": [
+        "tenant_id",
+        "import_batch_id"
+      ],
+      "target_table": "inventory_ledger.import_batch",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_inventory_adjustment_import_batch_id",
+      "source_ref": "app/modules/inventory_ledger/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryAdjustment",
+      "parent_entity": "ImportBatch",
+      "child_table": "inventory_ledger.inventory_adjustment",
+      "child_columns": [
+        "tenant_id",
+        "import_batch_row_id"
+      ],
+      "target_table": "inventory_ledger.import_batch_row",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_inventory_adjustment_import_batch_row_id",
+      "source_ref": "app/modules/inventory_ledger/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryAdjustment",
+      "parent_entity": "Item",
+      "child_table": "inventory_ledger.inventory_adjustment_line",
+      "child_columns": [
+        "tenant_id",
+        "item_id"
+      ],
+      "target_table": "item_master.item",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "migration",
+      "constraint": "fk_adj_line_item",
+      "source_ref": "app/migrations/versions/0008_ledger_core.py:133-169",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryAdjustment",
+      "parent_entity": "Lot",
+      "child_table": "inventory_ledger.inventory_adjustment_line",
+      "child_columns": [
+        "tenant_id",
+        "lot_id"
+      ],
+      "target_table": "traceability.lot",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "migration",
+      "constraint": "fk_inventory_adjustment_line_lot_id",
+      "source_ref": "app/migrations/versions/0013_numbered_inventory.py:50-73,525-540",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryAdjustment",
+      "parent_entity": "Serial",
+      "child_table": "inventory_ledger.inventory_adjustment_line",
+      "child_columns": [
+        "tenant_id",
+        "serial_id"
+      ],
+      "target_table": "traceability.serial_number",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "migration",
+      "constraint": "fk_inventory_adjustment_line_serial_id",
+      "source_ref": "app/migrations/versions/0013_numbered_inventory.py:50-73,525-540",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryBalance",
+      "parent_entity": "InventoryStatus",
+      "child_table": "inventory_ledger.inventory_balance",
+      "child_columns": [
+        "tenant_id",
+        "inventory_status_id"
+      ],
+      "target_table": "traceability.inventory_status",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_inventory_balance_inventory_status_id",
+      "source_ref": "app/modules/inventory_ledger/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryBalance",
+      "parent_entity": "Item",
+      "child_table": "inventory_ledger.inventory_balance",
+      "child_columns": [
+        "tenant_id",
+        "item_id"
+      ],
+      "target_table": "item_master.item",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_inventory_balance_item_id",
+      "source_ref": "app/modules/inventory_ledger/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryBalance",
+      "parent_entity": "Location",
+      "child_table": "inventory_ledger.inventory_balance",
+      "child_columns": [
+        "tenant_id",
+        "location_id"
+      ],
+      "target_table": "traceability.location",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_inventory_balance_location_id",
+      "source_ref": "app/modules/inventory_ledger/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryBalance",
+      "parent_entity": "Lot",
+      "child_table": "inventory_ledger.inventory_balance",
+      "child_columns": [
+        "tenant_id",
+        "lot_id"
+      ],
+      "target_table": "traceability.lot",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "migration",
+      "constraint": "fk_inventory_balance_lot_id",
+      "source_ref": "app/migrations/versions/0013_numbered_inventory.py:50-73,525-540",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryBalance",
+      "parent_entity": "Serial",
+      "child_table": "inventory_ledger.inventory_balance",
+      "child_columns": [
+        "tenant_id",
+        "serial_id"
+      ],
+      "target_table": "traceability.serial_number",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "migration",
+      "constraint": "fk_inventory_balance_serial_id",
+      "source_ref": "app/migrations/versions/0013_numbered_inventory.py:50-73,525-540",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryBalanceBin",
+      "parent_entity": "Bin",
+      "child_table": "inventory_ledger.inventory_balance_bin",
+      "child_columns": [
+        "tenant_id",
+        "bin_id"
+      ],
+      "target_table": "traceability.bin",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_inventory_balance_bin_bin_id",
+      "source_ref": "app/modules/inventory_ledger/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryBalanceBin",
+      "parent_entity": "InventoryStatus",
+      "child_table": "inventory_ledger.inventory_balance_bin",
+      "child_columns": [
+        "tenant_id",
+        "inventory_status_id"
+      ],
+      "target_table": "traceability.inventory_status",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_inventory_balance_bin_inventory_status_id",
+      "source_ref": "app/modules/inventory_ledger/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryBalanceBin",
+      "parent_entity": "Item",
+      "child_table": "inventory_ledger.inventory_balance_bin",
+      "child_columns": [
+        "tenant_id",
+        "item_id"
+      ],
+      "target_table": "item_master.item",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_inventory_balance_bin_item_id",
+      "source_ref": "app/modules/inventory_ledger/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryBalanceBin",
+      "parent_entity": "Location",
+      "child_table": "inventory_ledger.inventory_balance_bin",
+      "child_columns": [
+        "tenant_id",
+        "location_id"
+      ],
+      "target_table": "traceability.location",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_inventory_balance_bin_location_id",
+      "source_ref": "app/modules/inventory_ledger/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryBalanceBin",
+      "parent_entity": "Lot",
+      "child_table": "inventory_ledger.inventory_balance_bin",
+      "child_columns": [
+        "tenant_id",
+        "lot_id"
+      ],
+      "target_table": "traceability.lot",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "migration",
+      "constraint": "fk_inventory_balance_bin_lot_id",
+      "source_ref": "app/migrations/versions/0013_numbered_inventory.py:50-73,525-540",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryBalanceBin",
+      "parent_entity": "Serial",
+      "child_table": "inventory_ledger.inventory_balance_bin",
+      "child_columns": [
+        "tenant_id",
+        "serial_id"
+      ],
+      "target_table": "traceability.serial_number",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "migration",
+      "constraint": "fk_inventory_balance_bin_serial_id",
+      "source_ref": "app/migrations/versions/0013_numbered_inventory.py:50-73,525-540",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryBalanceLot",
+      "parent_entity": "InventoryStatus",
+      "child_table": "inventory_ledger.inventory_balance_lot",
+      "child_columns": [
+        "tenant_id",
+        "inventory_status_id"
+      ],
+      "target_table": "traceability.inventory_status",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_inventory_balance_lot_inventory_status_id",
+      "source_ref": "app/modules/inventory_ledger/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryBalanceLot",
+      "parent_entity": "Item",
+      "child_table": "inventory_ledger.inventory_balance_lot",
+      "child_columns": [
+        "tenant_id",
+        "item_id"
+      ],
+      "target_table": "item_master.item",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_inventory_balance_lot_item_id",
+      "source_ref": "app/modules/inventory_ledger/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryBalanceLot",
+      "parent_entity": "Location",
+      "child_table": "inventory_ledger.inventory_balance_lot",
+      "child_columns": [
+        "tenant_id",
+        "location_id"
+      ],
+      "target_table": "traceability.location",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_inventory_balance_lot_location_id",
+      "source_ref": "app/modules/inventory_ledger/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryBalanceLot",
+      "parent_entity": "Lot",
+      "child_table": "inventory_ledger.inventory_balance_lot",
+      "child_columns": [
+        "tenant_id",
+        "lot_id"
+      ],
+      "target_table": "traceability.lot",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "migration",
+      "constraint": "fk_inventory_balance_lot_lot_id",
+      "source_ref": "app/migrations/versions/0013_numbered_inventory.py:50-73,525-540",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryCommitment",
+      "parent_entity": "InventoryStatus",
+      "child_table": "inventory_ledger.inventory_commitment",
+      "child_columns": [
+        "tenant_id",
+        "inventory_status_id"
+      ],
+      "target_table": "traceability.inventory_status",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_inventory_commitment_inventory_status_id",
+      "source_ref": "app/modules/inventory_ledger/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryCommitment",
+      "parent_entity": "Item",
+      "child_table": "inventory_ledger.inventory_commitment",
+      "child_columns": [
+        "tenant_id",
+        "item_id"
+      ],
+      "target_table": "item_master.item",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_inventory_commitment_item_id",
+      "source_ref": "app/modules/inventory_ledger/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryCommitment",
+      "parent_entity": "Location",
+      "child_table": "inventory_ledger.inventory_commitment",
+      "child_columns": [
+        "tenant_id",
+        "location_id"
+      ],
+      "target_table": "traceability.location",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_inventory_commitment_location_id",
+      "source_ref": "app/modules/inventory_ledger/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryCount",
+      "parent_entity": "CountPlan",
+      "child_table": "counts.inventory_count",
+      "child_columns": [
+        "tenant_id",
+        "count_plan_id"
+      ],
+      "target_table": "counts.count_plan",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_inventory_count_plan",
+      "source_ref": "app/modules/counts/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryCountLine",
+      "parent_entity": "Bin",
+      "child_table": "counts.inventory_count_line",
+      "child_columns": [
+        "tenant_id",
+        "bin_id"
+      ],
+      "target_table": "traceability.bin",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_bin_bin_id",
+      "source_ref": "app/modules/counts/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryCountLine",
+      "parent_entity": "InventoryCount",
+      "child_table": "counts.inventory_count_line",
+      "child_columns": [
+        "tenant_id",
+        "inventory_count_id"
+      ],
+      "target_table": "counts.inventory_count",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_inventory_count_line_count",
+      "source_ref": "app/modules/counts/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryCountLine",
+      "parent_entity": "InventoryStatus",
+      "child_table": "counts.inventory_count_line",
+      "child_columns": [
+        "tenant_id",
+        "inventory_status_id"
+      ],
+      "target_table": "traceability.inventory_status",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_inventory_status_inventory_status_id",
+      "source_ref": "app/modules/counts/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryCountLine",
+      "parent_entity": "Item",
+      "child_table": "counts.inventory_count_line",
+      "child_columns": [
+        "tenant_id",
+        "item_id"
+      ],
+      "target_table": "item_master.item",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_item_item_id",
+      "source_ref": "app/modules/counts/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryCountLine",
+      "parent_entity": "Location",
+      "child_table": "counts.inventory_count_line",
+      "child_columns": [
+        "tenant_id",
+        "location_id"
+      ],
+      "target_table": "traceability.location",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_location_location_id",
+      "source_ref": "app/modules/counts/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryCountLine",
+      "parent_entity": "Lot",
+      "child_table": "counts.inventory_count_line",
+      "child_columns": [
+        "tenant_id",
+        "lot_id"
+      ],
+      "target_table": "traceability.lot",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_lot_lot_id",
+      "source_ref": "app/modules/counts/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryCountLine",
+      "parent_entity": "Serial",
+      "child_table": "counts.inventory_count_line",
+      "child_columns": [
+        "tenant_id",
+        "serial_id"
+      ],
+      "target_table": "traceability.serial_number",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_serial_number_serial_id",
+      "source_ref": "app/modules/counts/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryCountLine",
+      "parent_entity": "UnitOfMeasure",
+      "child_table": "counts.inventory_count_line",
+      "child_columns": [
+        "tenant_id",
+        "uom_id"
+      ],
+      "target_table": "item_master.uom",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_uom_uom_id",
+      "source_ref": "app/modules/counts/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryDistribution",
+      "parent_entity": "Item",
+      "child_table": "inventory_ledger.inventory_distribution_line",
+      "child_columns": [
+        "tenant_id",
+        "item_id"
+      ],
+      "target_table": "item_master.item",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "migration",
+      "constraint": "fk_dist_line_item",
+      "source_ref": "app/migrations/versions/0008_ledger_core.py:133-169",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryDistribution",
+      "parent_entity": "Lot",
+      "child_table": "inventory_ledger.inventory_distribution_line",
+      "child_columns": [
+        "tenant_id",
+        "lot_id"
+      ],
+      "target_table": "traceability.lot",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "migration",
+      "constraint": "fk_inventory_distribution_line_lot_id",
+      "source_ref": "app/migrations/versions/0013_numbered_inventory.py:50-73,525-540",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryDistribution",
+      "parent_entity": "Serial",
+      "child_table": "inventory_ledger.inventory_distribution_line",
+      "child_columns": [
+        "tenant_id",
+        "serial_id"
+      ],
+      "target_table": "traceability.serial_number",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "migration",
+      "constraint": "fk_inventory_distribution_line_serial_id",
+      "source_ref": "app/migrations/versions/0013_numbered_inventory.py:50-73,525-540",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryInTransit",
+      "parent_entity": "Item",
+      "child_table": "inventory_ledger.inventory_in_transit",
+      "child_columns": [
+        "tenant_id",
+        "item_id"
+      ],
+      "target_table": "item_master.item",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_inventory_in_transit_item_id",
+      "source_ref": "app/modules/inventory_ledger/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryInTransit",
+      "parent_entity": "Location",
+      "child_table": "inventory_ledger.inventory_in_transit",
+      "child_columns": [
+        "tenant_id",
+        "from_location_id"
+      ],
+      "target_table": "traceability.location",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_inventory_in_transit_from_location_id",
+      "source_ref": "app/modules/inventory_ledger/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryInTransit",
+      "parent_entity": "Location",
+      "child_table": "inventory_ledger.inventory_in_transit",
+      "child_columns": [
+        "tenant_id",
+        "holder_location_id"
+      ],
+      "target_table": "traceability.location",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_inventory_in_transit_holder_location_id",
+      "source_ref": "app/modules/inventory_ledger/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryInTransit",
+      "parent_entity": "Location",
+      "child_table": "inventory_ledger.inventory_in_transit",
+      "child_columns": [
+        "tenant_id",
+        "to_location_id"
+      ],
+      "target_table": "traceability.location",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_inventory_in_transit_to_location_id",
+      "source_ref": "app/modules/inventory_ledger/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryInTransit",
+      "parent_entity": "TransferOrder",
+      "child_table": "inventory_ledger.inventory_in_transit",
+      "child_columns": [
+        "tenant_id",
+        "transfer_order_line_id"
+      ],
+      "target_table": "inventory_ledger.transfer_order_line",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_inventory_in_transit_transfer_order_line_id",
+      "source_ref": "app/modules/inventory_ledger/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryTransaction",
+      "parent_entity": "ImportBatch",
+      "child_table": "inventory_ledger.inventory_transaction",
+      "child_columns": [
+        "tenant_id",
+        "import_batch_id"
+      ],
+      "target_table": "inventory_ledger.import_batch",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_inventory_transaction_import_batch_id",
+      "source_ref": "app/modules/inventory_ledger/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryTransactionDetail",
+      "parent_entity": "Bin",
+      "child_table": "inventory_ledger.inventory_transaction_detail",
+      "child_columns": [
+        "tenant_id",
+        "bin_id"
+      ],
+      "target_table": "traceability.bin",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_inventory_transaction_detail_bin_id",
+      "source_ref": "app/modules/inventory_ledger/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryTransactionDetail",
+      "parent_entity": "InventoryStatus",
+      "child_table": "inventory_ledger.inventory_transaction_detail",
+      "child_columns": [
+        "tenant_id",
+        "inventory_status_id"
+      ],
+      "target_table": "traceability.inventory_status",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_inventory_transaction_detail_inventory_status_id",
+      "source_ref": "app/modules/inventory_ledger/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryTransactionDetail",
+      "parent_entity": "InventoryTransaction",
+      "child_table": "inventory_ledger.inventory_transaction_detail",
+      "child_columns": [
+        "tenant_id",
+        "inventory_transaction_id"
+      ],
+      "target_table": "inventory_ledger.inventory_transaction",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_inventory_transaction_detail_inventory_transaction_id",
+      "source_ref": "app/modules/inventory_ledger/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryTransactionDetail",
+      "parent_entity": "InventoryTransactionLine",
+      "child_table": "inventory_ledger.inventory_transaction_detail",
+      "child_columns": [
+        "tenant_id",
+        "inventory_transaction_line_id"
+      ],
+      "target_table": "inventory_ledger.inventory_transaction_line",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_detail_line",
+      "source_ref": "app/modules/inventory_ledger/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryTransactionDetail",
+      "parent_entity": "Lot",
+      "child_table": "inventory_ledger.inventory_transaction_detail",
+      "child_columns": [
+        "tenant_id",
+        "lot_id"
+      ],
+      "target_table": "traceability.lot",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "migration",
+      "constraint": "fk_inventory_transaction_detail_lot_id",
+      "source_ref": "app/migrations/versions/0013_numbered_inventory.py:50-73,525-540",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryTransactionDetail",
+      "parent_entity": "Serial",
+      "child_table": "inventory_ledger.inventory_transaction_detail",
+      "child_columns": [
+        "tenant_id",
+        "serial_id"
+      ],
+      "target_table": "traceability.serial_number",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "migration",
+      "constraint": "fk_inventory_transaction_detail_serial_id",
+      "source_ref": "app/migrations/versions/0013_numbered_inventory.py:50-73,525-540",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryTransactionLine",
+      "parent_entity": "InventoryStatus",
+      "child_table": "inventory_ledger.inventory_transaction_line",
+      "child_columns": [
+        "tenant_id",
+        "inventory_status_id"
+      ],
+      "target_table": "traceability.inventory_status",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "migration",
+      "constraint": "fk_line_status",
+      "source_ref": "app/migrations/versions/0008_ledger_core.py:133-169",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryTransactionLine",
+      "parent_entity": "InventoryTransaction",
+      "child_table": "inventory_ledger.inventory_transaction_line",
+      "child_columns": [
+        "tenant_id",
+        "inventory_transaction_id"
+      ],
+      "target_table": "inventory_ledger.inventory_transaction",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_line_txn",
+      "source_ref": "app/modules/inventory_ledger/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryTransactionLine",
+      "parent_entity": "Item",
+      "child_table": "inventory_ledger.inventory_transaction_line",
+      "child_columns": [
+        "tenant_id",
+        "item_id"
+      ],
+      "target_table": "item_master.item",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "migration",
+      "constraint": "fk_line_item",
+      "source_ref": "app/migrations/versions/0008_ledger_core.py:133-169",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryTransactionLine",
+      "parent_entity": "Location",
+      "child_table": "inventory_ledger.inventory_transaction_line",
+      "child_columns": [
+        "tenant_id",
+        "location_id"
+      ],
+      "target_table": "traceability.location",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "migration",
+      "constraint": "fk_line_location",
+      "source_ref": "app/migrations/versions/0008_ledger_core.py:133-169",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryTransactionLine",
+      "parent_entity": "Lot",
+      "child_table": "inventory_ledger.inventory_transaction_line",
+      "child_columns": [
+        "tenant_id",
+        "lot_id"
+      ],
+      "target_table": "traceability.lot",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "migration",
+      "constraint": "fk_inventory_transaction_line_lot_id",
+      "source_ref": "app/migrations/versions/0013_numbered_inventory.py:50-73,525-540",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryTransactionLine",
+      "parent_entity": "Serial",
+      "child_table": "inventory_ledger.inventory_transaction_line",
+      "child_columns": [
+        "tenant_id",
+        "serial_id"
+      ],
+      "target_table": "traceability.serial_number",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "migration",
+      "constraint": "fk_inventory_transaction_line_serial_id",
+      "source_ref": "app/migrations/versions/0013_numbered_inventory.py:50-73,525-540",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryTransactionLine",
+      "parent_entity": "UnitOfMeasure",
+      "child_table": "inventory_ledger.inventory_transaction_line",
+      "child_columns": [
+        "tenant_id",
+        "uom_id"
+      ],
+      "target_table": "item_master.uom",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "migration",
+      "constraint": "fk_line_uom",
+      "source_ref": "app/migrations/versions/0008_ledger_core.py:133-169",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryTransfer",
+      "parent_entity": "Item",
+      "child_table": "inventory_ledger.inventory_transfer_line",
+      "child_columns": [
+        "tenant_id",
+        "item_id"
+      ],
+      "target_table": "item_master.item",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "migration",
+      "constraint": "fk_transfer_line_item",
+      "source_ref": "app/migrations/versions/0008_ledger_core.py:133-169",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryTransfer",
+      "parent_entity": "Lot",
+      "child_table": "inventory_ledger.inventory_transfer_line",
+      "child_columns": [
+        "tenant_id",
+        "lot_id"
+      ],
+      "target_table": "traceability.lot",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "migration",
+      "constraint": "fk_inventory_transfer_line_lot_id",
+      "source_ref": "app/migrations/versions/0013_numbered_inventory.py:50-73,525-540",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryWorksheet",
+      "parent_entity": "Bin",
+      "child_table": "inventory_ledger.inventory_worksheet_line",
+      "child_columns": [
+        "tenant_id",
+        "bin_id"
+      ],
+      "target_table": "traceability.bin",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_inventory_worksheet_line_bin_id",
+      "source_ref": "app/modules/inventory_ledger/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryWorksheet",
+      "parent_entity": "InventoryReasonCode",
+      "child_table": "inventory_ledger.inventory_worksheet_line",
+      "child_columns": [
+        "tenant_id",
+        "reason_code_id"
+      ],
+      "target_table": "inventory_ledger.inventory_reason_code",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_inventory_worksheet_line_reason_code_id",
+      "source_ref": "app/modules/inventory_ledger/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryWorksheet",
+      "parent_entity": "InventoryStatus",
+      "child_table": "inventory_ledger.inventory_worksheet_line",
+      "child_columns": [
+        "tenant_id",
+        "inventory_status_id"
+      ],
+      "target_table": "traceability.inventory_status",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_inventory_worksheet_line_inventory_status_id",
+      "source_ref": "app/modules/inventory_ledger/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryWorksheet",
+      "parent_entity": "Item",
+      "child_table": "inventory_ledger.inventory_worksheet_line",
+      "child_columns": [
+        "tenant_id",
+        "item_id"
+      ],
+      "target_table": "item_master.item",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_inventory_worksheet_line_item_id",
+      "source_ref": "app/modules/inventory_ledger/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryWorksheet",
+      "parent_entity": "Location",
+      "child_table": "inventory_ledger.inventory_worksheet_line",
+      "child_columns": [
+        "tenant_id",
+        "location_id"
+      ],
+      "target_table": "traceability.location",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_inventory_worksheet_line_location_id",
+      "source_ref": "app/modules/inventory_ledger/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryWorksheet",
+      "parent_entity": "Lot",
+      "child_table": "inventory_ledger.inventory_worksheet_line",
+      "child_columns": [
+        "tenant_id",
+        "lot_id"
+      ],
+      "target_table": "traceability.lot",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "migration",
+      "constraint": "fk_inventory_worksheet_line_lot_id",
+      "source_ref": "app/migrations/versions/0013_numbered_inventory.py:50-73,525-540",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryWorksheet",
+      "parent_entity": "Serial",
+      "child_table": "inventory_ledger.inventory_worksheet_line",
+      "child_columns": [
+        "tenant_id",
+        "serial_id"
+      ],
+      "target_table": "traceability.serial_number",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "migration",
+      "constraint": "fk_inventory_worksheet_line_serial_id",
+      "source_ref": "app/migrations/versions/0013_numbered_inventory.py:50-73,525-540",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "InventoryWorksheet",
+      "parent_entity": "UnitOfMeasure",
+      "child_table": "inventory_ledger.inventory_worksheet_line",
+      "child_columns": [
+        "tenant_id",
+        "uom_id"
+      ],
+      "target_table": "item_master.uom",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_inventory_worksheet_line_uom_id",
+      "source_ref": "app/modules/inventory_ledger/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "Item",
+      "parent_entity": "ItemCategory",
+      "child_table": "item_master.item",
+      "child_columns": [
+        "tenant_id",
+        "item_category_id"
+      ],
+      "target_table": "item_master.item_category",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_item_category",
+      "source_ref": "app/modules/item_master/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "Item",
+      "parent_entity": "ItemType",
+      "child_table": "item_master.item",
+      "child_columns": [
+        "tenant_id",
+        "item_type_id"
+      ],
+      "target_table": "item_master.item_type_definition",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_item_type",
+      "source_ref": "app/modules/item_master/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "Item",
+      "parent_entity": "UnitOfMeasure",
+      "child_table": "item_master.item",
+      "child_columns": [
+        "tenant_id",
+        "base_uom_id"
+      ],
+      "target_table": "item_master.uom",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_item_base_uom",
+      "source_ref": "app/modules/item_master/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "Item",
+      "parent_entity": "UnitOfMeasure",
+      "child_table": "item_master.item",
+      "child_columns": [
+        "tenant_id",
+        "units_type_id"
+      ],
+      "target_table": "item_master.uom_type",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_item_units_type",
+      "source_ref": "app/modules/item_master/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "ItemCategory",
+      "parent_entity": "Item",
+      "child_table": "item_master.item_category_member",
+      "child_columns": [
+        "tenant_id",
+        "item_id"
+      ],
+      "target_table": "item_master.item",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_item_category_member_item",
+      "source_ref": "app/modules/item_master/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "ItemCost",
+      "parent_entity": "Item",
+      "child_table": "costing.item_cost",
+      "child_columns": [
+        "tenant_id",
+        "item_id"
+      ],
+      "target_table": "item_master.item",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_item_item_id",
+      "source_ref": "app/modules/costing/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "ItemCost",
+      "parent_entity": "Location",
+      "child_table": "costing.item_cost",
+      "child_columns": [
+        "tenant_id",
+        "location_id"
+      ],
+      "target_table": "traceability.location",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_location_location_id",
+      "source_ref": "app/modules/costing/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "ItemCost",
+      "parent_entity": "LocationCostingGroup",
+      "child_table": "costing.item_cost",
+      "child_columns": [
+        "tenant_id",
+        "location_costing_group_id"
+      ],
+      "target_table": "costing.location_costing_group",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_item_cost_group",
+      "source_ref": "app/modules/costing/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "ItemCost",
+      "parent_entity": "Lot",
+      "child_table": "costing.item_cost",
+      "child_columns": [
+        "tenant_id",
+        "lot_id"
+      ],
+      "target_table": "traceability.lot",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "migration",
+      "constraint": "fk_item_cost_lot_id",
+      "source_ref": "app/migrations/versions/0013_numbered_inventory.py:50-73,525-540",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "ItemCost",
+      "parent_entity": "Serial",
+      "child_table": "costing.item_cost",
+      "child_columns": [
+        "tenant_id",
+        "serial_id"
+      ],
+      "target_table": "traceability.serial_number",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "migration",
+      "constraint": "fk_item_cost_serial_id",
+      "source_ref": "app/migrations/versions/0013_numbered_inventory.py:50-73,525-540",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "ItemInventoryPolicy",
+      "parent_entity": "InventoryStatus",
+      "child_table": "item_master.item_inventory",
+      "child_columns": [
+        "tenant_id",
+        "default_status_id"
+      ],
+      "target_table": "traceability.inventory_status",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "migration",
+      "constraint": "fk_item_inventory_default_status_id",
+      "source_ref": "app/migrations/versions/0007_traceability_registry.py:37-44,257-289",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "ItemInventoryPolicy",
+      "parent_entity": "Item",
+      "child_table": "item_master.item_inventory",
+      "child_columns": [
+        "tenant_id",
+        "item_id"
+      ],
+      "target_table": "item_master.item",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_item_inventory_item",
+      "source_ref": "app/modules/item_master/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "ItemLocationPolicy",
+      "parent_entity": "Bin",
+      "child_table": "item_master.item_bin",
+      "child_columns": [
+        "tenant_id",
+        "bin_id"
+      ],
+      "target_table": "traceability.bin",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "migration",
+      "constraint": "fk_item_bin_bin_id",
+      "source_ref": "app/migrations/versions/0007_traceability_registry.py:37-44,257-289",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "ItemLocationPolicy",
+      "parent_entity": "Bin",
+      "child_table": "item_master.item_location",
+      "child_columns": [
+        "tenant_id",
+        "default_bin_id"
+      ],
+      "target_table": "traceability.bin",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "migration",
+      "constraint": "fk_item_location_default_bin_id",
+      "source_ref": "app/migrations/versions/0007_traceability_registry.py:37-44,257-289",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "ItemLocationPolicy",
+      "parent_entity": "InventoryStatus",
+      "child_table": "item_master.item_location",
+      "child_columns": [
+        "tenant_id",
+        "default_status_id"
+      ],
+      "target_table": "traceability.inventory_status",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "migration",
+      "constraint": "fk_item_location_default_status_id",
+      "source_ref": "app/migrations/versions/0007_traceability_registry.py:37-44,257-289",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "ItemLocationPolicy",
+      "parent_entity": "Item",
+      "child_table": "item_master.item_bin",
+      "child_columns": [
+        "tenant_id",
+        "item_id"
+      ],
+      "target_table": "item_master.item",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_item_bin_item",
+      "source_ref": "app/modules/item_master/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "ItemLocationPolicy",
+      "parent_entity": "Item",
+      "child_table": "item_master.item_location",
+      "child_columns": [
+        "tenant_id",
+        "item_id"
+      ],
+      "target_table": "item_master.item",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_item_location_item",
+      "source_ref": "app/modules/item_master/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "ItemLocationPolicy",
+      "parent_entity": "Location",
+      "child_table": "item_master.item_bin",
+      "child_columns": [
+        "tenant_id",
+        "location_id"
+      ],
+      "target_table": "traceability.location",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "migration",
+      "constraint": "fk_item_bin_location_id",
+      "source_ref": "app/migrations/versions/0007_traceability_registry.py:37-44,257-289",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "ItemLocationPolicy",
+      "parent_entity": "Location",
+      "child_table": "item_master.item_location",
+      "child_columns": [
+        "tenant_id",
+        "location_id"
+      ],
+      "target_table": "traceability.location",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "migration",
+      "constraint": "fk_item_location_location_id",
+      "source_ref": "app/migrations/versions/0007_traceability_registry.py:37-44,257-289",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "ItemUom",
+      "parent_entity": "Item",
+      "child_table": "item_master.item_uom",
+      "child_columns": [
+        "tenant_id",
+        "item_id"
+      ],
+      "target_table": "item_master.item",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_item_uom_item",
+      "source_ref": "app/modules/item_master/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "ItemUom",
+      "parent_entity": "UnitOfMeasure",
+      "child_table": "item_master.item_uom",
+      "child_columns": [
+        "tenant_id",
+        "uom_id"
+      ],
+      "target_table": "item_master.uom",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_item_uom_uom",
+      "source_ref": "app/modules/item_master/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "LandedCost",
+      "parent_entity": "CostCategory",
+      "child_table": "costing.estimated_landed_cost_template_line",
+      "child_columns": [
+        "tenant_id",
+        "cost_category_id"
+      ],
+      "target_table": "costing.cost_category",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_elc_line_category",
+      "source_ref": "app/modules/costing/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "LandedCost",
+      "parent_entity": "CostCategory",
+      "child_table": "costing.landed_cost_line",
+      "child_columns": [
+        "tenant_id",
+        "cost_category_id"
+      ],
+      "target_table": "costing.cost_category",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_landed_line_category",
+      "source_ref": "app/modules/costing/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "LandedCost",
+      "parent_entity": "Item",
+      "child_table": "costing.landed_cost_allocation",
+      "child_columns": [
+        "tenant_id",
+        "item_id"
+      ],
+      "target_table": "item_master.item",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_item_item_id",
+      "source_ref": "app/modules/costing/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "LocationCostingGroup",
+      "parent_entity": "Location",
+      "child_table": "costing.location_costing_group_member",
+      "child_columns": [
+        "tenant_id",
+        "location_id"
+      ],
+      "target_table": "traceability.location",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_location_location_id",
+      "source_ref": "app/modules/costing/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "Lot",
+      "parent_entity": "Item",
+      "child_table": "traceability.lot",
+      "child_columns": [
+        "tenant_id",
+        "item_id"
+      ],
+      "target_table": "item_master.item",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_lot_item",
+      "source_ref": "app/modules/traceability_numbered/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "Serial",
+      "parent_entity": "Bin",
+      "child_table": "traceability.serial_number",
+      "child_columns": [
+        "tenant_id",
+        "current_bin_id"
+      ],
+      "target_table": "traceability.bin",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_serial_bin",
+      "source_ref": "app/modules/traceability_numbered/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "Serial",
+      "parent_entity": "InventoryStatus",
+      "child_table": "traceability.serial_number",
+      "child_columns": [
+        "tenant_id",
+        "current_status_id"
+      ],
+      "target_table": "traceability.inventory_status",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_serial_status",
+      "source_ref": "app/modules/traceability_numbered/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "Serial",
+      "parent_entity": "Item",
+      "child_table": "traceability.serial_number",
+      "child_columns": [
+        "tenant_id",
+        "item_id"
+      ],
+      "target_table": "item_master.item",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_serial_item",
+      "source_ref": "app/modules/traceability_numbered/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "Serial",
+      "parent_entity": "Location",
+      "child_table": "traceability.serial_number",
+      "child_columns": [
+        "tenant_id",
+        "current_location_id"
+      ],
+      "target_table": "traceability.location",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_serial_location",
+      "source_ref": "app/modules/traceability_numbered/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "SerialEvent",
+      "parent_entity": "Serial",
+      "child_table": "traceability.serial_number_history",
+      "child_columns": [
+        "tenant_id",
+        "serial_id"
+      ],
+      "target_table": "traceability.serial_number",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_history_serial",
+      "source_ref": "app/modules/traceability_numbered/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "StandardCost",
+      "parent_entity": "CostCategory",
+      "child_table": "costing.cost_rollup_line",
+      "child_columns": [
+        "tenant_id",
+        "cost_category_id"
+      ],
+      "target_table": "costing.cost_category",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_rollup_line_category",
+      "source_ref": "app/modules/costing/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "StandardCost",
+      "parent_entity": "CostCategory",
+      "child_table": "costing.planned_standard_cost",
+      "child_columns": [
+        "tenant_id",
+        "cost_category_id"
+      ],
+      "target_table": "costing.cost_category",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_planned_standard_category",
+      "source_ref": "app/modules/costing/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "StandardCost",
+      "parent_entity": "CostCategory",
+      "child_table": "costing.standard_cost",
+      "child_columns": [
+        "tenant_id",
+        "cost_category_id"
+      ],
+      "target_table": "costing.cost_category",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_standard_cost_category",
+      "source_ref": "app/modules/costing/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "StandardCost",
+      "parent_entity": "CostVersion",
+      "child_table": "costing.cost_rollup_run",
+      "child_columns": [
+        "tenant_id",
+        "cost_version_id"
+      ],
+      "target_table": "costing.cost_version",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_rollup_run_version",
+      "source_ref": "app/modules/costing/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "StandardCost",
+      "parent_entity": "CostVersion",
+      "child_table": "costing.planned_standard_cost",
+      "child_columns": [
+        "tenant_id",
+        "cost_version_id"
+      ],
+      "target_table": "costing.cost_version",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_planned_standard_version",
+      "source_ref": "app/modules/costing/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "StandardCost",
+      "parent_entity": "CostVersion",
+      "child_table": "costing.standard_cost",
+      "child_columns": [
+        "tenant_id",
+        "cost_version_id"
+      ],
+      "target_table": "costing.cost_version",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_standard_cost_version",
+      "source_ref": "app/modules/costing/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "StandardCost",
+      "parent_entity": "Item",
+      "child_table": "costing.cost_rollup_line",
+      "child_columns": [
+        "tenant_id",
+        "item_id"
+      ],
+      "target_table": "item_master.item",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_item_item_id",
+      "source_ref": "app/modules/costing/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "StandardCost",
+      "parent_entity": "Item",
+      "child_table": "costing.planned_standard_cost",
+      "child_columns": [
+        "tenant_id",
+        "item_id"
+      ],
+      "target_table": "item_master.item",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_item_item_id",
+      "source_ref": "app/modules/costing/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "StandardCost",
+      "parent_entity": "Item",
+      "child_table": "costing.standard_cost",
+      "child_columns": [
+        "tenant_id",
+        "item_id"
+      ],
+      "target_table": "item_master.item",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_item_item_id",
+      "source_ref": "app/modules/costing/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "TransferOrder",
+      "parent_entity": "InventoryTransaction",
+      "child_table": "inventory_ledger.transfer_order_stage_link",
+      "child_columns": [
+        "tenant_id",
+        "inventory_transaction_id"
+      ],
+      "target_table": "inventory_ledger.inventory_transaction",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_transfer_order_stage_link_inventory_transaction_id",
+      "source_ref": "app/modules/inventory_ledger/tables.py",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "TransferOrder",
+      "parent_entity": "Item",
+      "child_table": "inventory_ledger.transfer_order_line",
+      "child_columns": [
+        "tenant_id",
+        "item_id"
+      ],
+      "target_table": "item_master.item",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "migration",
+      "constraint": "fk_to_line_item",
+      "source_ref": "app/migrations/versions/0008_ledger_core.py:133-169",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "TransferOrder",
+      "parent_entity": "Lot",
+      "child_table": "inventory_ledger.transfer_order_line",
+      "child_columns": [
+        "tenant_id",
+        "lot_id"
+      ],
+      "target_table": "traceability.lot",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "migration",
+      "constraint": "fk_transfer_order_line_lot_id",
+      "source_ref": "app/migrations/versions/0013_numbered_inventory.py:50-73,525-540",
+      "on_delete": "NO ACTION"
+    },
+    {
+      "child_entity": "Zone",
+      "parent_entity": "Location",
+      "child_table": "traceability.zone",
+      "child_columns": [
+        "tenant_id",
+        "location_id"
+      ],
+      "target_table": "traceability.location",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ],
+      "source": "metadata",
+      "constraint": "fk_zone_location",
+      "source_ref": "app/modules/traceability/tables.py",
+      "on_delete": "NO ACTION"
+    }
+  ]
+}

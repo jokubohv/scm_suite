@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date
+from decimal import Decimal
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -204,6 +205,49 @@ async def test_price_rules_and_collections(client: Any, db_session: Any) -> None
     assert recompute.status_code == 202
 
 
+async def test_price_rule_get_etag_version_round_trip(client: Any) -> None:
+    rule = await client.post(
+        "/api/v1/price-rules",
+        json={
+            "code": "ETAG-RULE",
+            "name": "ETag rule",
+            "rule_type": "FIXED_PRICE",
+            "priority": 1,
+            "conflict_policy": "HIGHER_PRIORITY",
+            "criteria": [{"criterion": "ITEM", "operator": "IN", "value_text": str(ITEM_A)}],
+            "action": {"action_type": "FIXED_PRICE", "value": "6"},
+        },
+        headers=idem(),
+    )
+    assert rule.status_code == 201, rule.text
+    rule_id = rule.json()["price_rule"]["id"]
+
+    detail = await client.get(f"/api/v1/price-rules/{rule_id}")
+    assert detail.status_code == 200, detail.text
+    body = detail.json()
+    assert body["version"] == body["price_rule"]["version"] == 1
+    assert detail.headers["etag"] == '"1"'
+
+    patched = await client.patch(
+        f"/api/v1/price-rules/{rule_id}",
+        json={"name": "ETag rule updated"},
+        headers={"If-Match": detail.headers["etag"]},
+    )
+    assert patched.status_code == 200, patched.text
+    refreshed = await client.get(f"/api/v1/price-rules/{rule_id}")
+    assert refreshed.json()["version"] == 2
+    assert refreshed.json()["price_rule"]["version"] == 2
+    assert refreshed.headers["etag"] == '"2"'
+
+    stale = await client.patch(
+        f"/api/v1/price-rules/{rule_id}",
+        json={"name": "Stale rule"},
+        headers={"If-Match": detail.headers["etag"]},
+    )
+    assert stale.status_code == 412, stale.text
+    assert stale.json()["code"] == "STALE_VERSION"
+
+
 async def test_effective_dates_overlap_and_item_price_listing(client: Any, db_session: Any) -> None:
     level = await create_level(client)
     await create_price(client, level_id=level["id"], unit_price="10", effective_from=date(2026, 1, 1))
@@ -298,13 +342,22 @@ async def test_coupon_validation_and_idempotent_redemption(client: Any, db_sessi
     assert first["already_redeemed"] is False
     assert second["already_redeemed"] is True
     assert second["uses_count"] == first["uses_count"] == 1
-    links = await db_session.execute(
-        text(
-            "SELECT count(*) FROM platform.document_link WHERE tenant_id = :tenant AND from_type = 'COUPON' AND link_type = 'APPLIED_TO'"
-        ),
-        {"tenant": str(TENANT_ID)},
-    )
-    assert int(links.scalar_one()) == 1
+    links = (
+        await db_session.execute(
+            text(
+                "SELECT link_type, from_type, from_id, to_type, to_id, amount_base FROM platform.document_link "
+                "WHERE tenant_id = :tenant AND from_type = 'COUPON' AND link_type = 'APPLIED_TO'"
+            ),
+            {"tenant": str(TENANT_ID)},
+        )
+    ).mappings().all()
+    assert len(links) == 1
+    # P4-3b: coupon redemption uses the shared helper: original endpoint types, target document,
+    # discount amount and idempotent natural key are preserved (second call did not add a row).
+    coupon_link = links[0]
+    assert coupon_link["to_type"] == "SALES_ORDER"
+    assert str(coupon_link["to_id"]) == payload["document_id"]
+    assert Decimal(str(coupon_link["amount_base"])) == Decimal("2")
 
 
 async def test_price_updates_apply_revert_and_overlap(client: Any, db_session: Any) -> None:
@@ -340,6 +393,61 @@ async def test_price_updates_apply_revert_and_overlap(client: Any, db_session: A
     assert reverted.status_code == 200, reverted.text
     restored = await resolve(client, document_date="2026-11-02")
     assert restored["lines"][0]["unit_price"] == "10.000000000000"
+
+
+async def test_price_update_links_use_shared_helper(client: Any, db_session: Any) -> None:
+    """P4-3b: APPLIED_TO / SUPERSEDED_BY links come from PRICE_UPDATE and ITEM_PRICE rows."""
+    level = await create_level(client)
+    old_price = await create_price(client, level_id=level["id"], unit_price="10", qty_min="0")
+    update = await client.post(
+        "/api/v1/price-updates",
+        json={
+            "update_type": "ITEM",
+            "target_ref": "LINK-1",
+            "price_level_id": level["id"],
+            "currency_code": "USD",
+            "effective_start": "2026-11-01",
+            "priority": 7,
+            "details": [{"item_id": str(ITEM_A), "new_price": "15", "qty_min": "5"}],
+        },
+        headers=idem(),
+    )
+    assert update.status_code == 201, update.text
+    update_id = update.json()["price_update"]["id"]
+    applied = await client.post(
+        f"/api/v1/price-updates/{update_id}/apply", json={"as_of": "2026-11-02"}, headers=idem()
+    )
+    assert applied.status_code == 200, applied.text
+    assert applied.json()["rows_written"] == 1
+    rows = (
+        await db_session.execute(
+            text(
+                "SELECT link_type, from_type, from_id, to_type, to_id FROM platform.document_link "
+                "WHERE tenant_id = :tenant AND from_type = 'PRICE_UPDATE' AND from_id = :u "
+                "ORDER BY link_type"
+            ),
+            {"tenant": TENANT_ID, "u": UUID(str(update_id))},
+        )
+    ).mappings().all()
+    by_type = {row["link_type"]: row for row in rows}
+    assert set(by_type) == {"APPLIED_TO", "SUPERSEDED_BY"}
+    assert by_type["SUPERSEDED_BY"]["to_type"] == "ITEM_PRICE"
+    assert str(by_type["SUPERSEDED_BY"]["to_id"]) == old_price["id"]
+    assert by_type["APPLIED_TO"]["to_type"] == "ITEM_PRICE"
+    assert str(by_type["APPLIED_TO"]["to_id"]) != old_price["id"]
+    # The newly materialised band is the APPLIED_TO target and is the active price at as_of.
+    new_price = (
+        await db_session.execute(
+            text(
+                "SELECT id, unit_price, qty_min, is_active FROM pricing.item_price "
+                "WHERE tenant_id = :tenant AND id = :id"
+            ),
+            {"tenant": TENANT_ID, "id": UUID(str(by_type["APPLIED_TO"]["to_id"]))},
+        )
+    ).mappings().one()
+    assert Decimal(str(new_price["unit_price"])) == Decimal("15")
+    assert Decimal(str(new_price["qty_min"])) == Decimal("5")
+    assert new_price["is_active"] is True
 
     overlap = await client.post(
         "/api/v1/price-updates",

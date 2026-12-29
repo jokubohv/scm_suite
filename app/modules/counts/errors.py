@@ -42,6 +42,20 @@ class CountsValidationError(CountsError):
     status_code = 422
 
 
+class CountsPreconditionInvalid(CountsError):
+    """Malformed ``If-Match`` or conflicting header/body version precondition."""
+
+    code = "PRECONDITION_INVALID"
+    status_code = 422
+
+
+class CountsStaleVersion(CountsError):
+    """The supplied ``If-Match`` version no longer matches the persisted row."""
+
+    code = "STALE_VERSION"
+    status_code = 412
+
+
 class CountsNotFound(CountsError):
     code = "COUNT_NOT_FOUND"
     status_code = 404
@@ -74,6 +88,13 @@ class CountsDisabled(CountsError):
     status_code = 409
 
 
+class CountResultNotPositive(CountsError):
+    """D-05 / NetSuite: a count cannot be approved when the resulting on-hand would be zero or negative."""
+
+    code = "COUNT_RESULT_NOT_POSITIVE"
+    status_code = 409
+
+
 class SnapshotImmutable(CountsError):
     code = "COUNT_SNAPSHOT_IMMUTABLE"
     status_code = 409
@@ -85,6 +106,9 @@ __all__ = [
     "CountsDisabled",
     "CountsError",
     "CountsNotFound",
+    "CountsPreconditionInvalid",
+    "CountResultNotPositive",
+    "CountsStaleVersion",
     "CountsValidationError",
     "CountStateError",
     "ProhibitedCountType",

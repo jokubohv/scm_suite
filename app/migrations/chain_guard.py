@@ -8,7 +8,8 @@ Run without a database (used by S0 exit checks and CI):
 
 What it proves (design/DATA-MODEL.md §21.1, Δ-PAR §6):
 
-* every revision id is ``NNNN_slug`` with a 4-digit prefix (``0001_platform_core`` …);
+* every revision id is ``NNNN_slug`` with a 4-digit prefix (``0001_platform_core`` …) and is <= 32
+  characters (``public.alembic_version.version_num`` is ``varchar(32)``);
 * revision ids are unique and filename stem == revision id;
 * exactly one base (``down_revision = None``), exactly one head, no branches/merges, no cycles;
 * every non-base revision points at the immediately previous prefix (linear, no gaps);
@@ -30,6 +31,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 REVISION_PATTERN = re.compile(r"^(?P<prefix>\d{4})_(?P<slug>[a-z0-9_]+)$")
+#: ``public.alembic_version.version_num`` is ``varchar(32)``; revision ids longer than this fail
+#: when Alembic stamps the version (first 0034 attempt hit StringDataTruncationError).
+MAX_REVISION_ID_LENGTH = 32
 SKIP_FILES = {"__init__.py"}
 DEFAULT_VERSIONS_DIR = Path(__file__).resolve().parent / "versions"
 DEFAULT_MANIFEST = Path(__file__).resolve().parents[2] / "design" / "feature-sets.json"
@@ -169,6 +173,11 @@ def validate_chain(
     for revision in ordered:
         if not REVISION_PATTERN.match(revision):
             result.errors.append(f"revision {revision!r} must match NNNN_slug with a 4-digit prefix")
+        if len(revision) > MAX_REVISION_ID_LENGTH:
+            result.errors.append(
+                f"revision {revision!r} is {len(revision)} characters; must be <= {MAX_REVISION_ID_LENGTH} "
+                "(public.alembic_version.version_num is varchar(32))"
+            )
         if revision in seen:
             result.errors.append(f"duplicate revision id {revision!r}")
         seen.add(revision)

@@ -1,7 +1,9 @@
 """FS-05 pure costing engine: methods, layers, value flow, recalculation, standard/landed/COGS/group.
 
 The engine is **pure and synchronous** (no SQLAlchemy/DB/HTTP imports) so it can run inside FS-04's
-posting transaction under the cost-object advisory lock and be unit/golden tested deterministically.
+posting transaction under the cost-object advisory lock (as built: the ledger's explicit item-level
+cost-object advisory lock `cost-object:{tenant}:{item}`, acquired in sorted order before balance locks;
+a safe superset of derived cost objects) and be unit/golden tested deterministically.
 All money/quantity math uses :class:`decimal.Decimal` quantized to 12 dp (`NUMERIC(38,12)`, DM-COST-12);
 no floats are ever used. Persistence is owned by :mod:`app.modules.costing.repository`.
 
@@ -22,7 +24,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, localcontext
 from typing import Any, Literal
 from uuid import uuid4
 
@@ -35,6 +37,7 @@ from app.modules.costing.errors import (
     CostingRecalcRequired,
     CostingValidationError,
 )
+from app.modules.costing.methods import COSTING_METHODS
 
 TWELVE = Decimal("0.000000000001")
 ZERO = Decimal("0")
@@ -43,16 +46,6 @@ ONE = Decimal("1")
 C = Literal["CREATE", "CONSUME", "REVALUE", "CLOSE"]
 MovementType = Literal["IN", "OUT", "ADJUST", "TRANSFER", "REVALUE", "LANDED", "VARIANCE", "COGS_ADJUST"]
 CostingMethod = Literal["AVERAGE", "FIFO", "LIFO", "GROUP_AVERAGE", "STANDARD", "SPECIFIC", "LOT"]
-
-COSTING_METHODS: tuple[str, ...] = (
-    "AVERAGE",
-    "FIFO",
-    "LIFO",
-    "GROUP_AVERAGE",
-    "STANDARD",
-    "SPECIFIC",
-    "LOT",
-)
 LAYER_METHODS = frozenset({"FIFO", "LIFO", "SPECIFIC", "LOT"})
 IDENTITY_METHODS = frozenset({"SPECIFIC", "LOT"})
 VALUE_ONLY_MOVEMENTS = frozenset({"REVALUE", "LANDED", "VARIANCE", "COGS_ADJUST"})
@@ -202,6 +195,9 @@ class CostingSettings:
     return_policy: str = "ORIGINAL_WHEN_TRACEABLE"
     numbered_inventory_available: bool = False
     period_locked: bool = False
+    #: D-07: group-average calculation includes IN_TRANSIT value only when this tenant preference
+    #: (``costing.group_average.include_in_transit``) or the group's own flag enables it. Default off.
+    group_average_include_in_transit: bool = False
 
     def __post_init__(self) -> None:
         if self.rounding_mode not in ROUNDING_MODES:
@@ -460,6 +456,19 @@ class ValueMovement:
     return_original_cost: Decimal | None = None
     affects_inventory: bool = True
     reason: str | None = None
+    #: Review 19 M1: exact value of an inbound leg whose outbound counterpart was already valued
+    #: (paired transfer inbound leg, ledger reversal of an outbound). When set, the engine carries
+    #: this value instead of re-deriving ``q12(qty x unit_cost)`` and introducing 12-dp drift.
+    exact_inbound_value: Decimal | None = None
+    #: Review 20 residual: paired transfer inbound leg inherits the source outbound's ``estimated``
+    #: flag, so the destination cost entry and layer are marked ``estimated=True`` when the source
+    #: cost was estimated. Only meaningful together with ``exact_inbound_value``. Reversal inbound
+    #: legs do not set it (scope: paired TRANSFER inbound only); a reversal OUT leg that consumes an
+    #: estimated layer is still marked estimated by the existing layer-estimated rule.
+    exact_inbound_estimated: bool = False
+    #: NetSuite-style worksheet averaging: set by the ledger adapter only for T-08 ``WORKSHEET``
+    #: movements on FIFO/LIFO cost objects. All other movements keep normal layer costing.
+    worksheet_average_layers: bool = False
 
     def __post_init__(self) -> None:
         movement_type = str(self.movement_type).upper()
@@ -469,6 +478,18 @@ class ValueMovement:
             raise CostingValidationError(f"unknown movement type {self.movement_type!r}")
         object.__setattr__(self, "movement_type", movement_type)
         object.__setattr__(self, "qty_delta", q12(self.qty_delta))
+        if self.exact_inbound_value is not None:
+            exact_value = q12(self.exact_inbound_value)
+            if self.qty_delta <= ZERO:
+                raise CostingValidationError(
+                    "exact_inbound_value is only valid for inbound movements (qty_delta > 0)"
+                )
+            if exact_value < ZERO:
+                raise CostingValidationError("exact_inbound_value cannot be negative (INV-15)")
+            object.__setattr__(self, "exact_inbound_value", exact_value)
+        object.__setattr__(self, "exact_inbound_estimated", bool(self.exact_inbound_estimated))
+        if self.exact_inbound_estimated and self.exact_inbound_value is None:
+            raise CostingValidationError("exact_inbound_estimated requires exact_inbound_value")
         if movement_type in VALUE_ONLY_MOVEMENTS:
             if self.qty_delta != ZERO:
                 raise CostingValidationError(f"{movement_type} movements must be value-only (qty_delta=0)")
@@ -504,6 +525,8 @@ def consume_layers(
     Returns ``(new_layers, actions, total_value, estimated, estimated_unit_cost)``. Layer quantities
     never go negative (INV-15); any residual is costed from the last purchase price as an estimated
     amount (negative/underwater policy) or raises ``INSUFFICIENT_ON_HAND``/``COSTING_INCOMPLETE``.
+    A partial take is valued by the FS-05 §5.4 value ratio
+    ``q12(value_remaining × take / qty_remaining)``; a full take removes the exact ``value_remaining``.
     """
     required = q12(qty)
     if required <= ZERO:
@@ -527,7 +550,17 @@ def consume_layers(
             new_value = ZERO
             status = "EXHAUSTED"
         else:
-            value = q12(take * candidate.unit_cost)
+            # FS-05 §5.4: a partial layer take is valued by the exact value ratio
+            # ``value_remaining × take / qty_remaining`` (q12, half-up), never
+            # ``q12(take × unit_cost)``. ``unit_cost`` is itself 12-dp rounded (and can be a weighted
+            # average after revaluation/landed cost or an exact-carry layer whose value is not
+            # qty × unit_cost), so the old product drifted by 1e-12 from the layer's remaining value
+            # (e.g. 15 @ unit 4.666666666667 exact value 70, take 3: 14.000000000001 vs 14). Full
+            # takes above still remove the exact ``value_remaining``, so
+            # consumed + remaining == original layer value exactly (INV-11).
+            with localcontext() as context:
+                context.prec = 80
+                value = q12(candidate.value_remaining * take / candidate.qty_remaining)
             new_remaining = q12(candidate.qty_remaining - take)
             new_value = q12(candidate.value_remaining - value)
             # A full-value partial consumption must not leave a stranded residual on the final unit.
@@ -582,11 +615,21 @@ def create_layer(
     estimated: bool = False,
     derived_from_layer_id: str | None = None,
     layer_id: str | None = None,
+    exact_value: Decimal | int | str | None = None,
 ) -> tuple[LayerState, list[LayerState]]:
+    """Create an open layer; ``exact_value`` overrides ``q12(qty x unit_cost)`` for exact carry.
+
+    Review 19 M1: when the inbound leg carries the exact consumed value of a non-exact outbound
+    (paired transfer/reversal), pass it as ``exact_value`` so ``value_remaining`` is exact instead
+    of being re-derived from the rounded unit cost (e.g. 15 x 4.666666666667 = 70.000000000005).
+    """
     qty_d = q12(qty)
     unit_d = q12(unit_cost)
     if qty_d <= ZERO:
         raise CostingValidationError("created layers require a positive quantity")
+    value_d = q12(qty_d * unit_d) if exact_value is None else q12(exact_value)
+    if value_d < ZERO:
+        raise CostingValidationError("created layers cannot have a negative value (INV-15)")
     seq = max((layer.layer_seq for layer in layers), default=0) + 1
     layer = LayerState(
         layer_id=layer_id or str(uuid4()),
@@ -595,7 +638,7 @@ def create_layer(
         qty_original=qty_d,
         qty_remaining=qty_d,
         unit_cost=unit_d,
-        value_remaining=q12(qty_d * unit_d),
+        value_remaining=value_d,
         status="OPEN",
         estimated=estimated,
         derived_from_layer_id=derived_from_layer_id,
@@ -876,10 +919,18 @@ class CostingEngine:
         estimated = False
         variance = ZERO
         if movement_type in {"IN", "ADJUST"} and qty > ZERO or movement_type == "TRANSFER" and qty > ZERO:
-            unit, estimated = self._resolve_inbound_unit_cost(
-                movement, current, allow_estimated=True
-            )
-            value = q12(qty * unit)
+            if movement.exact_inbound_value is not None:
+                # Review 19 M1: carry the exact paired/reversed value (no q12(qty x unit) drift).
+                # Review 20 residual: a paired transfer inbound also inherits the source outbound's
+                # estimated flag, so the destination cost entry is marked estimated=True.
+                value = q12(movement.exact_inbound_value)
+                unit = q12(value / qty) if qty != ZERO else ZERO
+                estimated = movement.exact_inbound_estimated
+            else:
+                unit, estimated = self._resolve_inbound_unit_cost(
+                    movement, current, allow_estimated=True
+                )
+                value = q12(qty * unit)
             entries = [CostEntryDraft(movement_type="IN", qty_delta=qty, unit_cost=unit, value_delta=value, estimated=estimated)]
             new_qty, new_value, avg = self._inventory_state_changes(current, qty, value)
             new_state = current.with_qty_value(
@@ -946,10 +997,18 @@ class CostingEngine:
         entries: list[CostEntryDraft] = []
         gl: list[GLIntent] = []
         if qty > ZERO:
+            # Standard receipts/reversals value at qty x standard and are exact by construction (the
+            # paired/reversed leg carries the same standard), so exact_inbound_value is not applied
+            # here and PPV (actual - standard) x qty semantics stay unchanged.
+            # A paired transfer whose source outbound was estimated still propagates the estimated
+            # flag to the destination IN entry (standard value/PPV amounts stay unchanged).
+            inbound_estimated = bool(
+                movement.exact_inbound_estimated and movement.exact_inbound_value is not None
+            )
             value = q12(qty * standard)
             actual = q12(movement.actual_unit_cost) if movement.actual_unit_cost is not None else standard
             variance = q12((actual - standard) * qty)
-            entries.append(CostEntryDraft("IN", qty, standard, value, estimated=False))
+            entries.append(CostEntryDraft("IN", qty, standard, value, estimated=inbound_estimated))
             if variance != ZERO:
                 entries.append(
                     CostEntryDraft(
@@ -976,17 +1035,164 @@ class CostingEngine:
             if value != ZERO:
                 gl.append(self._intent("COGS", "COGS", debit=abs(value)))
                 gl.append(self._intent("COGS", movement.asset_account_ref, credit=abs(value)))
-        events = self._events(ctx, new_state, entries, False, variance)
+            inbound_estimated = False
+        events = self._events(ctx, new_state, entries, inbound_estimated, variance)
         return ValueResult(
             unit_cost=standard,
             value_delta=q12(sum((entry.value_delta for entry in entries if entry.movement_type != "VARIANCE"), ZERO)),
             qty_delta=qty,
+            estimated=inbound_estimated,
             variance_amount=variance,
             cost_entries=tuple(entries),
             gl_intents=tuple(gl),
             events=events,
             new_state=new_state,
             new_layers=tuple(layers),
+        )
+
+    def _value_worksheet_average(
+        self,
+        movement: ValueMovement,
+        ctx: CostObject,
+        current: ItemCostState,
+        layers: Sequence[LayerState],
+        settings: CostingSettings,
+    ) -> ValueResult:
+        """NetSuite-style worksheet averaging for FIFO/LIFO (T-08 ``WORKSHEET`` only).
+
+        Oracle NetSuite Help, *Creating an Inventory Worksheet*: "When you use the Adjust Inventory
+        Worksheet with LIFO or FIFO costing, the cost of any item you adjust is averaged. NetSuite
+        ignores LIFO or FIFO, and your costing history is lost."
+        (https://docs.oracle.com/en/cloud/saas/netsuite/ns-online-help/section_161981128590.html)
+
+        The worksheet target is absolute: the current on-hand average (``value_base / qty_on_hand``;
+        fallback to ``avg_cost``/``last_purchase_price``/``unit_cost``/0 when on-hand is not
+        positive) values the target quantity; all open layers are consumed in full and marked
+        ``EXHAUSTED`` (history lost); one new layer at the average is created when the target is
+        positive; and one aggregate cost entry carries the net delta (IN when target qty rises, OUT
+        when it falls). INV-10/13/17 hold.
+        """
+        del settings  # averaging depends on the average basis, not negative-inventory settings
+        qty_old = q12(current.qty_on_hand)
+        value_old = q12(current.value_base)
+        qty_delta = q12(movement.qty_delta)
+        estimated = False
+        if qty_old > ZERO:
+            avg = q12(value_old / qty_old)
+        elif current.avg_cost > ZERO:
+            avg = q12(current.avg_cost)
+        elif current.last_purchase_price is not None:
+            avg = q12(current.last_purchase_price)
+            estimated = True
+        elif movement.unit_cost is not None:
+            avg = q12(movement.unit_cost)
+        else:
+            avg = ZERO
+            estimated = True
+        new_qty = q12(qty_old + qty_delta)
+        if new_qty < ZERO:
+            raise CostingValidationError(
+                "averaged worksheet target quantity cannot be negative",
+                details={"qty_on_hand": qty_str(qty_old), "qty_delta": qty_str(qty_delta)},
+            )
+        new_value = q12(new_qty * avg) if new_qty > ZERO else ZERO
+        delta_value = q12(new_value - value_old)
+        layer_date = movement.layer_date or movement.transaction_date
+
+        # Consume every open layer in full. Old layers stay in place as EXHAUSTED 0/0 history rows
+        # and the consumption trail records their full remaining qty/value.
+        updated_by_id = {layer.layer_id: layer for layer in layers}
+        actions: list[LayerAction] = []
+        for layer in layers:
+            if layer.qty_remaining <= ZERO:
+                continue
+            actions.append(
+                LayerAction(
+                    action="CONSUME",
+                    layer_id=layer.layer_id,
+                    layer_seq=layer.layer_seq,
+                    layer_date=layer.layer_date,
+                    qty=layer.qty_remaining,
+                    value=layer.value_remaining,
+                    unit_cost=layer.unit_cost,
+                    estimated=layer.estimated,
+                )
+            )
+            updated_by_id[layer.layer_id] = replace(
+                layer,
+                qty_remaining=ZERO,
+                value_remaining=ZERO,
+                status="EXHAUSTED",
+            )
+        new_layers = [updated_by_id[layer.layer_id] for layer in layers]
+        if new_qty > ZERO:
+            new_layer, new_layers = create_layer(
+                new_layers,
+                qty=new_qty,
+                unit_cost=avg,
+                layer_date=layer_date,
+                estimated=estimated,
+                exact_value=new_value,
+            )
+            actions.append(
+                LayerAction(
+                    action="CREATE",
+                    layer_id=new_layer.layer_id,
+                    layer_seq=new_layer.layer_seq,
+                    layer_date=new_layer.layer_date,
+                    qty=new_qty,
+                    value=new_value,
+                    unit_cost=avg,
+                    estimated=estimated,
+                )
+            )
+
+        # One aggregate cost entry per movement (INV-17); layer detail lives in the action trail.
+        if qty_delta > ZERO:
+            entry_unit = q12(delta_value / qty_delta) if qty_delta != ZERO else ZERO
+            entry = CostEntryDraft("IN", qty_delta, entry_unit, delta_value, layer_id=None, estimated=estimated)
+        else:
+            entry_unit = q12(abs(delta_value) / abs(qty_delta)) if qty_delta != ZERO else ZERO
+            entry = CostEntryDraft("OUT", qty_delta, entry_unit, delta_value, layer_id=None, estimated=estimated)
+        entries = [entry]
+        new_state = current.with_qty_value(
+            new_qty,
+            new_value,
+            avg_cost=avg,
+            status="UNDERWATER" if new_qty < ZERO else current.status,
+        )
+        gl: list[GLIntent] = []
+        if qty_delta > ZERO:
+            gl.extend(self._gl("RCPT", movement, entry_unit, delta_value, qty_delta))
+        elif delta_value != ZERO:
+            # Same GL shape as the normal layered outbound branch.
+            gl.append(
+                self._intent(
+                    "COGS" if movement.movement_type == "OUT" else "XFROUT",
+                    "COGS" if movement.movement_type == "OUT" else movement.asset_account_ref,
+                    debit=abs(delta_value),
+                )
+            )
+            gl.append(
+                self._intent(
+                    "COGS" if movement.movement_type == "OUT" else "XFROUT",
+                    movement.asset_account_ref,
+                    credit=abs(delta_value),
+                )
+            )
+        events = self._events(ctx, new_state, entries, estimated)
+        return ValueResult(
+            unit_cost=entry.unit_cost,
+            value_delta=delta_value,
+            qty_delta=qty_delta,
+            estimated=estimated,
+            variance_amount=ZERO,
+            cost_entries=tuple(entries),
+            layer_actions=tuple(actions),
+            gl_intents=tuple(gl),
+            events=events,
+            new_state=new_state,
+            new_layers=tuple(new_layers),
         )
 
     def _value_layered(
@@ -997,6 +1203,8 @@ class CostingEngine:
         layers: Sequence[LayerState],
         settings: CostingSettings,
     ) -> ValueResult:
+        if movement.worksheet_average_layers and ctx.costing_method in {"FIFO", "LIFO"}:
+            return self._value_worksheet_average(movement, ctx, current, layers, settings)
         qty = movement.qty_delta
         movement_type = movement.movement_type
         layer_date = movement.layer_date or movement.transaction_date
@@ -1010,10 +1218,19 @@ class CostingEngine:
         estimated = False
         variance = ZERO
         if qty > ZERO:
-            unit, unit_estimated = self._resolve_inbound_unit_cost(
-                movement, current, allow_estimated=estimated_allowed
-            )
-            value = q12(qty * unit)
+            if movement.exact_inbound_value is not None:
+                # Review 19 M1: paired transfer inbound + reversal of an outbound carry the exact
+                # outbound consumed value; the layer and item value are exact (unit is derived).
+                # Review 20 residual: a paired transfer inbound also inherits the source outbound's
+                # estimated flag, so the destination layer/cost entry are marked estimated=True.
+                value = q12(movement.exact_inbound_value)
+                unit = q12(value / qty) if qty != ZERO else ZERO
+                unit_estimated = movement.exact_inbound_estimated
+            else:
+                unit, unit_estimated = self._resolve_inbound_unit_cost(
+                    movement, current, allow_estimated=estimated_allowed
+                )
+                value = q12(qty * unit)
             if ctx.costing_method in IDENTITY_METHODS and qty != ONE:
                 raise CostingValidationError("specific/lot inbound movement must be exactly one unit")
             new_layer, new_layers = create_layer(
@@ -1023,6 +1240,7 @@ class CostingEngine:
                 layer_date=layer_date,
                 estimated=unit_estimated,
                 derived_from_layer_id=movement.derived_from_layer_id,
+                exact_value=value,
             )
             actions.append(
                 LayerAction(
@@ -1052,7 +1270,7 @@ class CostingEngine:
             estimated = unit_estimated
         else:
             require = q12(abs(qty))
-            new_layers, actions, value, estimated, est_unit = consume_layers(
+            new_layers, actions, value, estimated, _est_unit = consume_layers(
                 new_layers,
                 require,
                 method=ctx.costing_method,
@@ -1061,33 +1279,29 @@ class CostingEngine:
                 estimated_allowed=estimated_allowed,
                 layer_date=layer_date,
             )
-            consumed_value = q12(-value)
-            if estimated and est_unit > ZERO:
-                entries.append(
-                    CostEntryDraft(
-                        "OUT", -require, est_unit, consumed_value, estimated=True
-                    )
+            consumed_total = q12(value)
+            consume_actions = [action for action in actions if action.action == "CONSUME"]
+            # INV-17: one cost entry per ledger line per movement/run. A multi-layer outbound is
+            # persisted as ONE aggregate OUT entry (qty/value totals, weighted-average unit cost);
+            # per-layer detail lives in the layer actions / cost_layer_consumption trail.
+            estimated = bool(estimated or any(action.estimated for action in consume_actions))
+            unit_cost = q12(consumed_total / require) if require > ZERO else ZERO
+            single_layer_id = (
+                consume_actions[0].layer_id
+                if len(consume_actions) == 1 and not estimated
+                else None
+            )
+            entries.append(
+                CostEntryDraft(
+                    "OUT",
+                    -require,
+                    unit_cost,
+                    -consumed_total,
+                    layer_id=single_layer_id,
+                    estimated=estimated,
                 )
-            else:
-                # Split consumed value across layer actions for the audit trail.
-                for action in actions:
-                    if action.action == "CONSUME":
-                        entries.append(
-                            CostEntryDraft(
-                                "OUT",
-                                -action.qty,
-                                action.unit_cost,
-                                -action.value,
-                                layer_id=action.layer_id,
-                                estimated=action.estimated,
-                            )
-                        )
-                if sum((entry.value_delta for entry in entries), ZERO) != consumed_value:
-                    residual = q12(consumed_value - sum((entry.value_delta for entry in entries), ZERO))
-                    entries.append(
-                        CostEntryDraft("OUT", ZERO, est_unit, residual, estimated=estimated, rounding_residual=True)
-                    )
-            new_qty, new_value, _ = self._inventory_state_changes(current, -require, consumed_value)
+            )
+            new_qty, new_value, _ = self._inventory_state_changes(current, -require, -consumed_total)
             avg = q12(new_value / new_qty) if new_qty > ZERO else current.avg_cost
             new_state = current.with_qty_value(
                 new_qty,
@@ -1095,9 +1309,9 @@ class CostingEngine:
                 avg_cost=avg,
                 status="UNDERWATER" if new_qty < ZERO else current.status,
             )
-            if consumed_value != ZERO:
-                gl.append(self._intent("COGS" if movement_type == "OUT" else "XFROUT", "COGS" if movement_type == "OUT" else movement.asset_account_ref, debit=abs(consumed_value)))
-                gl.append(self._intent("COGS" if movement_type == "OUT" else "XFROUT", movement.asset_account_ref, credit=abs(consumed_value)))
+            if consumed_total != ZERO:
+                gl.append(self._intent("COGS" if movement_type == "OUT" else "XFROUT", "COGS" if movement_type == "OUT" else movement.asset_account_ref, debit=abs(consumed_total)))
+                gl.append(self._intent("COGS" if movement_type == "OUT" else "XFROUT", movement.asset_account_ref, credit=abs(consumed_total)))
         events = self._events(ctx, new_state, entries, estimated)
         return ValueResult(
             unit_cost=entries[0].unit_cost if entries else ZERO,
@@ -1141,10 +1355,12 @@ class CostingEngine:
             raise CostingValidationError(f"{movement_type} requires a non-zero value delta")
         updated_layers: Sequence[LayerState] = layers
         actions: list[LayerAction] = []
-        if movement_type == "REVALUE" and ctx.uses_layers and layers:
+        if movement_type in {"REVALUE", "LANDED"} and ctx.uses_layers and layers:
+            # FS-05 §5.4 / ARCHITECTURE §3.3: landed cost (like revaluation) adjusts layer value,
+            # never quantity, so layer sums keep matching item_cost (DM-COST-02 / C-10).
             updated_layers, actions, applied = revalue_layers(layers, delta)
             if applied != delta:
-                raise CostingConflict("revaluation could not be fully applied to layers")
+                raise CostingConflict(f"{movement_type.lower()} could not be fully applied to layers")
         new_qty, new_value, avg = self._inventory_state_changes(current, ZERO, delta)
         if movement_type == "COGS_ADJUST" and not movement.affects_inventory:
             new_state = current
@@ -1490,7 +1706,13 @@ def validate_standard_windows(rows: Sequence[Mapping[str, Any]]) -> None:
 
 
 def validate_version_activation(planned: Sequence[Mapping[str, Any]], *, active: Sequence[Mapping[str, Any]] = ()) -> None:
-    """A version can activate only when every planned standard is approved and no other ACTIVE overlaps."""
+    """A version can activate only when every planned standard is approved (M-24).
+
+    ``active`` is accepted for audit/context only: the service atomically supersedes the current
+    ACTIVE version(s) (``ACTIVE -> SUPERSEDED``) in the same transaction as the new ``ACTIVE`` and its
+    T-24 revaluation, so an already-active version is no longer an activation blocker (C-21).
+    """
+    del active
     if not planned:
         raise CostingValidationError("cannot activate a cost version without planned standards")
     unapproved = [row for row in planned if not row.get("is_approved")]
@@ -1499,8 +1721,6 @@ def validate_version_activation(planned: Sequence[Mapping[str, Any]], *, active:
             "cost version has unapproved planned standards", code="PLANNED_STANDARD_UNAPPROVED",
             details={"count": len(unapproved)},
         )
-    if active:
-        raise CostingConflict("another cost version is already active", code="COST_VERSION_ACTIVE")
 
 
 def version_transition(current: str, target: str) -> None:

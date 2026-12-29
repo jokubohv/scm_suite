@@ -23,6 +23,7 @@ from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.document_links import create_document_link
 from app.core.models import platform as platform_models
 from app.core.outbox import emit as emit_outbox
 from app.modules.pricing import tables as t
@@ -660,21 +661,19 @@ class PricingRepository:
         else:
             discount = min(coupon.value, unit_price * quantity)
         if not already:
-            link_table = platform_models.metadata.tables["platform.document_link"]
-            await self.session.execute(
-                link_table.insert().values(
-                    id=uuid.uuid4(),
-                    tenant_id=tid,
-                    link_type="APPLIED_TO",
-                    from_type="COUPON",
-                    from_id=coupon.id,
-                    to_type=document_type,
-                    to_id=_as_uuid(document_id),
-                    qty=None,
-                    amount_base=discount,
-                    created_by=_as_uuid(actor_id) if actor_id else None,
-                    created_at=_now(),
-                )
+            # P4-3b: shared helper gives API-equivalent payload validation + idempotent insert
+            # (the COUPON/PRICE_UPDATE endpoints are platform entity types, not source documents).
+            await create_document_link(
+                self.session,
+                tenant_id=tid,
+                link_type="APPLIED_TO",
+                from_type="COUPON",
+                from_id=coupon.id,
+                to_type=document_type,
+                to_id=_as_uuid(document_id),
+                qty=None,
+                amount_base=discount,
+                created_by=_as_uuid(actor_id) if actor_id else None,
             )
             await self.session.execute(
                 update(t.coupon)
@@ -819,21 +818,18 @@ class PricingRepository:
         actor_id: UUID | None,
         amount: Decimal | None = None,
     ) -> None:
-        table = platform_models.metadata.tables["platform.document_link"]
-        await self.session.execute(
-            table.insert().values(
-                id=uuid.uuid4(),
-                tenant_id=tenant_id,
-                link_type=link_type,
-                from_type="PRICE_UPDATE",
-                from_id=from_id,
-                to_type=to_type,
-                to_id=to_id,
-                qty=None,
-                amount_base=amount,
-                created_by=actor_id,
-                created_at=_now(),
-            )
+        # P4-3b: shared helper gives API-equivalent payload validation + idempotent insert.
+        await create_document_link(
+            self.session,
+            tenant_id=tenant_id,
+            link_type=link_type,
+            from_type="PRICE_UPDATE",
+            from_id=from_id,
+            to_type=to_type,
+            to_id=to_id,
+            qty=None,
+            amount_base=amount,
+            created_by=actor_id,
         )
 
     async def _generated_rule(

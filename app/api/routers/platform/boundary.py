@@ -6,6 +6,9 @@ This router adds the FS-00 §6 surfaces that were missing from group A and that 
   (external order boundary; no order tables), scope ``inventory.balance.read``;
 * ``PUT /api/v1/internal/order-boundary/demand-doubles`` — replace stub fixtures, scope
   ``platform.internal`` + ``Idempotency-Key``;
+* ``PUT /api/v1/internal/order-boundary/revenue-transactions`` — replace/upsert the tenant's external
+  revenue feed rows (reporting V-22/V-23 + profitability V-12), scope ``platform.internal`` +
+  ``Idempotency-Key`` (D-13/0044);
 * ``GET /api/v1/finance/period-status`` — ``fiscal_period`` projection read, scope
   ``platform.finance.read``;
 * ``GET /api/v1/reference/exchange-rates`` — ``exchange_rate`` projection read, scope
@@ -27,6 +30,7 @@ existing routers/main/registry/deps. Every write uses the durable idempotency gu
 from __future__ import annotations
 
 from datetime import UTC, date, datetime
+from decimal import Decimal
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -55,6 +59,8 @@ from app.core.repositories.boundary import (
     replay_outbox,
     upsert_exchange_rates,
 )
+from app.modules.reporting.revenue import MAX_FEED_ROWS, apply_revenue_feed
+from app.modules.reporting.service import ReportingError
 
 router = APIRouter(prefix="/api/v1", responses=PROBLEM_RESPONSES, tags=["platform-boundary"], route_class=SCMAPIRoute)
 
@@ -70,6 +76,7 @@ PLATFORM_JOB_MANAGE = "platform.job.manage"
 ROUTE_SCOPES: dict[tuple[str, str], str] = {
     ("GET", "/api/v1/order/demand/open"): INVENTORY_BALANCE_READ,
     ("PUT", "/api/v1/internal/order-boundary/demand-doubles"): PLATFORM_INTERNAL,
+    ("PUT", "/api/v1/internal/order-boundary/revenue-transactions"): PLATFORM_INTERNAL,
     ("GET", "/api/v1/finance/period-status"): PLATFORM_FINANCE_READ,
     ("GET", "/api/v1/reference/exchange-rates"): PLATFORM_REFERENCE_READ,
     ("PUT", "/api/v1/internal/finance/exchange-rates"): PLATFORM_FINANCE_SYNC,
@@ -109,12 +116,46 @@ def _not_found(code: str, message: str, **details: Any) -> HTTPException:
     return HTTPException(status_code=404, detail={"code": code, "message": message, "details": details})
 
 
+def _reporting_http_error(exc: ReportingError) -> HTTPException:
+    """Map a reporting-module error from the revenue feed onto the platform problem+json envelope."""
+    return HTTPException(
+        status_code=exc.status_code,
+        detail={"code": exc.code, "message": exc.message, "details": exc.details},
+    )
+
+
 # --------------------------------------------------------------------------- schemas ----------
 class DemandDoublesIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     fixture_version: str = Field(min_length=1, max_length=100)
     rows: list[dict[str, Any]] = Field(default_factory=list, max_length=5000)
+
+
+class RevenueTransactionIn(BaseModel):
+    """One revenue transaction line of the external order-boundary revenue feed (D-13/0044)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    transaction_number: str = Field(min_length=1, max_length=100)
+    line_number: int = Field(default=1, ge=1)
+    transaction_date: date
+    item_id: UUID
+    location_id: UUID
+    quantity_sold: Decimal
+    sales_price: Decimal = Decimal("0")
+    total_revenue: Decimal
+    currency_code: str = Field(default="USD", max_length=10)
+    external_ref: str | None = Field(default=None, max_length=200)
+
+
+class RevenueTransactionsIn(BaseModel):
+    """Body of the revenue feed: ``rows`` plus ``replace`` (default true = atomically replace all)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    rows: list[RevenueTransactionIn] = Field(default_factory=list, max_length=MAX_FEED_ROWS)
+    replace: bool = True
 
 
 class ExchangeRatesIn(BaseModel):
@@ -261,6 +302,61 @@ async def replace_demand_doubles(
                  "changed_count": len(rows), "occurred_at": datetime.now(UTC).isoformat()},
     )
     result = {"loaded": len(rows), "fixture_version": body.fixture_version}
+    await store.complete(
+        tenant_id=principal.tenant_id,
+        endpoint_id=endpoint_id,
+        key=idempotency_key,
+        response_status=200,
+        response_body=result,
+        resource_id=None,
+    )
+    return result
+
+
+@router.put(
+    "/internal/order-boundary/revenue-transactions", response_model=PlatformObject,
+    dependencies=[Depends(require_scope(PLATFORM_INTERNAL))],
+)
+async def replace_revenue_transactions(
+    body: RevenueTransactionsIn,
+    db: DbDep,
+    principal: PrincipalDep,
+    response: Response,
+    _: InternalService,
+    idempotency_key: IdempotencyKey,
+) -> dict[str, Any]:
+    """Replace (default) or upsert the tenant's external revenue rows (D-13/0044).
+
+    Every row is validated before any write; the tenant's rows are then replaced/upserted atomically
+    inside one savepoint (no partial writes). ``reporting.v_inventory_profitability_inputs`` (V-12)
+    is refreshed in the same transaction; the plain V-22/V-23 revenue views are immediate. The
+    response carries the resulting tenant totals (``row_count``, ``total_revenue``, ``currencies``)
+    plus ``submitted_row_count`` and ``replace``. Replaying the same ``Idempotency-Key`` with the same
+    body returns the stored response without rewriting rows.
+    """
+    endpoint_id = "internal:order-boundary:revenue-transactions"
+    path = "/api/v1/internal/order-boundary/revenue-transactions"
+    store, replay = await _run_idempotent(
+        db=db,
+        principal=principal,
+        endpoint_id=endpoint_id,
+        key=idempotency_key,
+        method="PUT",
+        path=path,
+        payload=body.model_dump(mode="json", exclude_none=True),
+        response=response,
+    )
+    if replay is not None:
+        return replay
+    try:
+        result = await apply_revenue_feed(
+            db,
+            tenant_id=principal.tenant_id,
+            rows=[row.model_dump() for row in body.rows],
+            replace=body.replace,
+        )
+    except ReportingError as exc:
+        raise _reporting_http_error(exc) from exc
     await store.complete(
         tenant_id=principal.tenant_id,
         endpoint_id=endpoint_id,

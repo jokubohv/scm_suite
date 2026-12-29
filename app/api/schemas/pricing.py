@@ -350,6 +350,7 @@ class PriceScheduleBreaksOut(PricingDTO):
 
 
 class PriceRuleDetailOut(PricingDTO):
+    version: int | None = None
     price_rule: PriceRuleOut | None = None
     criteria: list[PriceRuleCriteriaOut] | None = None
     actions: list[PriceRuleActionOut] | None = None

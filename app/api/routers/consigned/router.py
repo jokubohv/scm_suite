@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Header
@@ -11,6 +12,7 @@ from app.api.deps import DbDep, PrincipalDep, require_scope
 from app.api.routing import SCMAPIRoute
 from app.api.schemas import consigned as consigned_dto
 from app.api.schemas.common import PROBLEM_RESPONSES
+from app.modules.consigned.errors import PreconditionInvalid
 from app.modules.consigned.service import ConsignedService
 
 router = APIRouter(prefix="/api/v1", responses=PROBLEM_RESPONSES, tags=["consigned"], route_class=SCMAPIRoute)
@@ -49,6 +51,48 @@ ROUTE_SCOPES: dict[tuple[str, str], str] = {
     ("PATCH", "/api/v1/consignment/settings"): ADMIN,
 }
 Idem = Annotated[str | None, Header(alias="Idempotency-Key")]
+IfMatch = Annotated[str | None, Header(alias="If-Match")]
+_IF_MATCH_RE = re.compile(r'^(?:W/)?(?:"([1-9][0-9]*)"|([1-9][0-9]*))$')
+
+
+def _parse_if_match(value: str | None) -> int | None:
+    """Parse an optional ``If-Match`` header (bare integer, ``"3"`` or ``W/"3"``)."""
+    if value is None:
+        return None
+    match = _IF_MATCH_RE.fullmatch(value.strip())
+    if match is None:
+        raise PreconditionInvalid(
+            'If-Match must be a positive integer version or quoted ETag (e.g. 3, "3", W/"3")'
+        )
+    return int(match.group(1) or match.group(2))
+
+
+def _body_version(value: Any) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        raise PreconditionInvalid("body version must be a positive integer")
+    if isinstance(value, int):
+        parsed = value
+    elif isinstance(value, str) and re.fullmatch(r"[1-9][0-9]*", value.strip()):
+        parsed = int(value.strip())
+    else:
+        raise PreconditionInvalid("body version must be a positive integer")
+    if parsed < 1:
+        raise PreconditionInvalid("body version must be a positive integer")
+    return parsed
+
+
+def _expected_version(if_match: str | None, body_version: Any = None) -> int | None:
+    """Merge ``If-Match`` and optional body ``version``; mismatches are a 422 precondition error."""
+    header = _parse_if_match(if_match)
+    body = _body_version(body_version)
+    if header is not None and body is not None and header != body:
+        raise PreconditionInvalid(
+            "If-Match version does not match body version",
+            details={"if_match": header, "body_version": body},
+        )
+    return header if header is not None else body
 
 
 def _svc(db: DbDep, principal: PrincipalDep) -> ConsignedService:
@@ -96,11 +140,16 @@ async def get_agreement(agreement_id: str, db: DbDep, principal: PrincipalDep) -
     response_model=consigned_dto.ConsignmentAgreementOut,
 )
 async def patch_agreement(
-    agreement_id: str, db: DbDep, principal: PrincipalDep, payload: consigned_dto.ConsignedPatchAgreementIn
+    agreement_id: str,
+    db: DbDep,
+    principal: PrincipalDep,
+    payload: consigned_dto.ConsignedPatchAgreementIn,
+    if_match: IfMatch = None,
 ) -> dict[str, Any]:
     payload = payload.model_dump(exclude_unset=True)
+    expected = _expected_version(if_match, payload.get("version"))
     return await _svc(db, principal).update_agreement(
-        agreement_id, payload, actor_id=principal.app_user_id, expected_version=payload.get("version")
+        agreement_id, payload, actor_id=principal.app_user_id, expected_version=expected
     )
 
 
@@ -200,10 +249,12 @@ async def patch_agreement_item(
     db: DbDep,
     principal: PrincipalDep,
     payload: consigned_dto.ConsignedPatchAgreementItemIn,
+    if_match: IfMatch = None,
 ) -> dict[str, Any]:
     payload = payload.model_dump(exclude_unset=True)
+    expected = _expected_version(if_match, payload.get("version"))
     return await _svc(db, principal).update_agreement_item(
-        agreement_id, item_id, payload, actor_id=principal.app_user_id
+        agreement_id, item_id, payload, actor_id=principal.app_user_id, expected_version=expected
     )
 
 
@@ -443,10 +494,18 @@ async def get_settings(db: DbDep, principal: PrincipalDep) -> dict[str, Any]:
     response_model=consigned_dto.ConsignedSettingsOut,
 )
 async def patch_settings(
-    db: DbDep, principal: PrincipalDep, payload: consigned_dto.ConsignedPatchSettingsIn, idempotency_key: Idem = None
+    db: DbDep,
+    principal: PrincipalDep,
+    payload: consigned_dto.ConsignedPatchSettingsIn,
+    idempotency_key: Idem = None,
+    if_match: IfMatch = None,
 ) -> dict[str, Any]:
     payload = payload.model_dump(exclude_unset=True)
-    return await _svc(db, principal).patch_settings(payload, actor_id=principal.app_user_id)
+    expected = _expected_version(if_match, payload.get("version"))
+    payload.pop("version", None)
+    return await _svc(db, principal).patch_settings(
+        payload, actor_id=principal.app_user_id, expected_version=expected
+    )
 
 
 # ------------------------------------------------------------------ canonical {id} aliases ----

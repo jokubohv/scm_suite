@@ -27,8 +27,8 @@ def test_activation_requires_approved_planned_standards() -> None:
     with pytest.raises(CostingConflict):
         validate_version_activation([{"is_approved": False}])
     validate_version_activation([{"is_approved": True}])
-    with pytest.raises(CostingConflict):
-        validate_version_activation([{"is_approved": True}], active=[{"status": "ACTIVE"}])
+    # M-24: an existing ACTIVE version is superseded atomically by the service, not a blocker.
+    validate_version_activation([{"is_approved": True}], active=[{"status": "ACTIVE"}])
 
 
 def test_revaluation_lines_deterministic_and_non_zero() -> None:

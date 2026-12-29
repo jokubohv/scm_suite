@@ -27,7 +27,13 @@ async def test_patch_approval_definition(extras_client, db_session, principal_ho
     principal_holder.set(principal(tenant_id, scopes=TENANT_ADMIN_SCOPES))
     path = f"/api/v1/admin/approval-definitions/{definition_id}"
 
-    patched = await extras_client.patch(path, json={"priority": 5, "is_enabled": False}, headers={"If-Match": "1"})
+    # R-12 gap #1: single GET exposes the row version at top level and ETag usable as If-Match.
+    fetched = await extras_client.get(path)
+    assert fetched.status_code == 200, fetched.text
+    assert fetched.json()["id"] == str(definition_id) and fetched.json()["version"] == 1
+    assert fetched.headers["etag"] == '"1"'
+
+    patched = await extras_client.patch(path, json={"priority": 5, "is_enabled": False}, headers={"If-Match": fetched.headers["etag"]})
     assert patched.status_code == 200, patched.text
     definition = patched.json()["definition"]
     assert definition["priority"] == 5 and definition["is_enabled"] is False
@@ -43,6 +49,8 @@ async def test_patch_approval_definition(extras_client, db_session, principal_ho
     assert missing.status_code == 404
     other = await seed_tenant(db_session, "APO2")
     principal_holder.set(principal(other, scopes=TENANT_ADMIN_SCOPES))
+    cross_get = await extras_client.get(path)
+    assert cross_get.status_code == 404
     cross = await extras_client.patch(path, json={"priority": 1})
     assert cross.status_code == 404
 
@@ -54,7 +62,15 @@ async def test_patch_number_sequence_never_decreases_next_value(extras_client, d
     principal_holder.set(principal(tenant_id, scopes=TENANT_ADMIN_SCOPES))
     path = f"/api/v1/admin/number-sequences/{sequence_id}"
 
-    patched = await extras_client.patch(path, json={"prefix": "PO-", "padding": 5}, headers={"If-Match": "1"})
+    # R-12 gap #4: single GET exposes version + ETag; the list canonical path stays /admin/sequences.
+    fetched = await extras_client.get(path)
+    assert fetched.status_code == 200, fetched.text
+    assert fetched.json()["id"] == str(sequence_id) and fetched.json()["version"] == 1
+    assert fetched.headers["etag"] == '"1"'
+    missing_get = await extras_client.get(f"/api/v1/admin/number-sequences/{uuid4()}")
+    assert missing_get.status_code == 404
+
+    patched = await extras_client.patch(path, json={"prefix": "PO-", "padding": 5}, headers={"If-Match": fetched.headers["etag"]})
     assert patched.status_code == 200, patched.text
     sequence = patched.json()["sequence"]
     assert sequence["prefix"] == "PO-" and sequence["padding"] == 5 and sequence["next_value"] == 10

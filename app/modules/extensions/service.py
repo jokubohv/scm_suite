@@ -33,6 +33,7 @@ from app.modules.extensions.errors import (
     SerialAlreadyRegistered,
     SerialNotFound,
     SerialRequired,
+    StaleVersion,
     UpcAlreadyAssigned,
     UpcChecksumInvalid,
     UpcRetiredNeverReusable,
@@ -965,9 +966,16 @@ class ExtensionService:
         }
 
     async def update_repair_order(
-        self, repair_id: Any, data: Mapping[str, Any], *, actor_id: str | None = None
+        self,
+        repair_id: Any,
+        data: Mapping[str, Any],
+        *,
+        actor_id: str | None = None,
+        expected_version: int | None = None,
     ) -> dict[str, Any]:
         repair = await self._require_row("warranty_repair_order", repair_id, "repair order")
+        if expected_version is not None and int(repair["version"]) != int(expected_version):
+            raise StaleVersion("repair order was modified; reload and retry")
         if repair["status"] in {"COMPLETED", "CANCELLED"}:
             raise InvalidStateTransition(f"repair order is {repair['status']}")
         values = {key: data[key] for key in ("status", "labor_cost", "parts_cost", "notes") if key in data}
@@ -982,13 +990,21 @@ class ExtensionService:
             if target == "COMPLETED":
                 values["completed_at"] = utc_now()
         if values:
-            await self._exec(
+            params: dict[str, Any] = {"id": _as_uuid(repair_id), **values}
+            where = "tenant_id = :tenant_id AND id = :id"
+            if expected_version is not None:
+                where += " AND version = :expected_version"
+                params["expected_version"] = int(expected_version)
+            result = await self._exec(
                 "UPDATE extensions.warranty_repair_order SET "
                 + ", ".join(f"{key} = :{key}" for key in values)
-                + ", updated_at = now(), version = version + 1 WHERE tenant_id = :tenant_id AND id = :id",
-                id=_as_uuid(repair_id),
-                **values,
+                + f", updated_at = now(), version = version + 1 WHERE {where}",
+                **params,
             )
+            if result.rowcount != 1:
+                if expected_version is not None:
+                    raise StaleVersion("repair order was modified; reload and retry")
+                raise NotFound("repair order not found")
         event = {"COMPLETED": "warranty.repair.completed", "CANCELLED": "warranty.repair.cancelled"}.get(
             str(values.get("status") or ""), "warranty.repair.updated"
         )
@@ -1088,18 +1104,33 @@ class ExtensionService:
         return await self._require_row("customer_part", row_id, "customer part")
 
     async def update_customer_part(
-        self, row_id: Any, data: Mapping[str, Any], *, actor_id: str | None = None
+        self,
+        row_id: Any,
+        data: Mapping[str, Any],
+        *,
+        actor_id: str | None = None,
+        expected_version: int | None = None,
     ) -> dict[str, Any]:
         row = await self._require_row("customer_part", row_id, "customer part")
+        if expected_version is not None and int(row["version"]) != int(expected_version):
+            raise StaleVersion("customer part was modified; reload and retry")
         values = {key: data[key] for key in ("description", "is_active") if key in data}
         if values:
-            await self._exec(
+            params: dict[str, Any] = {"id": _as_uuid(row_id), **values}
+            where = "tenant_id = :tenant_id AND id = :id"
+            if expected_version is not None:
+                where += " AND version = :expected_version"
+                params["expected_version"] = int(expected_version)
+            result = await self._exec(
                 "UPDATE extensions.customer_part SET "
                 + ", ".join(f"{key} = :{key}" for key in values)
-                + ", updated_at = now(), version = version + 1 WHERE tenant_id = :tenant_id AND id = :id",
-                id=_as_uuid(row_id),
-                **values,
+                + f", updated_at = now(), version = version + 1 WHERE {where}",
+                **params,
             )
+            if result.rowcount != 1:
+                if expected_version is not None:
+                    raise StaleVersion("customer part was modified; reload and retry")
+                raise NotFound("customer part not found")
         event = (
             "extensions.customer_part.deactivated"
             if values.get("is_active") is False
@@ -1437,6 +1468,62 @@ class ExtensionService:
         "warranty.registration_import_limit",
     )
 
+    SETTINGS_VERSION_KEY = "extensions.__config_version"
+
+    async def _settings_version(self) -> int:
+        row = await self._one(
+            "SELECT version FROM platform.tenant_setting WHERE tenant_id = :tenant_id "
+            "AND namespace = 'inventory' AND key = :setting_key",
+            setting_key=self.SETTINGS_VERSION_KEY,
+        )
+        return int(row["version"]) if row else 1
+
+    async def _bump_settings_version(self, expected_version: int | None) -> int:
+        """Atomically CAS/increment the aggregate settings version row (1 = implicit initial version)."""
+        if expected_version is not None:
+            expected = int(expected_version)
+            result = await self._exec(
+                "UPDATE platform.tenant_setting SET version = version + 1, updated_at = now() "
+                "WHERE tenant_id = :tenant_id AND namespace = 'inventory' AND key = :setting_key "
+                "AND version = :expected",
+                setting_key=self.SETTINGS_VERSION_KEY,
+                expected=expected,
+            )
+            if result.rowcount == 1:
+                return await self._settings_version()
+            if expected != 1:
+                raise StaleVersion("extension settings were modified; reload and retry")
+            # Version 1 is the implicit pre-row version: materialise the version row at 2, but only
+            # when no concurrent writer created it first (else the precondition is stale).
+            try:
+                async with self.session.begin_nested():
+                    await self._exec(
+                        """
+                        INSERT INTO platform.tenant_setting
+                            (id, tenant_id, namespace, key, value, value_type, is_default, created_at, updated_at,
+                             version)
+                        VALUES (gen_random_uuid(), :tenant_id, 'inventory', :setting_key, 'null'::jsonb, 'string',
+                                false, now(), now(), 2)
+                        """,
+                        setting_key=self.SETTINGS_VERSION_KEY,
+                    )
+            except IntegrityError as exc:
+                raise StaleVersion("extension settings were modified; reload and retry") from exc
+            return await self._settings_version()
+        else:
+            await self._exec(
+                """
+                INSERT INTO platform.tenant_setting
+                    (id, tenant_id, namespace, key, value, value_type, is_default, created_at, updated_at, version)
+                VALUES (gen_random_uuid(), :tenant_id, 'inventory', :setting_key, 'null'::jsonb, 'string', false,
+                        now(), now(), 2)
+                ON CONFLICT (tenant_id, namespace, key)
+                DO UPDATE SET version = platform.tenant_setting.version + 1, updated_at = now()
+                """,
+                setting_key=self.SETTINGS_VERSION_KEY,
+            )
+        return await self._settings_version()
+
     async def get_settings(self) -> dict[str, Any]:
         items = []
         for key in self.SETTING_KEYS:
@@ -1449,19 +1536,24 @@ class ExtensionService:
                 value = value[1:-1]
             items.append({"key": key, "value": value})
         items.append({"key": "enabled", "value": bool(await self._flag("extensions.registry.enabled", False))})
-        return {"items": items}
+        return {"items": items, "version": await self._settings_version()}
 
-    async def patch_settings(self, data: Mapping[str, Any], *, actor_id: str | None = None) -> dict[str, Any]:
+    async def patch_settings(
+        self, data: Mapping[str, Any], *, actor_id: str | None = None, expected_version: int | None = None
+    ) -> dict[str, Any]:
         allowed = set(self.SETTING_KEYS)
+        updates = {key: value for key, value in data.items() if key != "version"}
         if (
-            "upc.company_prefix" in data
-            and str(data["upc.company_prefix"] or "")
-            and not (6 <= len(str(data["upc.company_prefix"])) <= 9 and str(data["upc.company_prefix"]).isdigit())
+            "upc.company_prefix" in updates
+            and str(updates["upc.company_prefix"] or "")
+            and not (6 <= len(str(updates["upc.company_prefix"])) <= 9 and str(updates["upc.company_prefix"]).isdigit())
         ):
             raise ValidationFailed("upc.company_prefix must be 6-9 digits")
-        for key, value in data.items():
+        for key in updates:
             if key not in allowed:
                 raise ValidationFailed(f"unknown extension setting {key!r}")
+        await self._bump_settings_version(expected_version)
+        for key, value in updates.items():
             value_type = (
                 "boolean" if isinstance(value, bool) else ("number" if isinstance(value, int | float) else "string")
             )
@@ -1485,5 +1577,5 @@ class ExtensionService:
                 value=raw,
                 value_type=value_type,
             )
-        await self._audit("extensions.settings.updated", "extensions.settings", self.tenant_id, dict(data), actor_id)
+        await self._audit("extensions.settings.updated", "extensions.settings", self.tenant_id, dict(updates), actor_id)
         return await self.get_settings()

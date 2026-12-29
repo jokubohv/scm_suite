@@ -1,11 +1,31 @@
-"""FS-15 reporting read models: 21 read-only views in schema ``reporting`` (V-01..V-21).
+"""FS-15 reporting read models: 23 read-only views in schema ``reporting`` (V-01..V-23).
 
-The SQL is deliberately kept here (not in a model module) because FS-15 owns **no base tables**; the
-migration imports these definitions. Plain views use ``security_invoker=true`` so the caller's RLS
-applies. Five heavy projections are materialised (V-04, V-11, V-12, V-16, V-21) and are refreshed by the
-``reporting.refresh_views`` job. Views over later-wave contexts are created conditionally by the
-migration: if the source relation does not exist yet, a typed empty fallback keeps the contract's 21
-view names available (the real definition is used as soon as the owning migration has landed).
+The SQL is deliberately kept here (not in a model module). Plain views use ``security_invoker=true`` so
+the caller's RLS applies. Five heavy projections are materialised (V-04, V-11, V-12, V-16, V-21) and
+are refreshed by the ``reporting.refresh_views`` job. Views over later-wave contexts are created
+conditionally by the migration: if the source relation does not exist yet, a typed empty fallback keeps
+the contract's view names available (the real definition is used as soon as the owning migration has
+landed).
+
+D-13 completeness (migration 0044) adds the first reporting-owned base table
+``reporting.revenue_transaction`` (external order-boundary revenue feed) and two plain views:
+
+* V-22 ``v_revenue`` — revenue aggregate per tenant/item/location/month/currency;
+* V-23 ``v_revenue_detail`` — one row per revenue transaction line.
+
+V-11/V-12/V-15/V-16/V-18 gain an enforceable ``location_id`` (plus ``location_code``): V-11/V-12 via
+``cost_ledger_entry.inventory_transaction_line_id`` (falling back to the cost object location for
+entries without a line), V-15 from the PO ship-to location, V-16 from the work order WIP location and
+V-18 from the destination location (``COALESCE(to_location_id, from_location_id)``, keeping the
+from/to columns). V-11/V-12/V-18 also expose the inventory-line ``class_ref``/``department_ref``/
+``subsidiary_ref`` so CLASS/DEPARTMENT/SUBSIDIARY data scopes are enforceable there; V-15/V-16 have
+no line dimensions and stay fail-closed for those scopes.
+
+V-12 ``revenue_base`` is now real revenue from ``reporting.revenue_transaction`` (full outer join
+with the COGS side per tenant/item/location/month); ``gross_margin = revenue_base - cogs_base``.
+Currency handling is documented in ``inventory-data-model/phase4/reporting.md``: profitability is
+tenant-base-currency (the feed is expected in the tenant base currency; no FX conversion is applied
+in reporting), while V-22/V-23 expose the feed's ``currency_code`` per row.
 
 V-21 (`v_available_to_build`) is a strict pass-through of the authoritative FS-09 ``atb-v1`` result: it
 projects ``payload->'data'`` from the latest ``available_to_build.calculated`` transactional outbox event
@@ -202,31 +222,88 @@ SELECT d.tenant_id, d.id AS detail_id, d.inventory_transaction_id AS transaction
   LEFT JOIN traceability.inventory_status st ON st.tenant_id = d.tenant_id AND st.id = d.inventory_status_id
 """)
 
-V11 = _v("V-11", "v_inventory_turnover_inputs", "COGS + average inventory per item/period", "item_id, period_start", """
+V11 = _v("V-11", "v_inventory_turnover_inputs", "COGS + average inventory per item/location/period",
+         "item_id, period_start, location_id, class_ref, department_ref, subsidiary_ref", """
 SELECT cle.tenant_id, ic.item_id, i.item_number, i.display_name AS item_name,
        date_trunc('month', cle.effective_date)::date AS period_start,
        (date_trunc('month', cle.effective_date) + interval '1 month - 1 day')::date AS period_end,
        SUM(CASE WHEN cle.value_delta < 0 THEN -cle.value_delta ELSE 0 END) AS cogs,
        SUM(cle.qty_delta) AS qty_delta,
-       COUNT(*) AS entry_count
+       COUNT(*) AS entry_count,
+       COALESCE(l.location_id, ic.location_id) AS location_id,
+       loc.code AS location_code,
+       l.class_ref, l.department_ref, l.subsidiary_ref
   FROM costing.cost_ledger_entry cle
   JOIN costing.item_cost ic ON ic.tenant_id = cle.tenant_id AND ic.id = cle.item_cost_id
   LEFT JOIN item_master.item i ON i.tenant_id = ic.tenant_id AND i.id = ic.item_id
+  LEFT JOIN inventory_ledger.inventory_transaction_line l
+    ON l.tenant_id = cle.tenant_id AND l.id = cle.inventory_transaction_line_id
+  LEFT JOIN traceability.location loc
+    ON loc.tenant_id = cle.tenant_id AND loc.id = COALESCE(l.location_id, ic.location_id)
  GROUP BY cle.tenant_id, ic.item_id, i.item_number, i.display_name,
-          date_trunc('month', cle.effective_date)
+          date_trunc('month', cle.effective_date),
+          COALESCE(l.location_id, ic.location_id), loc.code,
+          l.class_ref, l.department_ref, l.subsidiary_ref
 """, materialized=True, cost_visible=True)
 
-V12 = _v("V-12", "v_inventory_profitability_inputs", "Revenue vs COGS per item/period", "item_id, period_start", """
-SELECT cle.tenant_id, ic.item_id, i.item_number, i.display_name AS item_name,
-       date_trunc('month', cle.effective_date)::date AS period_start,
-       0::numeric(38,12) AS revenue_base,
-       SUM(CASE WHEN cle.value_delta < 0 THEN -cle.value_delta ELSE 0 END) AS cogs_base,
-       SUM(cle.qty_delta) AS qty_delta
-  FROM costing.cost_ledger_entry cle
-  JOIN costing.item_cost ic ON ic.tenant_id = cle.tenant_id AND ic.id = cle.item_cost_id
-  LEFT JOIN item_master.item i ON i.tenant_id = ic.tenant_id AND i.id = ic.item_id
- GROUP BY cle.tenant_id, ic.item_id, i.item_number, i.display_name,
-          date_trunc('month', cle.effective_date)
+V12 = _v("V-12", "v_inventory_profitability_inputs", "Revenue vs COGS per item/location/period",
+         "item_id, period_start, location_id, class_ref, department_ref, subsidiary_ref", """
+WITH cogs AS (
+    SELECT cle.tenant_id, ic.item_id, i.item_number, i.display_name AS item_name,
+           i.item_category_id AS category_id,
+           COALESCE(l.location_id, ic.location_id) AS location_id,
+           loc.code AS location_code,
+           date_trunc('month', cle.effective_date)::date AS period_start,
+           (date_trunc('month', cle.effective_date) + interval '1 month - 1 day')::date AS period_end,
+           CASE WHEN COUNT(DISTINCT l.class_ref) = 1 THEN MIN(l.class_ref) END AS class_ref,
+           CASE WHEN COUNT(DISTINCT l.department_ref) = 1 THEN MIN(l.department_ref) END AS department_ref,
+           CASE WHEN COUNT(DISTINCT l.subsidiary_ref) = 1 THEN MIN(l.subsidiary_ref) END AS subsidiary_ref,
+           SUM(CASE WHEN cle.value_delta < 0 THEN -cle.value_delta ELSE 0 END) AS cogs_base,
+           SUM(cle.qty_delta) AS qty_delta
+      FROM costing.cost_ledger_entry cle
+      JOIN costing.item_cost ic ON ic.tenant_id = cle.tenant_id AND ic.id = cle.item_cost_id
+      LEFT JOIN item_master.item i ON i.tenant_id = ic.tenant_id AND i.id = ic.item_id
+      LEFT JOIN inventory_ledger.inventory_transaction_line l
+        ON l.tenant_id = cle.tenant_id AND l.id = cle.inventory_transaction_line_id
+      LEFT JOIN traceability.location loc
+        ON loc.tenant_id = cle.tenant_id AND loc.id = COALESCE(l.location_id, ic.location_id)
+     GROUP BY cle.tenant_id, ic.item_id, i.item_number, i.display_name, i.item_category_id,
+              COALESCE(l.location_id, ic.location_id), loc.code,
+              date_trunc('month', cle.effective_date)
+),
+rev AS (
+    SELECT rt.tenant_id, rt.item_id, i.item_number, i.display_name AS item_name,
+           i.item_category_id AS category_id,
+           rt.location_id, loc.code AS location_code,
+           date_trunc('month', rt.transaction_date)::date AS period_start,
+           (date_trunc('month', rt.transaction_date) + interval '1 month - 1 day')::date AS period_end,
+           SUM(rt.total_revenue) AS revenue_base
+      FROM reporting.revenue_transaction rt
+      LEFT JOIN item_master.item i ON i.tenant_id = rt.tenant_id AND i.id = rt.item_id
+      LEFT JOIN traceability.location loc ON loc.tenant_id = rt.tenant_id AND loc.id = rt.location_id
+     GROUP BY rt.tenant_id, rt.item_id, i.item_number, i.display_name, i.item_category_id,
+              rt.location_id, loc.code, date_trunc('month', rt.transaction_date)
+)
+SELECT COALESCE(c.tenant_id, r.tenant_id) AS tenant_id,
+       COALESCE(c.item_id, r.item_id) AS item_id,
+       COALESCE(c.item_number, r.item_number) AS item_number,
+       COALESCE(c.item_name, r.item_name) AS item_name,
+       COALESCE(c.period_start, r.period_start) AS period_start,
+       COALESCE(r.revenue_base, 0::numeric)::numeric(38,12) AS revenue_base,
+       COALESCE(c.cogs_base, 0::numeric) AS cogs_base,
+       COALESCE(c.qty_delta, 0::numeric) AS qty_delta,
+       COALESCE(c.period_end, r.period_end) AS period_end,
+       (COALESCE(r.revenue_base, 0::numeric) - COALESCE(c.cogs_base, 0::numeric)) AS gross_margin,
+       COALESCE(c.location_id, r.location_id) AS location_id,
+       COALESCE(c.location_code, r.location_code) AS location_code,
+       c.class_ref, c.department_ref, c.subsidiary_ref,
+       COALESCE(c.category_id, r.category_id) AS category_id
+  FROM cogs c
+  FULL OUTER JOIN rev r
+    ON r.tenant_id = c.tenant_id
+   AND r.item_id = c.item_id
+   AND r.period_start = c.period_start
+   AND r.location_id IS NOT DISTINCT FROM c.location_id
 """, materialized=True, cost_visible=True)
 
 V13 = _v("V-13", "v_atp_current", "Latest ATP projection per item/location/bucket", "item_id, location_id, bucket_date", """
@@ -276,12 +353,16 @@ SELECT po.tenant_id, po.vendor_id, v.name AS vendor_name,
        COALESCE(b.qty_billed, 0) AS qty_billed,
        COALESCE(r.amount_received, 0) AS amount_received_base,
        COALESCE(b.amount_billed, 0) AS amount_billed_base,
-       pol.unit_price, po.currency_code
+       pol.unit_price, po.currency_code,
+       po.ship_to_location_id AS location_id,
+       loc.code AS location_code
   FROM procurement.purchase_order po
   JOIN procurement.purchase_order_line pol
     ON pol.tenant_id = po.tenant_id AND pol.purchase_order_id = po.id
   LEFT JOIN procurement.vendor v ON v.tenant_id = po.tenant_id AND v.id = po.vendor_id
   LEFT JOIN item_master.item i ON i.tenant_id = pol.tenant_id AND i.id = pol.item_id
+  LEFT JOIN traceability.location loc
+    ON loc.tenant_id = po.tenant_id AND loc.id = po.ship_to_location_id
   LEFT JOIN LATERAL (
       SELECT SUM(irl.qty_received) AS qty_received,
              SUM(irl.qty_received * irl.unit_cost * irl.exchange_rate) AS amount_received
@@ -309,9 +390,13 @@ SELECT wo.tenant_id, wo.id AS work_order_id, wo.document_number,
        wo.qty_ordered, wo.qty_built, wo.qty_scrapped, wo.uom_id,
        wo.start_date, wo.end_date,
        COALESCE(short.shortage_qty, 0) AS shortage_qty,
-       wb.wip_value, wb.qty_issued, wb.qty_completed
+       wb.wip_value, wb.qty_issued, wb.qty_completed,
+       wo.wip_location_id AS location_id,
+       loc.code AS location_code
   FROM manufacturing.work_order wo
   LEFT JOIN item_master.item ai ON ai.tenant_id = wo.tenant_id AND ai.id = wo.assembly_item_id
+  LEFT JOIN traceability.location loc
+    ON loc.tenant_id = wo.tenant_id AND loc.id = wo.wip_location_id
   LEFT JOIN manufacturing.work_order_wip_balance wb
     ON wb.tenant_id = wo.tenant_id AND wb.work_order_id = wo.id
   LEFT JOIN LATERAL (
@@ -329,7 +414,8 @@ SELECT NULL::uuid AS tenant_id, NULL::uuid AS work_order_id, NULL::text AS docum
        NULL::numeric AS qty_ordered, NULL::numeric AS qty_built, NULL::numeric AS qty_scrapped,
        NULL::uuid AS uom_id, NULL::date AS start_date, NULL::date AS end_date,
        NULL::numeric AS shortage_qty, NULL::numeric AS wip_value,
-       NULL::numeric AS qty_issued, NULL::numeric AS qty_completed
+       NULL::numeric AS qty_issued, NULL::numeric AS qty_completed,
+       NULL::uuid AS location_id, NULL::text AS location_code
  WHERE false""")
 
 V17 = _v("V-17", "v_lot_expiry", "Lots expiring within horizon", "lot_id", """
@@ -337,7 +423,7 @@ SELECT bl.tenant_id, l.id AS lot_id, l.item_id, i.item_number, i.display_name AS
        l.lot_number, l.expiry_date, l.is_active,
        bl.location_id, loc.code AS location_code,
        bl.inventory_status_id, st.code AS status_code,
-       bl.qty_on_hand, bl.qty_committed, (bl.qty_on_hand - bl.qty_committed) AS qty_available
+       bl.qty_on_hand
   FROM traceability.lot l
   LEFT JOIN inventory_ledger.inventory_balance_lot bl
     ON bl.tenant_id = l.tenant_id AND bl.lot_id = l.id
@@ -355,12 +441,19 @@ SELECT h.tenant_id, h.id AS history_id, h.serial_id, sn.serial_number,
        h.from_location_id, fl.code AS from_location_code,
        h.from_bin_id, h.from_status_id,
        h.to_location_id, tl.code AS to_location_code,
-       h.to_bin_id, h.to_status_id, h.ownership, h.customer_ref, h.occurred_at
+       h.to_bin_id, h.to_status_id, h.ownership, h.occurred_at,
+       COALESCE(h.to_location_id, h.from_location_id) AS location_id,
+       loc.code AS location_code,
+       l.class_ref, l.department_ref, l.subsidiary_ref
   FROM traceability.serial_number_history h
   LEFT JOIN traceability.serial_number sn ON sn.tenant_id = h.tenant_id AND sn.id = h.serial_id
   LEFT JOIN item_master.item i ON i.tenant_id = sn.tenant_id AND i.id = sn.item_id
+  LEFT JOIN inventory_ledger.inventory_transaction_line l
+    ON l.tenant_id = h.tenant_id AND l.id = h.inventory_transaction_line_id
   LEFT JOIN traceability.location fl ON fl.tenant_id = h.tenant_id AND fl.id = h.from_location_id
   LEFT JOIN traceability.location tl ON tl.tenant_id = h.tenant_id AND tl.id = h.to_location_id
+  LEFT JOIN traceability.location loc
+    ON loc.tenant_id = h.tenant_id AND loc.id = COALESCE(h.to_location_id, h.from_location_id)
 """)
 
 V19 = _v("V-19", "v_consigned_balance", "Consigned on-hand/value by vendor/agreement", "item_id, location_id", """
@@ -455,8 +548,33 @@ SELECT NULL::uuid AS tenant_id, NULL::uuid AS assembly_item, NULL::uuid AS locat
        NULL::boolean AS degraded
  WHERE false""")
 
+V22 = _v("V-22", "v_revenue", "Revenue aggregate per item/location/month/currency", "item_id, location_id, period_start, currency_code", """
+SELECT rt.tenant_id, rt.item_id, i.item_number, i.display_name AS item_name,
+       rt.location_id, loc.code AS location_code,
+       date_trunc('month', rt.transaction_date)::date AS period_start,
+       (date_trunc('month', rt.transaction_date) + interval '1 month - 1 day')::date AS period_end,
+       rt.currency_code,
+       SUM(rt.quantity_sold) AS quantity_sold,
+       SUM(rt.total_revenue) AS total_revenue
+  FROM reporting.revenue_transaction rt
+  LEFT JOIN item_master.item i ON i.tenant_id = rt.tenant_id AND i.id = rt.item_id
+  LEFT JOIN traceability.location loc ON loc.tenant_id = rt.tenant_id AND loc.id = rt.location_id
+ GROUP BY rt.tenant_id, rt.item_id, i.item_number, i.display_name,
+          rt.location_id, loc.code, date_trunc('month', rt.transaction_date), rt.currency_code
+""", cost_visible=True)
+
+V23 = _v("V-23", "v_revenue_detail", "Revenue transaction line detail", "transaction_number, line_number", """
+SELECT rt.tenant_id, rt.transaction_number, rt.line_number, rt.transaction_date,
+       rt.item_id, i.item_number, i.display_name AS item_name,
+       rt.location_id, loc.code AS location_code,
+       rt.quantity_sold, rt.sales_price, rt.total_revenue, rt.currency_code, rt.external_ref
+  FROM reporting.revenue_transaction rt
+  LEFT JOIN item_master.item i ON i.tenant_id = rt.tenant_id AND i.id = rt.item_id
+  LEFT JOIN traceability.location loc ON loc.tenant_id = rt.tenant_id AND loc.id = rt.location_id
+""", cost_visible=True)
+
 VIEWS: tuple[ViewSpec, ...] = (V01, V02, V03, V04, V05, V06, V07, V08, V09, V10, V11, V12,
-                               V13, V14, V15, V16, V17, V18, V19, V20, V21)
+                               V13, V14, V15, V16, V17, V18, V19, V20, V21, V22, V23)
 VIEW_NAMES: tuple[str, ...] = tuple(v.name for v in VIEWS)
 MATERIALIZED_VIEWS = tuple(v.name for v in VIEWS if v.materialized)
 

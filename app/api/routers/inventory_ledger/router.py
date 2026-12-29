@@ -6,6 +6,8 @@ posting/command POST requires ``Idempotency-Key``; reads/writes are tenant-scope
 
 from __future__ import annotations
 
+import re
+import uuid
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Header, Query
@@ -64,19 +66,23 @@ from app.api.schemas.inventory import (
     TransferOrderLinePage,
     TransferOrderOut,
     TransferOrderPage,
+    TransferOrderStageLinkPage,
     TransferOrderStageRequest,
     TransferOrderUpdate,
     TransferOut,
     TransferPage,
     TransferUpdate,
+    WorksheetActionOut,
+    WorksheetApproveRequest,
     WorksheetBulkOut,
     WorksheetCreate,
     WorksheetOut,
     WorksheetPage,
+    WorksheetRejectRequest,
     WorksheetUpdate,
 )
 from app.modules.inventory_ledger.documents import LedgerDocuments
-from app.modules.inventory_ledger.errors import IdempotencyKeyRequired, ledger_error
+from app.modules.inventory_ledger.errors import IdempotencyKeyRequired, PreconditionInvalid, ledger_error
 from app.modules.inventory_ledger.service import LedgerService
 
 router = APIRouter(prefix="/api/v1", responses=PROBLEM_RESPONSES, tags=["inventory-ledger"], route_class=SCMAPIRoute)
@@ -87,6 +93,7 @@ TX_REVERSE = "inventory.transaction.reverse"
 ADJ_CREATE = "inventory.adjustment.create"
 ADJ_POST = "inventory.adjustment.post"
 WS_CREATE = "inventory.worksheet.create"
+WS_APPROVE = "inventory.worksheet.approve"
 WS_POST = "inventory.worksheet.post"
 TRF_CREATE = "inventory.transfer.create"
 TRF_POST = "inventory.transfer.post"
@@ -120,8 +127,8 @@ def _documents(db: AsyncSession, principal: PrincipalDep) -> LedgerDocuments:
     return LedgerDocuments(_ledger(db, principal))
 
 
-async def idempotency_key(x_idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None) -> str:
-    if not x_idempotency_key:
+async def idempotency_key(x_idempotency_key: Annotated[str, Header(alias="Idempotency-Key")]) -> str:
+    if not x_idempotency_key.strip():
         raise IdempotencyKeyRequired("Idempotency-Key header is required")
     return x_idempotency_key
 
@@ -133,6 +140,7 @@ TxReverseDep = Annotated[PrincipalDep, Depends(require_scope(TX_REVERSE))]
 AdjCreateDep = Annotated[PrincipalDep, Depends(require_scope(ADJ_CREATE))]
 AdjPostDep = Annotated[PrincipalDep, Depends(require_scope(ADJ_POST))]
 WsCreateDep = Annotated[PrincipalDep, Depends(require_scope(WS_CREATE))]
+WsApproveDep = Annotated[PrincipalDep, Depends(require_scope(WS_APPROVE))]
 WsPostDep = Annotated[PrincipalDep, Depends(require_scope(WS_POST))]
 TrfCreateDep = Annotated[PrincipalDep, Depends(require_scope(TRF_CREATE))]
 TrfPostDep = Annotated[PrincipalDep, Depends(require_scope(TRF_POST))]
@@ -154,33 +162,120 @@ ImportPostDep = Annotated[PrincipalDep, Depends(require_scope(IMPORT_POST))]
 ReasonDep = Annotated[PrincipalDep, Depends(require_scope(REASON))]
 IfMatch = Annotated[str | None, Header(alias="If-Match")]
 
+#: RFC 9110 entity-tag forms accepted for optional ``If-Match`` preconditions: positive integer
+#: version (``3``), quoted ETag (``"3"``) or weak quoted ETag (``W/"3"``). ``*``, zero/negative and
+#: malformed values are rejected with 422 ``PRECONDITION_INVALID`` so stale and invalid
+#: preconditions stay distinguishable (tranche-2 convention shared across modules).
+_IF_MATCH_RE = re.compile(r'^(?:[Ww]/)?(?:"([1-9][0-9]*)"|([1-9][0-9]*))$')
 
-def _version(if_match: str | None) -> int | None:
+
+def _parse_if_match(if_match: str | None) -> int | None:
+    """Parse an optional ``If-Match`` header; absent means no precondition (existing behaviour)."""
     if if_match is None:
         return None
+    match = _IF_MATCH_RE.fullmatch(if_match.strip())
+    if match is None:
+        raise PreconditionInvalid(
+            'If-Match must be a positive integer version or quoted ETag (e.g. 3, "3", W/"3")'
+        )
+    return int(match.group(1) or match.group(2))
+
+
+def _parse_body_version(value: Any) -> int:
+    """Parse a per-item bulk ``versions`` map entry as a positive version (422 when malformed)."""
+    if isinstance(value, bool):
+        raise PreconditionInvalid("versions entries must be positive integer versions")
+    if isinstance(value, int):
+        parsed = value
+    elif isinstance(value, str):
+        raw = value.strip()
+        if raw[:2].upper() == "W/":
+            raw = raw[2:].strip()
+        if raw.startswith('"') or raw.endswith('"'):
+            if len(raw) < 2 or not (raw.startswith('"') and raw.endswith('"')):
+                raise PreconditionInvalid("versions entries must be positive integer versions")
+            raw = raw[1:-1]
+        if not re.fullmatch(r"[1-9][0-9]*", raw):
+            raise PreconditionInvalid("versions entries must be positive integer versions")
+        parsed = int(raw)
+    else:
+        raise PreconditionInvalid("versions entries must be positive integer versions")
+    if parsed < 1:
+        raise PreconditionInvalid("versions entries must be positive integer versions")
+    return parsed
+
+
+def _document_key(value: Any) -> str:
     try:
-        return int(if_match.strip().strip('"'))
-    except ValueError:
-        raise ledger_error(
-            "If-Match must be an integer document version", code="VALIDATION_FAILED", http_status=422
-        ) from None
+        return str(uuid.UUID(str(value)))
+    except (TypeError, ValueError):
+        raise ledger_error("ids must contain document UUIDs", code="VALIDATION_FAILED", http_status=422) from None
 
 
-async def _bulk_patch(db: DbDep, principal: PrincipalDep, document: str, payload: dict[str, Any]) -> dict[str, Any]:
+def _parse_versions_map(payload: dict[str, Any]) -> dict[str, int]:
+    """Parse the optional bulk ``versions`` map (per-document id -> positive expected version)."""
+    raw = payload.get("versions")
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise PreconditionInvalid("versions must be an object mapping document ids to versions")
+    parsed: dict[str, int] = {}
+    for raw_key, raw_value in raw.items():
+        try:
+            key = str(uuid.UUID(str(raw_key)))
+        except (TypeError, ValueError):
+            raise PreconditionInvalid("versions keys must be document UUIDs") from None
+        parsed[key] = _parse_body_version(raw_value)
+    return parsed
+
+
+async def _bulk_patch(
+    db: DbDep,
+    principal: PrincipalDep,
+    document: str,
+    payload: dict[str, Any],
+    *,
+    if_match: str | None = None,
+) -> dict[str, Any]:
+    """Apply one patch to many pre-post documents.
+
+    Precondition semantics:
+
+    * The header ``If-Match`` (optional; positive int / quoted ETag / weak ``W/"N"``) applies to
+      every targeted document that has no explicit per-item ``versions`` entry.
+    * The body ``versions`` map keeps working for multi-version batches; a per-item entry applies
+      to its document. Header + per-item entry that disagree → 422 ``PRECONDITION_INVALID``.
+    * Malformed headers/entries → 422 ``PRECONDITION_INVALID`` before any write; a stale row →
+      412 ``STALE_VERSION``. All target updates run inside a savepoint, so a failure (stale,
+      invalid state, missing id, validation) leaves no partial writes even on a caller-managed
+      session; the HTTP request transaction also rolls back.
+    """
     ids = payload.get("ids") or []
     if not isinstance(ids, list) or not ids:
         raise ledger_error("ids must be a non-empty list", code="VALIDATION_FAILED", http_status=422)
     patch = payload.get("patch") or {}
     if not isinstance(patch, dict):
         raise ledger_error("patch must be an object", code="VALIDATION_FAILED", http_status=422)
-    versions = payload.get("versions") or {}
+    header_version = _parse_if_match(if_match)
+    versions = _parse_versions_map(payload)
+    document_keys: list[str] = []
+    for document_id in ids:
+        key = _document_key(document_id)
+        explicit = versions.get(key)
+        if header_version is not None and explicit is not None and explicit != header_version:
+            raise PreconditionInvalid(
+                "If-Match header conflicts with the per-item versions entry",
+                details={"document_id": key, "if_match": header_version, "versions": explicit},
+            )
+        document_keys.append(key)
     documents = _documents(db, principal)
     updated: list[dict[str, Any]] = []
-    for document_id in ids:
-        expected = (
-            _version(str(versions.get(document_id))) if isinstance(versions, dict) and document_id in versions else None
-        )
-        updated.append(await documents.update_document(document, document_id, patch, expected_version=expected))
+    async with db.begin_nested():
+        for key in document_keys:
+            expected = versions[key] if key in versions else header_version
+            updated.append(
+                await documents.update_document(document, key, patch, expected_version=expected)
+            )
     return {"items": updated, "updated": len(updated)}
 
     # --------------------------------------------------------------------------- transactions -----
@@ -322,7 +417,46 @@ async def get_worksheet(id: str, principal: ReadDep, db: DbDep) -> dict[str, Any
 
 @router.post("/inventory-worksheets/{id}/submit", response_model=WorksheetOut)
 async def submit_worksheet(id: str, principal: WsCreateDep, db: DbDep, key: IdemDep = None) -> dict[str, Any]:
-    return await _documents(db, principal).submit_document("inventory_worksheet", id)
+    return await _documents(db, principal).submit_worksheet(
+        id, requested_by=principal.app_user_id
+    )
+
+
+@router.post("/inventory-worksheets/{id}/approve", response_model=WorksheetActionOut)
+async def approve_worksheet(
+    id: str,
+    principal: WsApproveDep,
+    db: DbDep,
+    body: WorksheetApproveRequest | None = None,
+) -> dict[str, Any]:
+    payload = body.model_dump(exclude_unset=True, mode="json") if body else {}
+    return await _documents(db, principal).approve_worksheet(
+        id, payload, actor_id=principal.app_user_id
+    )
+
+
+@router.post("/inventory-worksheets/{id}/reject", response_model=WorksheetActionOut)
+async def reject_worksheet(
+    id: str,
+    body: WorksheetRejectRequest,
+    principal: WsApproveDep,
+    db: DbDep,
+) -> dict[str, Any]:
+    return await _documents(db, principal).reject_worksheet(
+        id, body.model_dump(exclude_unset=True, mode="json"), actor_id=principal.app_user_id
+    )
+
+
+@router.post("/inventory-worksheets/{id}/refresh", response_model=WorksheetOut)
+async def refresh_worksheet(
+    id: str,
+    principal: WsCreateDep,
+    db: DbDep,
+    if_match: IfMatch = None,
+) -> dict[str, Any]:
+    return await _documents(db, principal).refresh_worksheet(
+        id, expected_version=_parse_if_match(if_match)
+    )
 
 
 @router.post("/inventory-worksheets/{id}/post", response_model=ActionResult)
@@ -423,6 +557,12 @@ async def get_transfer_order_lines(id: str, principal: ReadDep, db: DbDep) -> di
     return {"items": (await _documents(db, principal).get_document("transfer_order", id))["lines"]}
 
 
+@router.get("/transfer-orders/{id}/stage-links", response_model=TransferOrderStageLinkPage)
+async def get_transfer_order_stage_links(id: str, principal: ReadDep, db: DbDep) -> dict[str, Any]:
+    """M-14: FULFILL (T-10) / RECEIPT (T-11) stage links for the order (one row per line and role)."""
+    return await _documents(db, principal).list_stage_links(id)
+
+
 @router.post("/transfer-orders/{id}/submit", response_model=TransferOrderOut)
 async def submit_transfer_order(id: str, principal: ToCreateDep, db: DbDep, key: IdemDep = None) -> dict[str, Any]:
     return await _documents(db, principal).submit_transfer_order(id)
@@ -483,11 +623,16 @@ async def list_commitments(
     item_id: str | None = None,
     location_id: str | None = None,
     source_type: str | None = None,
+    source_line_ref: str | None = None,
     status: str | None = None,
     external_ref: str | None = None,
+    limit: int = 100,
+    cursor: str | None = None,
 ) -> dict[str, Any]:
     return await _documents(db, principal).list_commitments(
-        item_id=item_id, location_id=location_id, source_type=source_type, status=status, external_ref=external_ref
+        item_id=item_id, location_id=location_id, source_type=source_type, source_line_ref=source_line_ref,
+        status=status, external_ref=external_ref,
+        limit=limit, cursor=cursor,
     )
 
 
@@ -556,6 +701,8 @@ async def balances(
     qty_class: str | None = None,
     lot_id: str | None = None,
     serial_id: str | None = None,
+    limit: int = 100,
+    cursor: str | None = None,
 ) -> dict[str, Any]:
     return await _ledger(db, principal).balances(
         item_id=item_id,
@@ -565,6 +712,8 @@ async def balances(
         qty_class=qty_class,
         lot_id=lot_id,
         serial_id=serial_id,
+        limit=limit,
+        cursor=cursor,
     )
 
 
@@ -575,8 +724,12 @@ async def balances_by_bin(
     item_id: str | None = None,
     location_id: str | None = None,
     bin_id: str | None = None,
+    limit: int = 100,
+    cursor: str | None = None,
 ) -> dict[str, Any]:
-    return await _ledger(db, principal).balance_by_bin(item_id=item_id, location_id=location_id, bin_id=bin_id)
+    return await _ledger(db, principal).balance_by_bin(
+        item_id=item_id, location_id=location_id, bin_id=bin_id, limit=limit, cursor=cursor
+    )
 
 
 @router.get("/inventory/balances/by-lot", response_model=BalanceLotPage)
@@ -586,8 +739,12 @@ async def balances_by_lot(
     item_id: str | None = None,
     location_id: str | None = None,
     lot_id: str | None = None,
+    limit: int = 100,
+    cursor: str | None = None,
 ) -> dict[str, Any]:
-    return await _ledger(db, principal).balance_by_lot(item_id=item_id, location_id=location_id, lot_id=lot_id)
+    return await _ledger(db, principal).balance_by_lot(
+        item_id=item_id, location_id=location_id, lot_id=lot_id, limit=limit, cursor=cursor
+    )
 
 
 @router.get("/inventory/availability", response_model=AvailabilityOut)
@@ -606,8 +763,12 @@ async def in_transit(
     item_id: str | None = None,
     to_location_id: str | None = None,
     status: str | None = None,
+    limit: int = 100,
+    cursor: str | None = None,
 ) -> dict[str, Any]:
-    return await _ledger(db, principal).in_transit(item_id=item_id, to_location_id=to_location_id, status=status)
+    return await _ledger(db, principal).in_transit(
+        item_id=item_id, to_location_id=to_location_id, status=status, limit=limit, cursor=cursor
+    )
 
     # --------------------------------------------------------------------------- distributions -----
 
@@ -706,9 +867,17 @@ async def create_reason_code(
 
 
 @router.patch("/inventory-reason-codes/{id}", response_model=ReasonCodeOut)
-async def update_reason_code(id: str, body: ReasonCodeUpdate, principal: ReasonDep, db: DbDep) -> dict[str, Any]:
+async def update_reason_code(
+    id: str,
+    body: ReasonCodeUpdate,
+    principal: ReasonDep,
+    db: DbDep,
+    if_match: IfMatch = None,
+) -> dict[str, Any]:
     return await _documents(db, principal).update_reason_code(
-        id, body.model_dump(exclude_unset=True, mode="json")
+        id,
+        body.model_dump(exclude_unset=True, mode="json"),
+        expected_version=_parse_if_match(if_match),
     )
 
     # --------------------------------------------------------------------------- pre-post edits -----
@@ -723,7 +892,10 @@ async def patch_adjustment(
     id: str, body: AdjustmentPatch, principal: PrincipalDep, db: DbDep, if_match: IfMatch = None
 ) -> dict[str, Any]:
     return await _documents(db, principal).update_document(
-        "inventory_adjustment", id, body.model_dump(exclude_unset=True, mode="json"), expected_version=_version(if_match)
+        "inventory_adjustment",
+        id,
+        body.model_dump(exclude_unset=True, mode="json"),
+        expected_version=_parse_if_match(if_match),
     )
 
 
@@ -732,8 +904,19 @@ async def patch_adjustment(
     dependencies=[Depends(require_scope(WS_CREATE))],
     response_model=WorksheetBulkOut,
 )
-async def bulk_patch_worksheets(body: BulkPatchIn, principal: PrincipalDep, db: DbDep) -> dict[str, Any]:
-    return await _bulk_patch(db, principal, "inventory_worksheet", body.model_dump(exclude_unset=True, mode="json"))
+async def bulk_patch_worksheets(
+    body: BulkPatchIn,
+    principal: PrincipalDep,
+    db: DbDep,
+    if_match: IfMatch = None,
+) -> dict[str, Any]:
+    return await _bulk_patch(
+        db,
+        principal,
+        "inventory_worksheet",
+        body.model_dump(exclude_unset=True, mode="json"),
+        if_match=if_match,
+    )
 
 
 @router.patch(
@@ -745,7 +928,10 @@ async def patch_worksheet(
     id: str, body: WorksheetUpdate, principal: PrincipalDep, db: DbDep, if_match: IfMatch = None
 ) -> dict[str, Any]:
     return await _documents(db, principal).update_document(
-        "inventory_worksheet", id, body.model_dump(exclude_unset=True, mode="json"), expected_version=_version(if_match)
+        "inventory_worksheet",
+        id,
+        body.model_dump(exclude_unset=True, mode="json"),
+        expected_version=_parse_if_match(if_match),
     )
 
 
@@ -754,8 +940,19 @@ async def patch_worksheet(
     dependencies=[Depends(require_scope(TRF_CREATE))],
     response_model=TransferBulkOut,
 )
-async def bulk_patch_transfers(body: BulkPatchIn, principal: PrincipalDep, db: DbDep) -> dict[str, Any]:
-    return await _bulk_patch(db, principal, "inventory_transfer", body.model_dump(exclude_unset=True, mode="json"))
+async def bulk_patch_transfers(
+    body: BulkPatchIn,
+    principal: PrincipalDep,
+    db: DbDep,
+    if_match: IfMatch = None,
+) -> dict[str, Any]:
+    return await _bulk_patch(
+        db,
+        principal,
+        "inventory_transfer",
+        body.model_dump(exclude_unset=True, mode="json"),
+        if_match=if_match,
+    )
 
 
 @router.patch(
@@ -767,7 +964,10 @@ async def patch_transfer(
     id: str, body: TransferUpdate, principal: PrincipalDep, db: DbDep, if_match: IfMatch = None
 ) -> dict[str, Any]:
     return await _documents(db, principal).update_document(
-        "inventory_transfer", id, body.model_dump(exclude_unset=True, mode="json"), expected_version=_version(if_match)
+        "inventory_transfer",
+        id,
+        body.model_dump(exclude_unset=True, mode="json"),
+        expected_version=_parse_if_match(if_match),
     )
 
 
@@ -776,8 +976,19 @@ async def patch_transfer(
     dependencies=[Depends(require_scope(TO_CREATE))],
     response_model=TransferOrderBulkOut,
 )
-async def bulk_patch_transfer_orders(body: BulkPatchIn, principal: PrincipalDep, db: DbDep) -> dict[str, Any]:
-    return await _bulk_patch(db, principal, "transfer_order", body.model_dump(exclude_unset=True, mode="json"))
+async def bulk_patch_transfer_orders(
+    body: BulkPatchIn,
+    principal: PrincipalDep,
+    db: DbDep,
+    if_match: IfMatch = None,
+) -> dict[str, Any]:
+    return await _bulk_patch(
+        db,
+        principal,
+        "transfer_order",
+        body.model_dump(exclude_unset=True, mode="json"),
+        if_match=if_match,
+    )
 
 
 @router.patch(
@@ -789,7 +1000,10 @@ async def patch_transfer_order(
     id: str, body: TransferOrderUpdate, principal: PrincipalDep, db: DbDep, if_match: IfMatch = None
 ) -> dict[str, Any]:
     return await _documents(db, principal).update_document(
-        "transfer_order", id, body.model_dump(exclude_unset=True, mode="json"), expected_version=_version(if_match)
+        "transfer_order",
+        id,
+        body.model_dump(exclude_unset=True, mode="json"),
+        expected_version=_parse_if_match(if_match),
     )
 
     # --------------------------------------------------------------------------- distributions -----

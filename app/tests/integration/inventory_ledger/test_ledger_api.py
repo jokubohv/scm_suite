@@ -50,6 +50,7 @@ async def test_post_adjustment_updates_balances_and_events(ledger_client, world,
     assert balance.status_code == 200, balance.text
     row = balance.json()["items"][0]
     assert Decimal(row["qty_on_hand"]) == Decimal("10") and Decimal(row["qty_available"]) == Decimal("10")
+    assert row["base_uom_id"] and row["value_currency"] == "USD"
     events = (await db_session.execute(select(outbox_event.c.event_type).where(outbox_event.c.tenant_id == world["tenant_id"]))).scalars().all()
     assert "inventory.adjusted" in events and "inventory.balance.changed" in events
 
@@ -149,6 +150,7 @@ async def test_commitment_reduces_availability_and_release_restores(ledger_clien
     commitment_id = committed.json()["commitment_id"]
     availability = await ledger_client.get("/api/v1/inventory/availability", headers=world["headers"], params={"item_id": str(world["item_id"]), "location_id": str(world["location_id"])})
     assert Decimal(availability.json()["available"]) == Decimal("6")
+    assert availability.json()["base_uom_id"] and availability.json()["value_currency"] == "USD"
     released = await ledger_client.post(f"/api/v1/inventory/commitments/{commitment_id}/release", json={"qty": "4"}, headers=world["headers"] | {"Idempotency-Key": "release-1"})
     assert released.status_code == 200, released.text
     availability = await ledger_client.get("/api/v1/inventory/availability", headers=world["headers"], params={"item_id": str(world["item_id"]), "location_id": str(world["location_id"])})
@@ -245,3 +247,55 @@ async def test_adjustment_posting_creates_costing_entries(ledger_client, world, 
         )
     ).scalar_one()
     assert int(item_costs) >= 1
+
+
+async def test_balance_and_commitment_lists_page_with_cursor(ledger_client, world, db_session) -> None:
+    """Phase 1 paging: limit+cursor returns non-overlapping pages and a terminal None cursor."""
+    from app.tests.integration.inventory_ledger.conftest import _insert_location
+
+    second_location = await _insert_location(db_session, world["tenant_id"], code="LED-PAGE-2")
+    posted = await _post(
+        ledger_client, world,
+        [_movement(world, "10"), _movement(world, "3", location_id=str(second_location))],
+        key="page-balances",
+    )
+    assert posted.status_code == 201, posted.text
+
+    first = await ledger_client.get("/api/v1/inventory/balances", headers=world["headers"], params={"limit": 1})
+    assert first.status_code == 200, first.text
+    first_body = first.json()
+    assert len(first_body["items"]) == 1 and first_body["next_cursor"]
+    second = await ledger_client.get(
+        "/api/v1/inventory/balances", headers=world["headers"],
+        params={"limit": 1, "cursor": first_body["next_cursor"]},
+    )
+    assert second.status_code == 200, second.text
+    second_body = second.json()
+    assert len(second_body["items"]) == 1 and second_body["next_cursor"] is None
+    assert first_body["items"][0]["id"] != second_body["items"][0]["id"]
+
+    third = await ledger_client.get(
+        "/api/v1/inventory/balances", headers=world["headers"], params={"limit": 1, "cursor": "not-a-cursor"},
+    )
+    assert third.status_code == 422
+
+    for index, key in ((1, "page-commit-1"), (2, "page-commit-2")):
+        created = await ledger_client.post(
+            "/api/v1/inventory/commitments",
+            json={"source_type": "SALES_ORDER", "source_line_ref": f"PAGE-SO-{index}",
+                  "item_id": str(world["item_id"]), "location_id": str(world["location_id"]),
+                  "inventory_status_id": str(world["status_id"]), "qty": "1"},
+            headers=world["headers"] | {"Idempotency-Key": key},
+        )
+        assert created.status_code == 201, created.text
+    first_page = await ledger_client.get("/api/v1/inventory/commitments", headers=world["headers"], params={"limit": 1})
+    assert first_page.status_code == 200, first_page.text
+    body = first_page.json()
+    assert len(body["items"]) == 1 and body["next_cursor"]
+    second_page = await ledger_client.get(
+        "/api/v1/inventory/commitments", headers=world["headers"],
+        params={"limit": 1, "cursor": body["next_cursor"]},
+    )
+    assert second_page.status_code == 200, second_page.text
+    assert len(second_page.json()["items"]) == 1 and second_page.json()["next_cursor"] is None
+    assert second_page.json()["items"][0]["id"] != body["items"][0]["id"]

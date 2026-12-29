@@ -20,7 +20,7 @@ LEDGER_SCOPES = frozenset(
     scope for scope in (
         "inventory.transaction.read", "inventory.transaction.post", "inventory.transaction.reverse",
         "inventory.adjustment.create", "inventory.adjustment.post", "inventory.worksheet.create",
-        "inventory.worksheet.post", "inventory.transfer.create", "inventory.transfer.post",
+        "inventory.worksheet.approve", "inventory.worksheet.post", "inventory.transfer.create", "inventory.transfer.post",
         "inventory.to.create", "inventory.to.approve", "inventory.to.fulfil", "inventory.to.receive",
         "inventory.to.close", "inventory.commitment.commit", "inventory.commitment.release",
         "inventory.commitment.reallocate", "inventory.fulfillment.post", "inventory.return.post",

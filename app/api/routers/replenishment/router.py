@@ -8,6 +8,7 @@ writes; reads remain audit-safe. Router registration is integrator-owned.
 
 from __future__ import annotations
 
+import re
 from datetime import date
 from decimal import Decimal
 from typing import Annotated, Any, NoReturn
@@ -163,6 +164,7 @@ ROUTE_SCOPES: dict[tuple[str, str], str] = {
 }
 
 IdempotencyKey = Annotated[str, Header(alias="Idempotency-Key")]
+IfMatch = Annotated[str | None, Header(alias="If-Match")]
 
 
 class PlanningRuleCreate(BaseModel):
@@ -207,6 +209,7 @@ class DemandPlanCreate(BaseModel):
 
 class DemandPlanPatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    version: int | None = None
     method: str | None = None
     horizon_start: date | None = None
     horizon_end: date | None = None
@@ -218,6 +221,7 @@ class OverrideIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     qty_manual_override: str
     reason: str | None = None
+    version: int | None = None
 
 
 class SupplyPlanCreate(BaseModel):
@@ -298,6 +302,7 @@ class StrategyCreate(BaseModel):
 
 class StrategyUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    version: int | None = None
     name: str | None = None
     priority: int | None = None
     location_scope: dict[str, Any] | None = None
@@ -344,6 +349,42 @@ class AtpRebuildIn(BaseModel):
 class PreferencesUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     settings: dict[str, Any] = Field(default_factory=dict)
+    version: int | None = None
+
+
+def _precondition_invalid(message: str) -> HTTPException:
+    return HTTPException(
+        status_code=422,
+        detail={"code": "PRECONDITION_INVALID", "message": message, "details": []},
+    )
+
+
+def _parse_if_match(if_match: str | None) -> int | None:
+    """Parse an optional ``If-Match`` header: positive int, ``"n"`` or ``W/"n"``."""
+    if if_match is None:
+        return None
+    raw = if_match.strip()
+    if raw[:2].upper() == "W/":
+        raw = raw[2:].strip()
+    if raw.startswith('"') or raw.endswith('"'):
+        if len(raw) < 2 or not (raw.startswith('"') and raw.endswith('"')):
+            raise _precondition_invalid("If-Match must be a positive version or quoted ETag")
+        raw = raw[1:-1]
+    if not re.fullmatch(r"[1-9][0-9]*", raw):
+        raise _precondition_invalid("If-Match must be a positive version or quoted ETag")
+    return int(raw)
+
+
+def _expected_version(if_match: str | None, body_version: int | None) -> int | None:
+    """Resolve the optional precondition from the header and optional body ``version`` field."""
+    header_version = _parse_if_match(if_match)
+    if body_version is not None:
+        if isinstance(body_version, bool) or body_version < 1:
+            raise _precondition_invalid("version must be a positive integer")
+        if header_version is not None and header_version != body_version:
+            raise _precondition_invalid("If-Match header and body version disagree")
+        return header_version if header_version is not None else body_version
+    return header_version
 
 
 def _raise(exc: Exception) -> NoReturn:
@@ -390,6 +431,32 @@ async def _post_action(*, db: DbDep, principal: PrincipalDep, response: Response
     return await _finish(store, principal=principal, endpoint_id=endpoint, key=idempotency_key, status=status, body=result, resource_id=resource_id or result.get("id") if isinstance(result, dict) else resource_id)
 
 
+async def _patch_action(*, db: DbDep, principal: PrincipalDep, response: Response, idempotency_key: str, endpoint: str, path: str, body: Any, fn: Any, status: int = 200, resource_id: Any = None) -> dict[str, Any]:
+    store, replay = await _idempotent(db=db, principal=principal, endpoint_id=endpoint, key=idempotency_key, method="PATCH", path=path, body=body, response=response)
+    if replay is not None:
+        return replay
+    try:
+        result = await fn()
+    except Exception as exc:  # noqa: BLE001
+        _raise(exc)
+    return await _finish(store, principal=principal, endpoint_id=endpoint, key=idempotency_key, status=status, body=result, resource_id=resource_id if resource_id is not None else (result.get("id") if isinstance(result, dict) else None))
+
+
+async def _delete_action(*, db: DbDep, principal: PrincipalDep, response: Response, idempotency_key: str, endpoint: str, path: str, fn: Any, resource_id: Any = None) -> None:
+    # A DELETE returns 204 with no body. The stored replay payload is therefore ``{}`` with status 204;
+    # on replay ``_idempotent`` restores ``response.status_code`` and the handler still returns ``None`` so
+    # FastAPI emits an empty 204 rather than trying to serialize a JSON body.
+    store, replay = await _idempotent(db=db, principal=principal, endpoint_id=endpoint, key=idempotency_key, method="DELETE", path=path, body={}, response=response)
+    if replay is not None:
+        return None
+    try:
+        await fn()
+    except Exception as exc:  # noqa: BLE001
+        _raise(exc)
+    await _finish(store, principal=principal, endpoint_id=endpoint, key=idempotency_key, status=204, body={}, resource_id=resource_id)
+    return None
+
+
 # ------------------------------------------------------------------ planning rules ----------
 @router.post("/planning-rules", response_model=PlanningRuleOut, status_code=201, dependencies=[Depends(require_scope(WRITE))])
 async def create_rule(body: PlanningRuleCreate, db: DbDep, principal: PrincipalDep, response: Response, idempotency_key: IdempotencyKey) -> dict[str, Any]:
@@ -402,12 +469,13 @@ async def list_rules(db: DbDep, principal: PrincipalDep, _: Read, engine: str | 
 
 
 @router.patch("/planning-rules/{rule_id}", response_model=PlanningRuleOut, dependencies=[Depends(require_scope(WRITE))])
-async def update_rule(rule_id: str, body: PlanningRulePatch, db: DbDep, principal: PrincipalDep, response: Response) -> dict[str, Any]:
+async def update_rule(rule_id: str, body: PlanningRulePatch, db: DbDep, principal: PrincipalDep, response: Response, idempotency_key: IdempotencyKey, if_match: IfMatch = None) -> dict[str, Any]:
+    expected = _expected_version(if_match, body.version)
     payload = body.model_dump(exclude_unset=True)
-    try:
-        return await _service(db, principal).update_rule(rule_id, payload)
-    except Exception as exc:  # noqa: BLE001
-        _raise(exc)
+    payload.pop("version", None)
+    fingerprint_body = body.model_dump()
+    fingerprint_body.pop("version", None)
+    return await _patch_action(db=db, principal=principal, response=response, idempotency_key=idempotency_key, endpoint="planning:rules:update", path=f"/api/v1/planning-rules/{rule_id}", body=fingerprint_body, fn=lambda: _service(db, principal).update_rule(rule_id, payload, expected_version=expected), resource_id=rule_id)
 
 
 @router.put("/planning-rules/{rule_id}/scopes", response_model=PlanningRuleScopePage, dependencies=[Depends(require_scope(WRITE))])
@@ -436,20 +504,18 @@ async def list_time_fences(db: DbDep, principal: PrincipalDep, _: Read, scope_ty
 
 
 @router.patch("/time-fences/{fence_id}", response_model=TimeFenceOut, dependencies=[Depends(require_scope(WRITE))])
-async def update_time_fence(fence_id: str, body: TimeFencePatch, db: DbDep, principal: PrincipalDep, response: Response) -> dict[str, Any]:
+async def update_time_fence(fence_id: str, body: TimeFencePatch, db: DbDep, principal: PrincipalDep, response: Response, idempotency_key: IdempotencyKey, if_match: IfMatch = None) -> dict[str, Any]:
+    expected = _expected_version(if_match, body.version)
     payload = body.model_dump(exclude_unset=True)
-    try:
-        return await _service(db, principal).update_time_fence(fence_id, payload)
-    except Exception as exc:  # noqa: BLE001
-        _raise(exc)
+    payload.pop("version", None)
+    fingerprint_body = body.model_dump()
+    fingerprint_body.pop("version", None)
+    return await _patch_action(db=db, principal=principal, response=response, idempotency_key=idempotency_key, endpoint="planning:time-fences:update", path=f"/api/v1/time-fences/{fence_id}", body=fingerprint_body, fn=lambda: _service(db, principal).update_time_fence(fence_id, payload, expected_version=expected), resource_id=fence_id)
 
 
 @router.delete("/time-fences/{fence_id}", status_code=204, dependencies=[Depends(require_scope(WRITE))])
-async def delete_time_fence(fence_id: str, db: DbDep, principal: PrincipalDep, response: Response) -> None:
-    try:
-        await _service(db, principal).delete_time_fence(fence_id)
-    except Exception as exc:  # noqa: BLE001
-        _raise(exc)
+async def delete_time_fence(fence_id: str, db: DbDep, principal: PrincipalDep, response: Response, idempotency_key: IdempotencyKey) -> None:
+    await _delete_action(db=db, principal=principal, response=response, idempotency_key=idempotency_key, endpoint="planning:time-fences:delete", path=f"/api/v1/time-fences/{fence_id}", fn=lambda: _service(db, principal).delete_time_fence(fence_id), resource_id=fence_id)
 
 
 # ------------------------------------------------------------------ demand history ----------
@@ -485,11 +551,13 @@ async def get_demand_plan(plan_id: str, db: DbDep, principal: PrincipalDep, _: R
 
 
 @router.patch("/demand-plans/{plan_id}", response_model=DemandPlanOut, dependencies=[Depends(require_scope(WRITE))])
-async def update_demand_plan(plan_id: str, body: DemandPlanPatch, db: DbDep, principal: PrincipalDep, response: Response) -> dict[str, Any]:
-    try:
-        return await _service(db, principal).update_demand_plan(plan_id, body.model_dump(exclude_unset=True))
-    except Exception as exc:  # noqa: BLE001
-        _raise(exc)
+async def update_demand_plan(plan_id: str, body: DemandPlanPatch, db: DbDep, principal: PrincipalDep, response: Response, idempotency_key: IdempotencyKey, if_match: IfMatch = None) -> dict[str, Any]:
+    expected = _expected_version(if_match, body.version)
+    payload = body.model_dump(exclude_unset=True)
+    payload.pop("version", None)
+    fingerprint_body = body.model_dump()
+    fingerprint_body.pop("version", None)
+    return await _patch_action(db=db, principal=principal, response=response, idempotency_key=idempotency_key, endpoint="planning:demand-plans:update", path=f"/api/v1/demand-plans/{plan_id}", body=fingerprint_body, fn=lambda: _service(db, principal).update_demand_plan(plan_id, payload, expected_version=expected), resource_id=plan_id)
 
 
 @router.post("/demand-plans/{plan_id}/calculate", response_model=DemandPlanOut, dependencies=[Depends(require_scope(RUN))])
@@ -507,11 +575,18 @@ async def list_demand_plan_lines(plan_id: str, db: DbDep, principal: PrincipalDe
 
 
 @router.patch("/demand-plans/{plan_id}/lines/{line_id}", response_model=DemandPlanLineOut, dependencies=[Depends(require_scope(WRITE))])
-async def override_demand_line(plan_id: str, line_id: str, body: OverrideIn, db: DbDep, principal: PrincipalDep, response: Response) -> dict[str, Any]:
-    try:
-        return await _service(db, principal).override_demand_line(plan_id, line_id, body.model_dump())
-    except Exception as exc:  # noqa: BLE001
-        _raise(exc)
+async def override_demand_line(plan_id: str, line_id: str, body: OverrideIn, db: DbDep, principal: PrincipalDep, response: Response, idempotency_key: IdempotencyKey, if_match: IfMatch = None) -> dict[str, Any]:
+    expected = _expected_version(if_match, body.version)
+    payload = body.model_dump()
+    payload.pop("version", None)
+
+    async def _override() -> dict[str, Any]:
+        result = await _service(db, principal).override_demand_line(plan_id, line_id, payload, expected_version=expected)
+        # The service returns {"line": updated, "fence": decision}; the HTTP contract (DemandPlanLineOut)
+        # is the updated demand-plan line, which is also what the idempotency record stores for replay.
+        return result["line"]
+
+    return await _patch_action(db=db, principal=principal, response=response, idempotency_key=idempotency_key, endpoint="planning:demand-plans:override-line", path=f"/api/v1/demand-plans/{plan_id}/lines/{line_id}", body=payload, fn=_override, resource_id=line_id)
 
 
 @router.post("/demand-plans/{plan_id}/approve", response_model=DemandPlanOut, dependencies=[Depends(require_scope(APPROVE))])
@@ -635,12 +710,13 @@ async def get_network(network_id: str, db: DbDep, principal: PrincipalDep, _: Re
 
 
 @router.patch("/drp/networks/{network_id}", response_model=DrpNetworkOut, dependencies=[Depends(require_scope(WRITE))])
-async def update_network(network_id: str, body: DrpNetworkPatch, db: DbDep, principal: PrincipalDep, response: Response) -> dict[str, Any]:
+async def update_network(network_id: str, body: DrpNetworkPatch, db: DbDep, principal: PrincipalDep, response: Response, idempotency_key: IdempotencyKey, if_match: IfMatch = None) -> dict[str, Any]:
+    expected = _expected_version(if_match, body.version)
     payload = body.model_dump(exclude_unset=True)
-    try:
-        return await _service(db, principal).update_network(network_id, payload)
-    except Exception as exc:  # noqa: BLE001
-        _raise(exc)
+    payload.pop("version", None)
+    fingerprint_body = body.model_dump()
+    fingerprint_body.pop("version", None)
+    return await _patch_action(db=db, principal=principal, response=response, idempotency_key=idempotency_key, endpoint="planning:networks:update", path=f"/api/v1/drp/networks/{network_id}", body=fingerprint_body, fn=lambda: _service(db, principal).update_network(network_id, payload, expected_version=expected), resource_id=network_id)
 
 
 @router.put("/drp/networks/{network_id}/members", response_model=DrpNetworkMemberPage, dependencies=[Depends(require_scope(WRITE))])
@@ -720,11 +796,13 @@ async def list_strategies(db: DbDep, principal: PrincipalDep, _: Read, is_active
 
 
 @router.patch("/allocation-strategies/{strategy_id}", response_model=AllocationStrategyOut, dependencies=[Depends(require_scope(WRITE))])
-async def update_strategy(strategy_id: str, body: StrategyUpdate, db: DbDep, principal: PrincipalDep, response: Response) -> dict[str, Any]:
-    try:
-        return await _service(db, principal).update_strategy(strategy_id, body.model_dump(exclude_unset=True))
-    except Exception as exc:  # noqa: BLE001
-        _raise(exc)
+async def update_strategy(strategy_id: str, body: StrategyUpdate, db: DbDep, principal: PrincipalDep, response: Response, idempotency_key: IdempotencyKey, if_match: IfMatch = None) -> dict[str, Any]:
+    expected = _expected_version(if_match, body.version)
+    payload = body.model_dump(exclude_unset=True)
+    payload.pop("version", None)
+    fingerprint_body = body.model_dump()
+    fingerprint_body.pop("version", None)
+    return await _patch_action(db=db, principal=principal, response=response, idempotency_key=idempotency_key, endpoint="planning:strategies:update", path=f"/api/v1/allocation-strategies/{strategy_id}", body=fingerprint_body, fn=lambda: _service(db, principal).update_strategy(strategy_id, payload, expected_version=expected), resource_id=strategy_id)
 
 
 @router.put("/allocation-strategies/{strategy_id}/rules", response_model=AllocationStrategyRulePage, dependencies=[Depends(require_scope(WRITE))])
@@ -850,10 +928,14 @@ async def list_preferences(db: DbDep, principal: PrincipalDep, _: Read) -> dict[
 
 
 @router.patch("/planning/preferences", response_model=PlanningPreferencesOut, dependencies=[Depends(require_scope(ADMIN))])
-async def update_preferences(body: PreferencesUpdate, db: DbDep, principal: PrincipalDep, response: Response, idempotency_key: IdempotencyKey) -> dict[str, Any]:
+async def update_preferences(body: PreferencesUpdate, db: DbDep, principal: PrincipalDep, response: Response, idempotency_key: IdempotencyKey, if_match: IfMatch = None) -> dict[str, Any]:
+    expected = _expected_version(if_match, body.version)
+    fingerprint_body = body.model_dump()
+    fingerprint_body.pop("version", None)
+
     async def _update() -> dict[str, Any]:
-        return await _service(db, principal).list_preferences()
-    return await _post_action(db=db, principal=principal, response=response, idempotency_key=idempotency_key, endpoint="planning:preferences:update", path="/api/v1/planning/preferences", body=body.model_dump(), fn=_update)
+        return await _service(db, principal).update_preferences(body.model_dump(), expected_version=expected)
+    return await _post_action(db=db, principal=principal, response=response, idempotency_key=idempotency_key, endpoint="planning:preferences:update", path="/api/v1/planning/preferences", body=fingerprint_body, fn=_update)
 
 
 @router.get("/planning/workbench", response_model=WorkbenchOut, dependencies=[Depends(require_scope(READ))])

@@ -197,6 +197,7 @@ class ConsignedSettingOut(ConsignedDTO):
 
 class ConsignedSettingsOut(ConsignedDTO):
     items: list[ConsignedSettingOut] | None = None
+    version: int | None = None
 
 
 class ConsignmentAgreementPage(Page[ConsignmentAgreementOut]):
@@ -328,11 +329,11 @@ class ConsignedPatchAgreementIn(ConsignedRequestDTO):
 
 
 class ConsignedPatchAgreementItemIn(ConsignedRequestDTO):
-    pass
+    version: Any | None = None
 
 
 class ConsignedPatchSettingsIn(ConsignedRequestDTO):
-    pass
+    version: Any | None = None
 
 
 class ConsignedPostTransferIn(ConsignedRequestDTO):

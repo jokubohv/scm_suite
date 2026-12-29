@@ -9,12 +9,13 @@ transaction; count approve/reject only proceed once the linked request is termin
 from __future__ import annotations
 
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import approvals as fs00
+from app.core.document_links import create_document_link, require_source_document_type
 from app.core.models import platform as p
 from app.modules.counts.engine import CountSettings, ToleranceDecision
 from app.modules.counts.errors import CountsConflict, CountsNotFound
@@ -62,13 +63,17 @@ async def find_linked_request(session: AsyncSession, tenant_id: UUID | str, coun
 async def link_request(session: AsyncSession, tenant_id: UUID | str, count_id: str, request_id: str) -> None:
     if await find_linked_request(session, tenant_id, count_id) == str(request_id):
         return
-    table = p.metadata.tables["platform.document_link"]
-    await session.execute(
-        table.insert().values(
-            id=uuid4(), tenant_id=tenant_id, link_type=LINK_TYPE,
-            from_type=DOCUMENT_TYPE, from_id=count_id,
-            to_type="APPROVAL_REQUEST", to_id=request_id, version=1,
-        )
+    # P4-3b: registry-validated, idempotent link via the shared provenance helper; the existing
+    # find_linked_request pre-check keeps the one-request-per-count semantics unchanged.
+    await require_source_document_type(session, DOCUMENT_TYPE)
+    await create_document_link(
+        session,
+        tenant_id=tenant_id,
+        link_type=LINK_TYPE,
+        from_type=DOCUMENT_TYPE,
+        from_id=count_id,
+        to_type="APPROVAL_REQUEST",
+        to_id=request_id,
     )
 
 

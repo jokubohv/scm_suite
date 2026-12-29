@@ -30,6 +30,26 @@ class PlatformObject(APIModel):
     next_cursor: Any | None = None
 
 
+class VersionedPlatformObject(PlatformObject):
+    """Narrow ``PlatformObject`` variant for admin GETs whose body carries a top-level row ``version``.
+
+    Only the currency and custom-field detail GETs already include ``version`` in their serialized
+    body (and therefore already emit ``ETag`` through ``SCMAPIRoute``). Declaring it here makes the
+    contract truthful without adding ``version`` to the shared ``PlatformObject`` envelope used by
+    many list/action responses that have no top-level version.
+    """
+
+    version: int | None = None
+
+
+class TenantDetailOut(VersionedPlatformObject):
+    """Platform-admin tenant detail envelope with a top-level row version for ETag/If-Match."""
+
+    tenant: Any | None = None
+    settings_summary: Any | None = None
+    membership_count: int | None = None
+
+
 class PlatformPage(Page[Any]):
     """List envelope used by platform admin/RBAC/reference list endpoints."""
 
@@ -67,5 +87,7 @@ __all__ = [
     "PlatformError",
     "PlatformObject",
     "PlatformPage",
+    "TenantDetailOut",
     "JSONRPCRequest",
+    "VersionedPlatformObject",
 ]

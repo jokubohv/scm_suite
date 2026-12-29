@@ -1,0 +1,2605 @@
+{
+  "aliases": {
+    "canonical_map": [
+      {
+        "alias": "DELETE /api/v1/bom-components/{id}",
+        "canonical": [
+          "DELETE /api/v1/bom-components/{component_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "DELETE /api/v1/location-costing-groups/{id}/members/{location_id}",
+        "canonical": [
+          "DELETE /api/v1/location-costing-groups/{group_id}/members/{location_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "DELETE /api/v1/time-fences/{id}",
+        "canonical": [
+          "DELETE /api/v1/time-fences/{fence_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/admin/feature-flags",
+        "canonical": [
+          "GET /api/v1/admin/flags"
+        ],
+        "reachable_compatibility": true,
+        "shadowed": false
+      },
+      {
+        "alias": "GET /api/v1/admin/number-sequences",
+        "canonical": [
+          "GET /api/v1/admin/sequences"
+        ],
+        "reachable_compatibility": true,
+        "shadowed": false
+      },
+      {
+        "alias": "GET /api/v1/allocation-runs/{id}",
+        "canonical": [
+          "GET /api/v1/allocation-runs/{run_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/allocation-runs/{id}/exceptions",
+        "canonical": [
+          "GET /api/v1/allocation-runs/{run_id}/exceptions"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/allocation-runs/{id}/results",
+        "canonical": [
+          "GET /api/v1/allocation-runs/{run_id}/results"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/allocation-strategies/{id}/rules",
+        "canonical": [
+          "GET /api/v1/allocation-strategies/{strategy_id}/rules"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/assemblies/{id}",
+        "canonical": [
+          "GET /api/v1/assemblies/{assembly_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/assemblies/{id}/bom-inquiry",
+        "canonical": [
+          "GET /api/v1/assemblies/{assembly_id}/bom-inquiry"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/assemblies/{id}/costed-bom-inquiry",
+        "canonical": [
+          "GET /api/v1/assemblies/{assembly_id}/costed-bom-inquiry"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/assembly-unbuilds/{id}",
+        "canonical": [
+          "GET /api/v1/assembly-unbuilds/{unbuild_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/bills-of-distribution/{id}/levels",
+        "canonical": [
+          "GET /api/v1/bills-of-distribution/{bod_id}/levels"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/bom-components/{id}/control",
+        "canonical": [
+          "GET /api/v1/bom-components/{component_id}/control"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/bom-revisions/{id}",
+        "canonical": [
+          "GET /api/v1/bom-revisions/{revision_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/bom-revisions/{id}/components",
+        "canonical": [
+          "GET /api/v1/bom-revisions/{revision_id}/components"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/boms/{id}",
+        "canonical": [
+          "GET /api/v1/boms/{bom_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/boms/{id}/revisions",
+        "canonical": [
+          "GET /api/v1/boms/{bom_id}/revisions"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/cogs-adjustments/{id}",
+        "canonical": [
+          "GET /api/v1/cogs-adjustments/{adjustment_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/consignment-agreements/{id}",
+        "canonical": [
+          "GET /api/v1/consignment-agreements/{agreement_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/consignment-agreements/{id}/items",
+        "canonical": [
+          "GET /api/v1/consignment-agreements/{agreement_id}/items"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/consignment-transfers/{id}",
+        "canonical": [
+          "GET /api/v1/consignment-transfers/{transfer_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/cost-revaluations/{id}",
+        "canonical": [
+          "GET /api/v1/cost-revaluations/{revaluation_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/cost-rollups/{id}",
+        "canonical": [
+          "GET /api/v1/cost-rollups/{run_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/cost-rollups/{id}/lines",
+        "canonical": [
+          "GET /api/v1/cost-rollups/{run_id}/lines"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/cost-versions/{id}",
+        "canonical": [
+          "GET /api/v1/cost-versions/{version_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/cost-versions/{id}/planned-standards",
+        "canonical": [
+          "GET /api/v1/cost-versions/{version_id}/planned-standards"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/costs/item-costs/{id}",
+        "canonical": [
+          "GET /api/v1/costs/item-costs/{item_cost_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/costs/item-costs/{id}/layers",
+        "canonical": [
+          "GET /api/v1/costs/item-costs/{item_cost_id}/layers"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/count-plans/{id}",
+        "canonical": [
+          "GET /api/v1/count-plans/{plan_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/customer-parts/{id}",
+        "canonical": [
+          "GET /api/v1/customer-parts/{mapping_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/demand-plans/{id}",
+        "canonical": [
+          "GET /api/v1/demand-plans/{plan_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/demand-plans/{id}/lines",
+        "canonical": [
+          "GET /api/v1/demand-plans/{plan_id}/lines"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/drp/networks/{id}",
+        "canonical": [
+          "GET /api/v1/drp/networks/{network_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/drp/networks/{id}/members",
+        "canonical": [
+          "GET /api/v1/drp/networks/{network_id}/members"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/finance/journal-intents/{id}",
+        "canonical": [
+          "GET /api/v1/finance/journal-intents/{intent_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/inventory-counts/{id}",
+        "canonical": [
+          "GET /api/v1/inventory-counts/{count_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/inventory-counts/{id}/lines",
+        "canonical": [
+          "GET /api/v1/inventory-counts/{count_id}/lines"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/inventory-counts/{id}/snapshot",
+        "canonical": [
+          "GET /api/v1/inventory-counts/{count_id}/snapshot"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/inventory-counts/{id}/variance",
+        "canonical": [
+          "GET /api/v1/inventory-counts/{count_id}/variance"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/item-receipts/{id}",
+        "canonical": [
+          "GET /api/v1/item-receipts/{receipt_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/item-vendors/{id}/prices",
+        "canonical": [
+          "GET /api/v1/item-vendors/{item_vendor_id}/prices"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/items/{id}/customer-parts",
+        "canonical": [
+          "GET /api/v1/items/{item_id}/customer-parts"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/items/{id}/lots",
+        "canonical": [
+          "GET /api/v1/items/{item_id}/lots"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/items/{id}/serials",
+        "canonical": [
+          "GET /api/v1/items/{item_id}/serials"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/items/{id}/warranty",
+        "canonical": [
+          "GET /api/v1/items/{item_id}/warranty"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/landed-costs/{id}",
+        "canonical": [
+          "GET /api/v1/landed-costs/{landed_cost_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/landed-costs/{id}/allocations",
+        "canonical": [
+          "GET /api/v1/landed-costs/{landed_cost_id}/allocations"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/location-costing-groups/{id}",
+        "canonical": [
+          "GET /api/v1/location-costing-groups/{group_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/lots/{id}",
+        "canonical": [
+          "GET /api/v1/lots/{lot_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/manufacturing/compat/rule-sets/{id}",
+        "canonical": [
+          "GET /api/v1/manufacturing/compat/rule-sets/{rule_set_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/manufacturing/configurations/{id}",
+        "canonical": [
+          "GET /api/v1/manufacturing/configurations/{configuration_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/planning-rules/{id}/scopes",
+        "canonical": [
+          "GET /api/v1/planning-rules/{rule_id}/scopes"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/purchase-orders/{id}",
+        "canonical": [
+          "GET /api/v1/purchase-orders/{po_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/purchase-orders/{id}/history",
+        "canonical": [
+          "GET /api/v1/purchase-orders/{po_id}/history"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/purchase-orders/{id}/releases",
+        "canonical": [
+          "GET /api/v1/purchase-orders/{po_id}/releases"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/purchase-orders/{id}/status",
+        "canonical": [
+          "GET /api/v1/purchase-orders/{po_id}/status"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/purchase-requests/{id}",
+        "canonical": [
+          "GET /api/v1/purchase-requests/{request_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/purchase-requisitions/{id}",
+        "canonical": [
+          "GET /api/v1/purchase-requisitions/{requisition_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/quality/coas/{id}",
+        "canonical": [
+          "GET /api/v1/quality/coas/{coa_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/quality/inspection-queues/{id}/items",
+        "canonical": [
+          "GET /api/v1/quality/inspection-queues/{queue_id}/items"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/quality/inspections/{id}",
+        "canonical": [
+          "GET /api/v1/quality/inspections/{inspection_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/quality/specs/{id}",
+        "canonical": [
+          "GET /api/v1/quality/specs/{spec_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/replenishment-calculations/{id}",
+        "canonical": [
+          "GET /api/v1/replenishment-calculations/{calculation_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/replenishment-calculations/{id}/lines",
+        "canonical": [
+          "GET /api/v1/replenishment-calculations/{calculation_id}/lines"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/rfqs/{id}",
+        "canonical": [
+          "GET /api/v1/rfqs/{rfq_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/rfqs/{id}/responses",
+        "canonical": [
+          "GET /api/v1/rfqs/{rfq_id}/responses"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/routings/{id}",
+        "canonical": [
+          "GET /api/v1/routings/{routing_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/scheduling-runs/{id}",
+        "canonical": [
+          "GET /api/v1/scheduling-runs/{run_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/scheduling-runs/{id}/scheduled-operations",
+        "canonical": [
+          "GET /api/v1/scheduling-runs/{run_id}/scheduled-operations"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/serials/{id}",
+        "canonical": [
+          "GET /api/v1/serials/{serial_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/serials/{id}/history",
+        "canonical": [
+          "GET /api/v1/serials/{serial_id}/history"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/special-order-links/{id}",
+        "canonical": [
+          "GET /api/v1/special-order-links/{link_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/supply-plans/{id}",
+        "canonical": [
+          "GET /api/v1/supply-plans/{plan_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/supply-plans/{id}/lines",
+        "canonical": [
+          "GET /api/v1/supply-plans/{plan_id}/lines"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/supply-plans/{id}/suggestions",
+        "canonical": [
+          "GET /api/v1/supply-plans/{plan_id}/suggestions"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/upc-registry/{id}",
+        "canonical": [
+          "GET /api/v1/upc-registry/{registry_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/vendor-bills/{id}",
+        "canonical": [
+          "GET /api/v1/vendor-bills/{bill_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/vendor-bills/{id}/variances",
+        "canonical": [
+          "GET /api/v1/vendor-bills/{bill_id}/variances"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/vendor-contracts/{id}",
+        "canonical": [
+          "GET /api/v1/vendor-contracts/{contract_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/vendor-credits/{id}",
+        "canonical": [
+          "GET /api/v1/vendor-credits/{credit_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/vendor-returns/{id}",
+        "canonical": [
+          "GET /api/v1/vendor-returns/{return_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/vendors/{id}",
+        "canonical": [
+          "GET /api/v1/vendors/{vendor_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/vendors/{id}/purchase-history",
+        "canonical": [
+          "GET /api/v1/vendors/{vendor_id}/purchase-history"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/warranty/claims/{id}",
+        "canonical": [
+          "GET /api/v1/warranty/claims/{claim_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/warranty/registrations/{id}",
+        "canonical": [
+          "GET /api/v1/warranty/registrations/{registration_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/wip-transactions/{id}",
+        "canonical": [
+          "GET /api/v1/wip-transactions/{wip_transaction_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/work-orders/{id}",
+        "canonical": [
+          "GET /api/v1/work-orders/{work_order_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/work-orders/{id}/components",
+        "canonical": [
+          "GET /api/v1/work-orders/{work_order_id}/components"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/work-orders/{id}/components/pick-requirements",
+        "canonical": [
+          "GET /api/v1/work-orders/{work_order_id}/components/pick-requirements"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/work-orders/{id}/operations",
+        "canonical": [
+          "GET /api/v1/work-orders/{work_order_id}/operations"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "GET /api/v1/work-orders/{id}/wip-balance",
+        "canonical": [
+          "GET /api/v1/work-orders/{work_order_id}/wip-balance"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "PATCH /api/v1/allocation-strategies/{id}",
+        "canonical": [
+          "PATCH /api/v1/allocation-strategies/{strategy_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "PATCH /api/v1/assemblies/{id}",
+        "canonical": [
+          "PATCH /api/v1/assemblies/{assembly_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "PATCH /api/v1/bom-components/{id}",
+        "canonical": [
+          "PATCH /api/v1/bom-components/{component_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "PATCH /api/v1/bom-revisions/{id}",
+        "canonical": [
+          "PATCH /api/v1/bom-revisions/{revision_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "PATCH /api/v1/consignment-agreements/{id}/items/{item_id}",
+        "canonical": [
+          "PATCH /api/v1/consignment-agreements/{agreement_id}/items/{item_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "PATCH /api/v1/cost-categories/{id}",
+        "canonical": [
+          "PATCH /api/v1/cost-categories/{category_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "PATCH /api/v1/cost-templates/{id}",
+        "canonical": [
+          "PATCH /api/v1/cost-templates/{template_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "PATCH /api/v1/count-plans/{id}",
+        "canonical": [
+          "PATCH /api/v1/count-plans/{plan_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "PATCH /api/v1/customer-parts/{id}",
+        "canonical": [
+          "PATCH /api/v1/customer-parts/{mapping_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "PATCH /api/v1/demand-plans/{id}",
+        "canonical": [
+          "PATCH /api/v1/demand-plans/{plan_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "PATCH /api/v1/demand-plans/{id}/lines/{line_id}",
+        "canonical": [
+          "PATCH /api/v1/demand-plans/{plan_id}/lines/{line_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "PATCH /api/v1/drp/networks/{id}",
+        "canonical": [
+          "PATCH /api/v1/drp/networks/{network_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "PATCH /api/v1/estimated-landed-cost-templates/{id}",
+        "canonical": [
+          "PATCH /api/v1/estimated-landed-cost-templates/{template_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "PATCH /api/v1/item-receipts/{id}",
+        "canonical": [
+          "PATCH /api/v1/item-receipts/{receipt_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "PATCH /api/v1/item-vendors/{id}",
+        "canonical": [
+          "PATCH /api/v1/item-vendors/{item_vendor_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "PATCH /api/v1/lots/{id}",
+        "canonical": [
+          "PATCH /api/v1/lots/{lot_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "PATCH /api/v1/manufacturing/compat/attributes/{id}",
+        "canonical": [
+          "PATCH /api/v1/manufacturing/compat/attributes/{attribute_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "PATCH /api/v1/manufacturing/compat/rule-sets/{id}",
+        "canonical": [
+          "PATCH /api/v1/manufacturing/compat/rule-sets/{rule_set_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "PATCH /api/v1/manufacturing/compat/rules/{id}",
+        "canonical": [
+          "PATCH /api/v1/manufacturing/compat/rules/{rule_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "PATCH /api/v1/manufacturing/compat/slots/{id}",
+        "canonical": [
+          "PATCH /api/v1/manufacturing/compat/slots/{slot_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "PATCH /api/v1/manufacturing/condition-codes/{id}",
+        "canonical": [
+          "PATCH /api/v1/manufacturing/condition-codes/{condition_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "PATCH /api/v1/planning-rules/{id}",
+        "canonical": [
+          "PATCH /api/v1/planning-rules/{rule_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "PATCH /api/v1/purchase-orders/{id}",
+        "canonical": [
+          "PATCH /api/v1/purchase-orders/{po_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "PATCH /api/v1/purchase-requisitions/{id}",
+        "canonical": [
+          "PATCH /api/v1/purchase-requisitions/{requisition_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "PATCH /api/v1/routing-steps/{id}",
+        "canonical": [
+          "PATCH /api/v1/routing-steps/{step_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "PATCH /api/v1/routings/{id}",
+        "canonical": [
+          "PATCH /api/v1/routings/{routing_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "PATCH /api/v1/time-fences/{id}",
+        "canonical": [
+          "PATCH /api/v1/time-fences/{fence_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "PATCH /api/v1/vendor-bills/{id}",
+        "canonical": [
+          "PATCH /api/v1/vendor-bills/{bill_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "PATCH /api/v1/vendor-categories/{id}",
+        "canonical": [
+          "PATCH /api/v1/vendor-categories/{category_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "PATCH /api/v1/vendor-contracts/{id}",
+        "canonical": [
+          "PATCH /api/v1/vendor-contracts/{contract_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "PATCH /api/v1/vendors/{id}",
+        "canonical": [
+          "PATCH /api/v1/vendors/{vendor_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "PATCH /api/v1/work-centers/{id}",
+        "canonical": [
+          "PATCH /api/v1/work-centers/{work_center_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "PATCH /api/v1/work-orders/{id}",
+        "canonical": [
+          "PATCH /api/v1/work-orders/{work_order_id}"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/admin/api-keys/{key_id}/revoke",
+        "canonical": [
+          "DELETE /api/v1/admin/api-keys/{key_id}"
+        ],
+        "reachable_compatibility": true,
+        "shadowed": false
+      },
+      {
+        "alias": "POST /api/v1/admin/invitations/{id}/revoke",
+        "canonical": [
+          "POST /api/v1/admin/invitations/{invitation_id}/revoke"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/allocation-runs/{id}/cancel",
+        "canonical": [
+          "POST /api/v1/allocation-runs/{run_id}/cancel"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/assemblies/{id}/explode",
+        "canonical": [
+          "POST /api/v1/assemblies/{assembly_id}/explode"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/assembly-builds/{id}/post",
+        "canonical": [
+          "POST /api/v1/assembly-builds/{build_id}/post"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/assembly-builds/{id}/reverse",
+        "canonical": [
+          "POST /api/v1/assembly-builds/{build_id}/reverse"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/assembly-unbuilds/{id}/post",
+        "canonical": [
+          "POST /api/v1/assembly-unbuilds/{unbuild_id}/post"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/assembly-unbuilds/{id}/reverse",
+        "canonical": [
+          "POST /api/v1/assembly-unbuilds/{unbuild_id}/reverse"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/bom-revisions/{id}/activate",
+        "canonical": [
+          "POST /api/v1/bom-revisions/{revision_id}/activate"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/bom-revisions/{id}/components",
+        "canonical": [
+          "POST /api/v1/bom-revisions/{revision_id}/components"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/boms/{id}/revisions",
+        "canonical": [
+          "POST /api/v1/boms/{bom_id}/revisions"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/cogs-adjustments/{id}/approve",
+        "canonical": [
+          "POST /api/v1/cogs-adjustments/{adjustment_id}/approve"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/cogs-adjustments/{id}/post",
+        "canonical": [
+          "POST /api/v1/cogs-adjustments/{adjustment_id}/post"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/cogs-adjustments/{id}/reverse",
+        "canonical": [
+          "POST /api/v1/cogs-adjustments/{adjustment_id}/reverse"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/consignment-agreements/{id}/activate",
+        "canonical": [
+          "POST /api/v1/consignment-agreements/{agreement_id}/activate"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/consignment-agreements/{id}/items",
+        "canonical": [
+          "POST /api/v1/consignment-agreements/{agreement_id}/items"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/consignment-agreements/{id}/suspend",
+        "canonical": [
+          "POST /api/v1/consignment-agreements/{agreement_id}/suspend"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/consignment-agreements/{id}/terminate",
+        "canonical": [
+          "POST /api/v1/consignment-agreements/{agreement_id}/terminate"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/consignment-transfers/{id}/approve",
+        "canonical": [
+          "POST /api/v1/consignment-transfers/{transfer_id}/approve"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/consignment-transfers/{id}/post",
+        "canonical": [
+          "POST /api/v1/consignment-transfers/{transfer_id}/post"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/consignment-transfers/{id}/reverse",
+        "canonical": [
+          "POST /api/v1/consignment-transfers/{transfer_id}/reverse"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/consignment-transfers/{id}/submit",
+        "canonical": [
+          "POST /api/v1/consignment-transfers/{transfer_id}/submit"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/consignment-transfers/{id}/void",
+        "canonical": [
+          "POST /api/v1/consignment-transfers/{transfer_id}/void"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/cost-revaluations/{id}/approve",
+        "canonical": [
+          "POST /api/v1/cost-revaluations/{revaluation_id}/approve"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/cost-revaluations/{id}/post",
+        "canonical": [
+          "POST /api/v1/cost-revaluations/{revaluation_id}/post"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/cost-revaluations/{id}/reverse",
+        "canonical": [
+          "POST /api/v1/cost-revaluations/{revaluation_id}/reverse"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/cost-versions/{id}/activate",
+        "canonical": [
+          "POST /api/v1/cost-versions/{version_id}/activate"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/cost-versions/{id}/approve",
+        "canonical": [
+          "POST /api/v1/cost-versions/{version_id}/approve"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/cost-versions/{id}/planned-standards",
+        "canonical": [
+          "POST /api/v1/cost-versions/{version_id}/planned-standards"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/count-plans/{id}/archive",
+        "canonical": [
+          "POST /api/v1/count-plans/{plan_id}/archive"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/count-plans/{id}/generate",
+        "canonical": [
+          "POST /api/v1/count-plans/{plan_id}/generate"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/count-plans/{id}/pause",
+        "canonical": [
+          "POST /api/v1/count-plans/{plan_id}/pause"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/count-plans/{id}/resume",
+        "canonical": [
+          "POST /api/v1/count-plans/{plan_id}/resume"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/demand-plans/{id}/approve",
+        "canonical": [
+          "POST /api/v1/demand-plans/{plan_id}/approve"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/demand-plans/{id}/archive",
+        "canonical": [
+          "POST /api/v1/demand-plans/{plan_id}/archive"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/demand-plans/{id}/calculate",
+        "canonical": [
+          "POST /api/v1/demand-plans/{plan_id}/calculate"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/ecos/{id}/approve",
+        "canonical": [
+          "POST /api/v1/ecos/{eco_id}/approve"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/ecos/{id}/implement",
+        "canonical": [
+          "POST /api/v1/ecos/{eco_id}/implement"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/ecos/{id}/submit",
+        "canonical": [
+          "POST /api/v1/ecos/{eco_id}/submit"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/inventory-counts/{id}/approve",
+        "canonical": [
+          "POST /api/v1/inventory-counts/{count_id}/approve"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/inventory-counts/{id}/lines",
+        "canonical": [
+          "POST /api/v1/inventory-counts/{count_id}/lines"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/inventory-counts/{id}/post",
+        "canonical": [
+          "POST /api/v1/inventory-counts/{count_id}/post"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/inventory-counts/{id}/recalculate-snapshot",
+        "canonical": [
+          "POST /api/v1/inventory-counts/{count_id}/recalculate-snapshot"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/inventory-counts/{id}/recount",
+        "canonical": [
+          "POST /api/v1/inventory-counts/{count_id}/recount"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/inventory-counts/{id}/reject",
+        "canonical": [
+          "POST /api/v1/inventory-counts/{count_id}/reject"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/inventory-counts/{id}/start",
+        "canonical": [
+          "POST /api/v1/inventory-counts/{count_id}/start"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/inventory-counts/{id}/submit",
+        "canonical": [
+          "POST /api/v1/inventory-counts/{count_id}/submit"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/item-receipts/{id}/post",
+        "canonical": [
+          "POST /api/v1/item-receipts/{receipt_id}/post"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/item-receipts/{id}/reverse",
+        "canonical": [
+          "POST /api/v1/item-receipts/{receipt_id}/reverse"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/item-vendors/{id}/prices",
+        "canonical": [
+          "POST /api/v1/item-vendors/{item_vendor_id}/prices"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/landed-costs/{id}/allocations/approve",
+        "canonical": [
+          "POST /api/v1/landed-costs/{landed_cost_id}/approve"
+        ],
+        "reachable_compatibility": true,
+        "shadowed": false
+      },
+      {
+        "alias": "POST /api/v1/landed-costs/{id}/post",
+        "canonical": [
+          "POST /api/v1/landed-costs/{landed_cost_id}/post"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/landed-costs/{id}/reverse",
+        "canonical": [
+          "POST /api/v1/landed-costs/{landed_cost_id}/reverse"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/location-costing-groups/{id}/inactivate",
+        "canonical": [
+          "POST /api/v1/location-costing-groups/{group_id}/inactivate"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/location-costing-groups/{id}/members",
+        "canonical": [
+          "POST /api/v1/location-costing-groups/{group_id}/members"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/lots/{id}/inactivate",
+        "canonical": [
+          "POST /api/v1/lots/{lot_id}/inactivate"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/manufacturing-cost-templates/{id}/lines",
+        "canonical": [
+          "POST /api/v1/manufacturing-cost-templates/{template_id}/lines"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/manufacturing/compat/rule-sets/{id}/activate",
+        "canonical": [
+          "POST /api/v1/manufacturing/compat/rule-sets/{rule_set_id}/activate"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/manufacturing/compat/rule-sets/{id}/retire",
+        "canonical": [
+          "POST /api/v1/manufacturing/compat/rule-sets/{rule_set_id}/retire"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/manufacturing/compat/rule-sets/{id}/rules",
+        "canonical": [
+          "POST /api/v1/manufacturing/compat/rule-sets/{rule_set_id}/rules"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/outsourced-operations/{id}/close",
+        "canonical": [
+          "POST /api/v1/outsourced-operations/{operation_id}/close"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/outsourced-operations/{id}/create-po",
+        "canonical": [
+          "POST /api/v1/outsourced-operations/{operation_id}/create-po"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/outsourced-operations/{id}/receive",
+        "canonical": [
+          "POST /api/v1/outsourced-operations/{operation_id}/receive"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/planning-action-messages/{id}/acknowledge",
+        "canonical": [
+          "POST /api/v1/planning-action-messages/{message_id}/acknowledge"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/planning-action-messages/{id}/ignore",
+        "canonical": [
+          "POST /api/v1/planning-action-messages/{message_id}/ignore"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/planning-action-messages/{id}/resolve",
+        "canonical": [
+          "POST /api/v1/planning-action-messages/{message_id}/resolve"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/purchase-orders/{id}/approve",
+        "canonical": [
+          "POST /api/v1/purchase-orders/{po_id}/approve"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/purchase-orders/{id}/cancel",
+        "canonical": [
+          "POST /api/v1/purchase-orders/{po_id}/cancel"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/purchase-orders/{id}/close",
+        "canonical": [
+          "POST /api/v1/purchase-orders/{po_id}/close"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/purchase-orders/{id}/reject",
+        "canonical": [
+          "POST /api/v1/purchase-orders/{po_id}/reject"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/purchase-orders/{id}/releases",
+        "canonical": [
+          "POST /api/v1/purchase-orders/{po_id}/releases"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/purchase-orders/{id}/submit",
+        "canonical": [
+          "POST /api/v1/purchase-orders/{po_id}/submit"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/purchase-requests/{id}/approve",
+        "canonical": [
+          "POST /api/v1/purchase-requests/{request_id}/approve"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/purchase-requests/{id}/convert-to-po",
+        "canonical": [
+          "POST /api/v1/purchase-requests/{request_id}/convert-to-po"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/purchase-requisitions/{id}/approve",
+        "canonical": [
+          "POST /api/v1/purchase-requisitions/{requisition_id}/approve"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/purchase-requisitions/{id}/order",
+        "canonical": [
+          "POST /api/v1/purchase-requisitions/{requisition_id}/order"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/purchase-requisitions/{id}/submit",
+        "canonical": [
+          "POST /api/v1/purchase-requisitions/{requisition_id}/submit"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/quality/coas/{id}/issue",
+        "canonical": [
+          "POST /api/v1/quality/coas/{coa_id}/issue"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/quality/coas/{id}/revoke",
+        "canonical": [
+          "POST /api/v1/quality/coas/{coa_id}/revoke"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/quality/inspection-triggers/{id}/reset-counter",
+        "canonical": [
+          "POST /api/v1/quality/inspection-triggers/{trigger_id}/reset-counter"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/quality/inspections/{id}/cancel",
+        "canonical": [
+          "POST /api/v1/quality/inspections/{inspection_id}/cancel"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/quality/inspections/{id}/complete",
+        "canonical": [
+          "POST /api/v1/quality/inspections/{inspection_id}/complete"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/quality/inspections/{id}/hold",
+        "canonical": [
+          "POST /api/v1/quality/inspections/{inspection_id}/hold"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/quality/inspections/{id}/images",
+        "canonical": [
+          "POST /api/v1/quality/inspections/{inspection_id}/images"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/quality/inspections/{id}/release-hold",
+        "canonical": [
+          "POST /api/v1/quality/inspections/{inspection_id}/release-hold"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/quality/inspections/{id}/results",
+        "canonical": [
+          "POST /api/v1/quality/inspections/{inspection_id}/results"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/quality/inspections/{id}/start",
+        "canonical": [
+          "POST /api/v1/quality/inspections/{inspection_id}/start"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/quality/inspections/{id}/waive",
+        "canonical": [
+          "POST /api/v1/quality/inspections/{inspection_id}/waive"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/quality/specs/{id}/activate",
+        "canonical": [
+          "POST /api/v1/quality/specs/{spec_id}/activate"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/quality/specs/{id}/retire",
+        "canonical": [
+          "POST /api/v1/quality/specs/{spec_id}/retire"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/quality/specs/{id}/versions",
+        "canonical": [
+          "POST /api/v1/quality/specs/{spec_id}/versions"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/replenishment-calculations/{id}/apply",
+        "canonical": [
+          "POST /api/v1/replenishment-calculations/{calculation_id}/apply"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/rfqs/{id}/award",
+        "canonical": [
+          "POST /api/v1/rfqs/{rfq_id}/award"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/rfqs/{id}/close",
+        "canonical": [
+          "POST /api/v1/rfqs/{rfq_id}/close"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/rfqs/{id}/open",
+        "canonical": [
+          "POST /api/v1/rfqs/{rfq_id}/open"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/rfqs/{id}/responses",
+        "canonical": [
+          "POST /api/v1/rfqs/{rfq_id}/responses"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/routing-steps/{id}/charges",
+        "canonical": [
+          "POST /api/v1/routing-steps/{step_id}/charges"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/routings/{id}/activate",
+        "canonical": [
+          "POST /api/v1/routings/{routing_id}/activate"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/routings/{id}/steps",
+        "canonical": [
+          "POST /api/v1/routings/{routing_id}/steps"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/scheduling-runs/{id}/apply",
+        "canonical": [
+          "POST /api/v1/scheduling-runs/{run_id}/apply"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/special-order-links/{id}/fulfil",
+        "canonical": [
+          "POST /api/v1/special-order-links/{link_id}/fulfil"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/supply-plans/{id}/approve",
+        "canonical": [
+          "POST /api/v1/supply-plans/{plan_id}/approve"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/supply-plans/{id}/cancel",
+        "canonical": [
+          "POST /api/v1/supply-plans/{plan_id}/cancel"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/supply-plans/{id}/create-orders",
+        "canonical": [
+          "POST /api/v1/supply-plans/{plan_id}/create-orders"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/supply-plans/{id}/run",
+        "canonical": [
+          "POST /api/v1/supply-plans/{plan_id}/run"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/supply-plans/{id}/suggestions/{suggestion_id}/dismiss",
+        "canonical": [
+          "POST /api/v1/supply-plans/{plan_id}/suggestions/{suggestion_id}/dismiss"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/upc-registry/{id}/retire",
+        "canonical": [
+          "POST /api/v1/upc-registry/{registry_id}/retire"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/vendor-bills/{id}/approve",
+        "canonical": [
+          "POST /api/v1/vendor-bills/{bill_id}/approve"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/vendor-bills/{id}/cancel",
+        "canonical": [
+          "POST /api/v1/vendor-bills/{bill_id}/cancel"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/vendor-bills/{id}/match",
+        "canonical": [
+          "POST /api/v1/vendor-bills/{bill_id}/match"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/vendor-bills/{id}/post",
+        "canonical": [
+          "POST /api/v1/vendor-bills/{bill_id}/post"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/vendor-bills/{id}/submit",
+        "canonical": [
+          "POST /api/v1/vendor-bills/{bill_id}/submit"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/vendor-contracts/{id}/activate",
+        "canonical": [
+          "POST /api/v1/vendor-contracts/{contract_id}/activate"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/vendor-contracts/{id}/approve",
+        "canonical": [
+          "POST /api/v1/vendor-contracts/{contract_id}/approve"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/vendor-contracts/{id}/close",
+        "canonical": [
+          "POST /api/v1/vendor-contracts/{contract_id}/close"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/vendor-contracts/{id}/submit",
+        "canonical": [
+          "POST /api/v1/vendor-contracts/{contract_id}/submit"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/vendor-credits/{id}/apply",
+        "canonical": [
+          "POST /api/v1/vendor-credits/{credit_id}/apply"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/vendor-credits/{id}/post",
+        "canonical": [
+          "POST /api/v1/vendor-credits/{credit_id}/post"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/vendor-returns/{id}/approve",
+        "canonical": [
+          "POST /api/v1/vendor-returns/{return_id}/approve"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/vendor-returns/{id}/close",
+        "canonical": [
+          "POST /api/v1/vendor-returns/{return_id}/close"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/vendor-returns/{id}/credit",
+        "canonical": [
+          "POST /api/v1/vendor-returns/{return_id}/credit"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/vendor-returns/{id}/ship",
+        "canonical": [
+          "POST /api/v1/vendor-returns/{return_id}/ship"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/vendors/{id}/inactivate",
+        "canonical": [
+          "POST /api/v1/vendors/{vendor_id}/inactivate"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/vendors/{id}/merge",
+        "canonical": [
+          "POST /api/v1/vendors/{vendor_id}/merge"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/warranty/claims/{id}/actions",
+        "canonical": [
+          "POST /api/v1/warranty/claims/{claim_id}/actions"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/warranty/claims/{id}/approve",
+        "canonical": [
+          "POST /api/v1/warranty/claims/{claim_id}/approve"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/warranty/claims/{id}/cancel",
+        "canonical": [
+          "POST /api/v1/warranty/claims/{claim_id}/cancel"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/warranty/claims/{id}/complete",
+        "canonical": [
+          "POST /api/v1/warranty/claims/{claim_id}/complete"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/warranty/claims/{id}/reject",
+        "canonical": [
+          "POST /api/v1/warranty/claims/{claim_id}/reject"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/warranty/claims/{id}/validate",
+        "canonical": [
+          "POST /api/v1/warranty/claims/{claim_id}/validate"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/warranty/registrations/{id}/void",
+        "canonical": [
+          "POST /api/v1/warranty/registrations/{registration_id}/void"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/wip-transactions/{id}/reverse",
+        "canonical": [
+          "POST /api/v1/wip-transactions/{wip_transaction_id}/reverse"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/work-order-operations/{id}/complete",
+        "canonical": [
+          "POST /api/v1/work-order-operations/{operation_id}/complete"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/work-orders/{id}/backflush",
+        "canonical": [
+          "POST /api/v1/work-orders/{work_order_id}/backflush"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/work-orders/{id}/close",
+        "canonical": [
+          "POST /api/v1/work-orders/{work_order_id}/close"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/work-orders/{id}/complete",
+        "canonical": [
+          "POST /api/v1/work-orders/{work_order_id}/complete"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/work-orders/{id}/firm",
+        "canonical": [
+          "POST /api/v1/work-orders/{work_order_id}/firm"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/work-orders/{id}/issue",
+        "canonical": [
+          "POST /api/v1/work-orders/{work_order_id}/issue"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/work-orders/{id}/release",
+        "canonical": [
+          "POST /api/v1/work-orders/{work_order_id}/release"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/work-orders/{id}/reopen",
+        "canonical": [
+          "POST /api/v1/work-orders/{work_order_id}/reopen"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "POST /api/v1/work-orders/{id}/void",
+        "canonical": [
+          "POST /api/v1/work-orders/{work_order_id}/void"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "PUT /api/v1/admin/feature-flags/{flag_key}",
+        "canonical": [
+          "PATCH /api/v1/admin/flags/{flag_key}"
+        ],
+        "reachable_compatibility": true,
+        "shadowed": false
+      },
+      {
+        "alias": "PUT /api/v1/allocation-strategies/{id}/rules",
+        "canonical": [
+          "PUT /api/v1/allocation-strategies/{strategy_id}/rules"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "PUT /api/v1/bills-of-distribution/{id}/levels",
+        "canonical": [
+          "PUT /api/v1/bills-of-distribution/{bod_id}/levels"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "PUT /api/v1/bom-components/{id}/control",
+        "canonical": [
+          "PUT /api/v1/bom-components/{component_id}/control"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "PUT /api/v1/distribution-categories/{id}/members",
+        "canonical": [
+          "PUT /api/v1/distribution-categories/{category_id}/members"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "PUT /api/v1/drp/networks/{id}/members",
+        "canonical": [
+          "PUT /api/v1/drp/networks/{network_id}/members"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "PUT /api/v1/items/{id}/warranty",
+        "canonical": [
+          "PUT /api/v1/items/{item_id}/warranty"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "PUT /api/v1/planning-rules/{id}/scopes",
+        "canonical": [
+          "PUT /api/v1/planning-rules/{rule_id}/scopes"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      },
+      {
+        "alias": "PUT /api/v1/work-center-calendars/{id}/days",
+        "canonical": [
+          "PUT /api/v1/work-center-calendars/{calendar_id}/days"
+        ],
+        "reachable_compatibility": false,
+        "shadowed": true
+      }
+    ],
+    "mapping": {
+      "ambiguous": [],
+      "mapped": 276,
+      "unmapped": []
+    },
+    "non_route_alias_paths_unmarked": [
+      {
+        "deprecated": false,
+        "operation": "GET /api/v1/items/resolve/alias"
+      },
+      {
+        "deprecated": false,
+        "operation": "GET /api/v1/items/{item_id}/aliases"
+      },
+      {
+        "deprecated": false,
+        "operation": "POST /api/v1/items/{item_id}/aliases"
+      }
+    ],
+    "policy": "Keep mounted + deprecated for the compatibility window; remove after a signed deprecation window. Shadowed aliases are unreachable behind the canonical route; reachable compatibility aliases are required by FS-00 contract spellings or kept for compatibility.",
+    "reachable_compatibility_aliases": 5,
+    "runtime_deprecated_equals_contract": {
+      "contract_count": 276,
+      "equal": true
+    },
+    "shadowed_by_earlier_route": 271,
+    "total_deprecated_operations": 276
+  },
+  "dto": {
+    "component_schemas_with_additional_properties_true": 330,
+    "component_schemas_without_properties": [],
+    "decision": "Request/response dict-typed (additionalProperties:true) payloads remain the largest DTO permissiveness; tightening them is additive schema work for the owning modules, not a residual-sweep change. Typed report pages are delivered by p4-reporting-b (see phase4/reporting.md); export routes are streaming/loose by design.",
+    "json_request_bodies": 651,
+    "loose_or_empty_success_responses": [
+      "POST /api/v1/auth/login"
+    ],
+    "loose_request_bodies_count": 0,
+    "loose_request_bodies_sample": [],
+    "nullable_properties": 17441,
+    "object_component_schemas": 929,
+    "object_schema_properties": 18553,
+    "object_schema_required_properties": 783,
+    "optional_wrapped_request_bodies": 102,
+    "reporting_endpoints": [
+      {
+        "operation": "GET /api/v1/reports",
+        "response": "ReportCatalogue"
+      },
+      {
+        "operation": "GET /api/v1/reports/atp-workbench",
+        "response": "AtpWorkbenchPage"
+      },
+      {
+        "operation": "GET /api/v1/reports/available-to-build",
+        "response": "AvailableToBuildPage"
+      },
+      {
+        "operation": "GET /api/v1/reports/backorders",
+        "response": "BackordersPage"
+      },
+      {
+        "operation": "GET /api/v1/reports/consigned-balance",
+        "response": "ConsignedBalancePage"
+      },
+      {
+        "operation": "GET /api/v1/reports/inventory-activity",
+        "response": "InventoryActivityDetailPage"
+      },
+      {
+        "operation": "GET /api/v1/reports/inventory-snapshot",
+        "response": "InventorySnapshotPage"
+      },
+      {
+        "operation": "GET /api/v1/reports/inventory-valuation",
+        "response": "InventoryValuationPage"
+      },
+      {
+        "operation": "GET /api/v1/reports/inventory-valuation-detail",
+        "response": "InventoryValuationDetailPage"
+      },
+      {
+        "operation": "GET /api/v1/reports/lot-expiry",
+        "response": "LotExpiryPage"
+      },
+      {
+        "operation": "GET /api/v1/reports/manufacturing-workbench",
+        "response": "ManufacturingWorkbenchPage"
+      },
+      {
+        "operation": "GET /api/v1/reports/negative-inventory",
+        "response": "NegativeInventoryPage"
+      },
+      {
+        "operation": "GET /api/v1/reports/open-commitments",
+        "response": "OpenCommitmentsPage"
+      },
+      {
+        "operation": "GET /api/v1/reports/pending-fulfillment",
+        "response": "PendingFulfillmentPage"
+      },
+      {
+        "operation": "GET /api/v1/reports/planning-workbench",
+        "response": "PlanningWorkbenchPage"
+      },
+      {
+        "operation": "GET /api/v1/reports/profitability",
+        "response": "ProfitabilityInputsPage"
+      },
+      {
+        "operation": "GET /api/v1/reports/purchase-history",
+        "response": "PurchaseHistoryPage"
+      },
+      {
+        "operation": "GET /api/v1/reports/quality-inspections",
+        "response": "QualityInspectionStatusPage"
+      },
+      {
+        "operation": "GET /api/v1/reports/revenue",
+        "response": "RevenuePage"
+      },
+      {
+        "operation": "GET /api/v1/reports/revenue-detail",
+        "response": "RevenueDetailPage"
+      },
+      {
+        "operation": "GET /api/v1/reports/serial-history",
+        "response": "SerialHistoryPage"
+      },
+      {
+        "operation": "GET /api/v1/reports/stock-ledger",
+        "response": "StockLedgerPage"
+      },
+      {
+        "operation": "GET /api/v1/reports/stock-ledger-summary",
+        "response": "StockLedgerSummaryPage"
+      },
+      {
+        "operation": "GET /api/v1/reports/turnover",
+        "response": "TurnoverInputsPage"
+      }
+    ],
+    "request_bodies_with_additional_properties_true": 319,
+    "request_bodies_with_properties": 651,
+    "runtime_component_schemas": 931,
+    "success_json_responses": 1265,
+    "success_responses_with_additional_properties_true": 836,
+    "wrapped_permissive_targets": 27
+  },
+  "generated_at": "2026-12-29T00:41:34+00:00",
+  "idempotency": {
+    "by_feature_set": {
+      "FS-00": {
+        "absent": 10,
+        "required": 68
+      },
+      "FS-01": {
+        "absent": 1,
+        "required": 36
+      },
+      "FS-02": {
+        "absent": 3,
+        "required": 36
+      },
+      "FS-03": {
+        "required": 16
+      },
+      "FS-04": {
+        "required": 49
+      },
+      "FS-05": {
+        "absent": 1,
+        "required": 54
+      },
+      "FS-06": {
+        "absent": 2,
+        "required": 6
+      },
+      "FS-07": {
+        "required": 28
+      },
+      "FS-08": {
+        "required": 101
+      },
+      "FS-09": {
+        "absent": 3,
+        "required": 125
+      },
+      "FS-10": {
+        "required": 63
+      },
+      "FS-11": {
+        "required": 64
+      },
+      "FS-12": {
+        "required": 41
+      },
+      "FS-13": {
+        "required": 27
+      },
+      "FS-14": {
+        "required": 31
+      }
+    },
+    "contract_equals_runtime": true,
+    "contract_runtime_mismatches": [],
+    "contract_totals": {
+      "absent": 20,
+      "required": 745
+    },
+    "decision": "R-11 policy (2026-12-28): every mutating external write (POST/PUT/PATCH/DELETE) requires a client-supplied Idempotency-Key, enforced by the shared route-level guard in app/api/idempotency.py (replay on same key+fingerprint, 409 on reuse with a different request, 400 IDEMPOTENCY_KEY_REQUIRED when missing). GET/HEAD reads take no key. The only writes without a header are the documented exemptions: read-only POST commands, auth/session lifecycle, MCP JSON-RPC, single-use invitation acceptance and pre-tenant bootstrap. Contract builders copy runtime declarations verbatim (no fabricated/duplicate headers). Tranche 2 (2026-12-28) adds 5 required writes: worksheet approve/reject/refresh and the two revenue-feed routes (760 -> 765; 740 required -> 745); exemptions stay 20. Stored replay/409 covers guarded/manual routes; legacy handler-owned routes keep prior replay semantics (RESIDUAL-REGISTER \u00a714).",
+    "duplicate_header_parameters": [],
+    "exempt_operations": {
+      "auth_session": [
+        "POST /api/v1/auth/login",
+        "POST /api/v1/auth/logout",
+        "POST /api/v1/auth/refresh",
+        "POST /api/v1/auth/select-tenant",
+        "POST /api/v1/auth/sso/start",
+        "POST /api/v1/auth/switch-tenant"
+      ],
+      "pre_tenant_bootstrap": [
+        "POST /api/v1/bootstrap/tenants",
+        "POST /api/v1/bootstrap/users"
+      ],
+      "protocol": [
+        "POST /api/v1/mcp"
+      ],
+      "read_only_post_commands": [
+        "POST /api/v1/assemblies/{assembly_id}/explode",
+        "POST /api/v1/assemblies/{id}/explode",
+        "POST /api/v1/available-to-build/calculate",
+        "POST /api/v1/costs/reconcile",
+        "POST /api/v1/coupons/validate",
+        "POST /api/v1/numbered-inventory/fefo-plan",
+        "POST /api/v1/numbered-inventory/validate",
+        "POST /api/v1/price-lists/generate",
+        "POST /api/v1/prices/resolve",
+        "POST /api/v1/uom-conversions/resolve"
+      ],
+      "single_use_token": [
+        "POST /api/v1/admin/invitations/{token}/accept"
+      ]
+    },
+    "exempt_write_count": 20,
+    "known_required_but_runtime_absent": [],
+    "read_only_command_exemption_reason": "Read-only POST commands (costs/reconcile, uom-conversions/resolve, coupons/validate, prices/resolve, price-lists/generate, numbered-inventory/fefo-plan, numbered-inventory/validate, assemblies/{assembly_id}/explode (+{id} alias), available-to-build/calculate) do not mutate business state and take no Idempotency-Key. Auth/session lifecycle, MCP JSON-RPC, single-use invitation acceptance and pre-tenant bootstrap are also exempt; every other mutating write requires the header.",
+    "read_only_command_exemptions": [
+      "POST /api/v1/assemblies/{assembly_id}/explode",
+      "POST /api/v1/assemblies/{id}/explode",
+      "POST /api/v1/available-to-build/calculate",
+      "POST /api/v1/costs/reconcile",
+      "POST /api/v1/coupons/validate",
+      "POST /api/v1/numbered-inventory/fefo-plan",
+      "POST /api/v1/numbered-inventory/validate",
+      "POST /api/v1/price-lists/generate",
+      "POST /api/v1/prices/resolve",
+      "POST /api/v1/uom-conversions/resolve"
+    ],
+    "runtime_totals": {
+      "absent": 20,
+      "required": 745
+    },
+    "runtime_writes_without_header": [
+      "POST /api/v1/admin/invitations/{token}/accept",
+      "POST /api/v1/assemblies/{assembly_id}/explode",
+      "POST /api/v1/assemblies/{id}/explode",
+      "POST /api/v1/auth/login",
+      "POST /api/v1/auth/logout",
+      "POST /api/v1/auth/refresh",
+      "POST /api/v1/auth/select-tenant",
+      "POST /api/v1/auth/sso/start",
+      "POST /api/v1/auth/switch-tenant",
+      "POST /api/v1/available-to-build/calculate",
+      "POST /api/v1/bootstrap/tenants",
+      "POST /api/v1/bootstrap/users",
+      "POST /api/v1/costs/reconcile",
+      "POST /api/v1/coupons/validate",
+      "POST /api/v1/mcp",
+      "POST /api/v1/numbered-inventory/fefo-plan",
+      "POST /api/v1/numbered-inventory/validate",
+      "POST /api/v1/price-lists/generate",
+      "POST /api/v1/prices/resolve",
+      "POST /api/v1/uom-conversions/resolve"
+    ],
+    "runtime_writes_without_header_are_exempt": true,
+    "runtime_writes_without_header_count": 20,
+    "write_operations": 765
+  },
+  "if_match_etag": {
+    "decision": "ETag is added automatically for any 200 GET JSON object with an integer top-level version. If-Match stays optional on 141 operations over 107 paths (0 required); making it mandatory would be a client-facing change. Tranche 2 (2026-12-28) enforces optional If-Match with atomic version guards on all spec-promised PATCH routes across FS-05/07/08/09/10/11/12/13/14 (plus FS-04 worksheet refresh, reason-code PATCH and bulk worksheet/transfer/transfer-order PATCHes) and on all remaining FS-00 admin PATCH routes (users, roles, sso-connections, flags, tenant-settings), and closes all 5 R-12 gap paths (single GETs for approval-definitions, number-sequences and item planning-values; tenant detail top-level version). List-only resources expose per-row version; 97 versioned-GET paths still have no If-Match write (read-only or separate-resource surfaces) and 32 If-Match paths have no versioned GET (list-only/action/bulk surfaces).",
+    "get_operations": 517,
+    "if_match_by_feature_set": {
+      "FS-00": {
+        "optional": 14
+      },
+      "FS-01": {
+        "optional": 13
+      },
+      "FS-02": {
+        "optional": 10
+      },
+      "FS-03": {
+        "optional": 4
+      },
+      "FS-04": {
+        "optional": 9
+      },
+      "FS-05": {
+        "optional": 7
+      },
+      "FS-06": {
+        "optional": 2
+      },
+      "FS-07": {
+        "optional": 2
+      },
+      "FS-08": {
+        "optional": 16
+      },
+      "FS-09": {
+        "optional": 29
+      },
+      "FS-10": {
+        "optional": 13
+      },
+      "FS-11": {
+        "optional": 7
+      },
+      "FS-12": {
+        "optional": 6
+      },
+      "FS-13": {
+        "optional": 4
+      },
+      "FS-14": {
+        "optional": 5
+      }
+    },
+    "if_match_operations": 141,
+    "if_match_optional": 141,
+    "if_match_paths_without_versioned_get": [
+      "/api/v1/admin/feature-flags/{}",
+      "/api/v1/admin/tenant-settings/{}/{}",
+      "/api/v1/allocation-strategies/{}",
+      "/api/v1/bom-components/{}",
+      "/api/v1/consignment-agreements/{}/items/{}",
+      "/api/v1/demand-plans/{}/lines/{}",
+      "/api/v1/inventory-reason-codes/{}",
+      "/api/v1/inventory-transfers",
+      "/api/v1/inventory-worksheets",
+      "/api/v1/inventory-worksheets/{}/refresh",
+      "/api/v1/item-stock-locations",
+      "/api/v1/item-vendors/{}",
+      "/api/v1/manufacturing/compat/rules/{}",
+      "/api/v1/manufacturing/compat/slots/{}",
+      "/api/v1/manufacturing/condition-codes/{}",
+      "/api/v1/pick-strategies",
+      "/api/v1/planning-rules/{}",
+      "/api/v1/putaway-strategies",
+      "/api/v1/quality/inspection-triggers/{}",
+      "/api/v1/routing-step-charges/{}",
+      "/api/v1/routing-steps/{}",
+      "/api/v1/time-fences/{}",
+      "/api/v1/transfer-orders",
+      "/api/v1/vendor-categories/{}",
+      "/api/v1/warranty/repair-orders",
+      "/api/v1/warranty/repair-orders/{}",
+      "/api/v1/wave-release-schedules",
+      "/api/v1/wms/carts/{}",
+      "/api/v1/wms/device-sessions/{}/heartbeat",
+      "/api/v1/work-centers/{}",
+      "/api/v1/work-order-components/{}",
+      "/api/v1/work-order-operations/{}"
+    ],
+    "if_match_required": 0,
+    "paths_with_if_match": 107,
+    "paths_with_versioned_get": 172,
+    "versioned_get_operations_emit_etag": 232,
+    "versioned_get_paths_without_if_match_count": 97
+  },
+  "specs": {
+    "contract": {
+      "operations": 1282,
+      "paths": 995
+    },
+    "contract_equals_runtime": true,
+    "runtime": {
+      "operations": 1282,
+      "paths": 995
+    }
+  },
+  "tool": "tools/api_residual_report.py"
+}

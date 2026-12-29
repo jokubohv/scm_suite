@@ -24,7 +24,7 @@ EXPECTED_TABLES = (
     "document_link", "event_consumer_checkpoint", "exchange_rate", "feature_flag",
     "finance_journal_intent", "fiscal_period", "idempotency_key", "job_definition", "job_run",
     "number_sequence", "outbox_event", "permission_scope", "role", "role_permission",
-    "sso_group_role_map", "tenant", "tenant_invitation", "tenant_setting", "tenant_sso_connection",
+    "source_document_type", "sso_group_role_map", "tenant", "tenant_invitation", "tenant_setting", "tenant_sso_connection",
     "user_data_scope", "user_identity", "user_identity_link", "user_role", "user_session",
 )
 
@@ -75,18 +75,22 @@ def test_metadata_groups_and_table_count() -> None:
         REVISION_0001_TABLES,
         REVISION_0002_TABLES,
         REVISION_0003_TABLES,
+        REVISION_0042_TABLES,
         metadata,
     )
 
-    assert len(ALL_TABLES) == 34
-    assert len(metadata.tables) == 34
-    assert (len(REVISION_0001_TABLES), len(REVISION_0002_TABLES), len(REVISION_0003_TABLES)) == (21, 8, 5)
+    assert len(ALL_TABLES) == 35
+    assert len(metadata.tables) == 35
+    assert (len(REVISION_0001_TABLES), len(REVISION_0002_TABLES), len(REVISION_0003_TABLES), len(REVISION_0042_TABLES)) == (21, 8, 5, 1)
     assert {table.name for table in ALL_TABLES} == set(EXPECTED_TABLES)
     # Global exceptions follow DATA-MODEL §1.2: currency has no id, user_identity has no tenant_id.
     currency = metadata.tables["platform.currency"]
     assert "id" not in currency.c and "tenant_id" in currency.c
     identity = metadata.tables["platform.user_identity"]
     assert "tenant_id" not in identity.c
+    # 0042 source-document registry is a global, code-keyed reference table (no tenant_id, no RLS).
+    registry = metadata.tables["platform.source_document_type"]
+    assert "tenant_id" not in registry.c and "code" in registry.c
 
 
 def test_upgrade_downgrade_roundtrip_on_empty_database() -> None:
@@ -166,7 +170,7 @@ def test_upgrade_downgrade_roundtrip_on_empty_database() -> None:
         upgrade = _run_alembic(temp_url, "upgrade", "head")
         assert upgrade.returncode == 0, upgrade.stdout + upgrade.stderr
         state = asyncio.run(_inspect())
-        assert state["head"] in {"0003_platform_events", "0004_item_master", "0005_item_master_uom", "0006_pricing", "0007_traceability_registry", "0008_ledger_core", "0009_ledger_commitment_guards", "0010_ledger_balances", "0011_costing", "0012_costing_standard", "0013_numbered_inventory", "0014_counts", "0015_procurement_vendors", "0016_procurement_ordering", "0017_procurement_billing", "0018_manufacturing_master", "0019_manufacturing_routing", "0020_manufacturing_execution", "0021_planning", "0022_planning_atp", "0023_wms_setup", "0024_wms_inbound", "0025_wms_execution", "0026_quality", "0027_consigned", "0028_extensions", "0029_reporting_views", "0030_rls_grants_verify", "0031_count_post_txn_idx", "0032_currency_global_writes"}
+        assert state["head"] in {"0003_platform_events", "0004_item_master", "0005_item_master_uom", "0006_pricing", "0007_traceability_registry", "0008_ledger_core", "0009_ledger_commitment_guards", "0010_ledger_balances", "0011_costing", "0012_costing_standard", "0013_numbered_inventory", "0014_counts", "0015_procurement_vendors", "0016_procurement_ordering", "0017_procurement_billing", "0018_manufacturing_master", "0019_manufacturing_routing", "0020_manufacturing_execution", "0021_planning", "0022_planning_atp", "0023_wms_setup", "0024_wms_inbound", "0025_wms_execution", "0026_quality", "0027_consigned", "0028_extensions", "0029_reporting_views", "0030_rls_grants_verify", "0031_count_post_txn_idx", "0032_currency_global_writes", "0033_posted_link_uniqueness", "0034_posted_link_headers", "0035_fields_fks_identity", "0036_default_partitions", "0037_transfer_stage_links", "0038_import_batch_links", "0039_serial_projection_writers", "0040_phase3_closure", "0041_group_average_consolidation", "0042_source_document_registry", "0043_partition_defaults", "0044_reporting_completeness"}
         assert set(EXPECTED_TABLES) <= state["tables"]
         assert state["partitioned"] == {"audit_event", "outbox_event"}
         assert state["rls"] >= 32
@@ -179,7 +183,7 @@ def test_upgrade_downgrade_roundtrip_on_empty_database() -> None:
         reupgrade = _run_alembic(temp_url, "upgrade", "head")
         assert reupgrade.returncode == 0, reupgrade.stdout + reupgrade.stderr
         final = asyncio.run(_inspect())
-        assert final["head"] in {"0003_platform_events", "0004_item_master", "0005_item_master_uom", "0006_pricing", "0007_traceability_registry", "0008_ledger_core", "0009_ledger_commitment_guards", "0010_ledger_balances", "0011_costing", "0012_costing_standard", "0013_numbered_inventory", "0014_counts", "0015_procurement_vendors", "0016_procurement_ordering", "0017_procurement_billing", "0018_manufacturing_master", "0019_manufacturing_routing", "0020_manufacturing_execution", "0021_planning", "0022_planning_atp", "0023_wms_setup", "0024_wms_inbound", "0025_wms_execution", "0026_quality", "0027_consigned", "0028_extensions", "0029_reporting_views", "0030_rls_grants_verify", "0031_count_post_txn_idx", "0032_currency_global_writes"} and set(EXPECTED_TABLES) <= final["tables"]
+        assert final["head"] in {"0003_platform_events", "0004_item_master", "0005_item_master_uom", "0006_pricing", "0007_traceability_registry", "0008_ledger_core", "0009_ledger_commitment_guards", "0010_ledger_balances", "0011_costing", "0012_costing_standard", "0013_numbered_inventory", "0014_counts", "0015_procurement_vendors", "0016_procurement_ordering", "0017_procurement_billing", "0018_manufacturing_master", "0019_manufacturing_routing", "0020_manufacturing_execution", "0021_planning", "0022_planning_atp", "0023_wms_setup", "0024_wms_inbound", "0025_wms_execution", "0026_quality", "0027_consigned", "0028_extensions", "0029_reporting_views", "0030_rls_grants_verify", "0031_count_post_txn_idx", "0032_currency_global_writes", "0033_posted_link_uniqueness", "0034_posted_link_headers", "0035_fields_fks_identity", "0036_default_partitions", "0037_transfer_stage_links", "0038_import_batch_links", "0039_serial_projection_writers", "0040_phase3_closure", "0041_group_average_consolidation", "0042_source_document_registry", "0043_partition_defaults", "0044_reporting_completeness"} and set(EXPECTED_TABLES) <= final["tables"]
     finally:
         try:
             asyncio.run(_drop())

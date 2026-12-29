@@ -17,15 +17,23 @@ from uuid import UUID, uuid4
 from sqlalchemy import delete, func, insert, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.document_links import create_document_link, require_source_document_type
 from app.core.outbox import emit as emit_outbox
 from app.modules.counts import tables as t
 from app.modules.counts.engine import (
+    POSITION_QTY_CLASS,
     CountPosition,
     CountSettings,
     build_t20_command,
+    build_t23_command,
     q12,
 )
-from app.modules.counts.errors import CountsNotFound, CountsValidationError
+from app.modules.counts.errors import (
+    CountsConflict,
+    CountsNotFound,
+    CountsStaleVersion,
+    CountsValidationError,
+)
 
 TWELVE = Decimal("0.000000000001")
 
@@ -67,10 +75,15 @@ class CountsRepository:
         self.tenant_id = _uuid(tenant_id, field="tenant_id")
 
     # ------------------------------------------------------------------ plans -----------------
-    async def _select(self, table: Any, *conditions: Any, limit: int | None = None) -> list[dict[str, Any]]:
+    async def _select(self, table: Any, *conditions: Any, limit: int | None = None, offset: int = 0,
+                      order_by: tuple[Any, ...] | None = None) -> list[dict[str, Any]]:
         statement = select(table).where(table.c.tenant_id == self.tenant_id, *conditions)
+        if order_by:
+            statement = statement.order_by(*order_by)
         if limit is not None:
             statement = statement.limit(limit)
+        if offset:
+            statement = statement.offset(offset)
         result = await self.session.execute(statement)
         return [_row(dict(row)) for row in result.mappings().all()]
 
@@ -90,18 +103,35 @@ class CountsRepository:
             raise CountsValidationError("inserted row could not be read back")
         return row
 
-    async def _update(self, table: Any, row_id: str | UUID, values: Mapping[str, Any]) -> dict[str, Any]:
+    async def _update(
+        self,
+        table: Any,
+        row_id: str | UUID,
+        values: Mapping[str, Any],
+        *,
+        expected_version: int | None = None,
+    ) -> dict[str, Any]:
         payload = dict(values)
         if "version" in table.c and "version" not in payload:
             payload["version"] = table.c.version + 1
+        conditions = [table.c.tenant_id == self.tenant_id, table.c.id == _uuid(row_id)]
+        if expected_version is not None:
+            conditions.append(table.c.version == expected_version)
         result = await self.session.execute(
             update(table)
-            .where(table.c.tenant_id == self.tenant_id, table.c.id == _uuid(row_id))
+            .where(*conditions)
             .values(**payload)
             .returning(table)
         )
         row = result.mappings().first()
         if row is None:
+            if expected_version is not None:
+                current = await self._get(table, row_id)
+                if current is not None:
+                    raise CountsStaleVersion(
+                        f"{table.name} version does not match If-Match",
+                        details={"expected_version": expected_version, "current_version": current.get("version")},
+                    )
             raise CountsNotFound(f"{table.name} row not found")
         return _row(dict(row))
 
@@ -140,9 +170,14 @@ class CountsRepository:
         return await self.get_plan(plan["id"]) or plan
 
     async def update_plan(
-        self, plan_id: str, values: Mapping[str, Any], filters: Sequence[Mapping[str, Any]] | None = None
+        self,
+        plan_id: str,
+        values: Mapping[str, Any],
+        filters: Sequence[Mapping[str, Any]] | None = None,
+        *,
+        expected_version: int | None = None,
     ) -> dict[str, Any]:
-        await self._update(t.count_plan, plan_id, values)
+        await self._update(t.count_plan, plan_id, values, expected_version=expected_version)
         if filters is not None:
             await self.session.execute(
                 delete(t.count_plan_filter).where(
@@ -171,11 +206,12 @@ class CountsRepository:
         )
 
     # ------------------------------------------------------------------ counts ----------------
-    async def list_counts(
-        self, *, status: str | None = None, count_type: str | None = None, plan_id: str | None = None,
-        count_date_from: date | None = None, count_date_to: date | None = None, limit: int = 100,
-    ) -> list[dict[str, Any]]:
-        conditions = []
+    @staticmethod
+    def _count_conditions(
+        *, status: str | None = None, count_type: str | None = None, plan_id: str | None = None,
+        count_date_from: date | None = None, count_date_to: date | None = None,
+    ) -> list[Any]:
+        conditions: list[Any] = []
         if status is not None:
             conditions.append(t.inventory_count.c.status == status.upper())
         if count_type is not None:
@@ -186,7 +222,35 @@ class CountsRepository:
             conditions.append(t.inventory_count.c.count_date >= count_date_from)
         if count_date_to is not None:
             conditions.append(t.inventory_count.c.count_date <= count_date_to)
-        return await self._select(t.inventory_count, *conditions, limit=max(1, min(limit, 500)))
+        return conditions
+
+    async def list_counts(
+        self, *, status: str | None = None, count_type: str | None = None, plan_id: str | None = None,
+        count_date_from: date | None = None, count_date_to: date | None = None, limit: int = 100,
+        offset: int = 0,
+    ) -> list[dict[str, Any]]:
+        conditions = self._count_conditions(
+            status=status, count_type=count_type, plan_id=plan_id,
+            count_date_from=count_date_from, count_date_to=count_date_to,
+        )
+        # The service fetches limit+1 to detect a next page; allow one extra row past the public cap.
+        return await self._select(
+            t.inventory_count, *conditions, limit=max(1, min(limit, 1000)), offset=max(0, offset),
+            order_by=(t.inventory_count.c.created_at, t.inventory_count.c.id),
+        )
+
+    async def count_counts(
+        self, *, status: str | None = None, count_type: str | None = None, plan_id: str | None = None,
+        count_date_from: date | None = None, count_date_to: date | None = None,
+    ) -> int:
+        conditions = self._count_conditions(
+            status=status, count_type=count_type, plan_id=plan_id,
+            count_date_from=count_date_from, count_date_to=count_date_to,
+        )
+        statement = select(func.count()).select_from(t.inventory_count).where(
+            t.inventory_count.c.tenant_id == self.tenant_id, *conditions
+        )
+        return int((await self.session.execute(statement)).scalar_one())
 
     async def get_count(self, count_id: str) -> dict[str, Any] | None:
         count = await self._get(t.inventory_count, count_id)
@@ -274,6 +338,18 @@ class CountsRepository:
         return [_row(dict(row)) for row in result.mappings().all()]
 
     # ------------------------------------------------------------------ ledger bridge ---------
+    @staticmethod
+    def _position_uom(raw: Mapping[str, Any], meta: Mapping[str, Any]) -> str:
+        """Resolve the base UoM for a count position (M-17/I-11: never empty on a new snapshot)."""
+        for candidate in (meta.get("base_uom_id"), raw.get("base_uom_id"), raw.get("uom_id")):
+            if candidate is not None and str(candidate).strip():
+                return str(candidate)
+        raise CountsConflict(
+            "count position has no base UoM; set item.base_uom_id before counting",
+            code="COUNT_UOM_MISSING",
+            details={"item_id": str(raw.get("item_id")), "location_id": str(raw.get("location_id"))},
+        )
+
     async def load_positions(
         self,
         *,
@@ -282,16 +358,49 @@ class CountsRepository:
         status_ids: Sequence[str] = (),
         include_bins: bool = False,
     ) -> list[CountPosition]:
-        """Read on-hand positions through the FS-04 balances read contract and enrich item meta."""
+        """Read ON_HAND positions through the FS-04 balances read contract and enrich item meta.
+
+        M-17: only ``qty_class=ON_HAND`` balances are counted (IN_TRANSIT is never a count position).
+        D-15: CONSIGNED ownership is in scope and stays distinct from OWNED via the position key
+        (ownership + inventory status); T-20/T-23 routing happens at posting time.
+        """
         from app.modules.inventory_ledger.facade import BalanceReadPort
 
         port = BalanceReadPort(self.session, self.tenant_id)
         positions: dict[tuple[Any, ...], CountPosition] = {}
+        status_filter = {str(status) for status in status_ids}
+
+        async def _read_balances(*, item_id: str | None, location_id: str | None):
+            cursor: str | None = None
+            while True:
+                response = await port.balances(
+                    item_id=item_id, location_id=location_id, qty_class=POSITION_QTY_CLASS,
+                    limit=500, cursor=cursor,
+                )
+                for raw in response.get("items") or []:
+                    yield raw
+                cursor = response.get("next_cursor")
+                if not cursor:
+                    break
+
+        async def _read_bins(*, item_id: str | None, location_id: str | None):
+            cursor: str | None = None
+            while True:
+                response = await port.by_bin(
+                    item_id=item_id, location_id=location_id, limit=500, cursor=cursor,
+                )
+                for raw in response.get("items") or []:
+                    yield raw
+                cursor = response.get("next_cursor")
+                if not cursor:
+                    break
+
         for item_id in item_ids or (None,):
             for location_id in location_ids or (None,):
-                response = await port.balances(item_id=item_id, location_id=location_id, limit=500)
-                for raw in response.get("items") or []:
-                    if status_ids and str(raw["inventory_status_id"]) not in {str(s) for s in status_ids}:
+                async for raw in _read_balances(item_id=item_id, location_id=location_id):
+                    if str(raw.get("qty_class") or POSITION_QTY_CLASS).upper() != POSITION_QTY_CLASS:
+                        continue
+                    if status_filter and str(raw["inventory_status_id"]) not in status_filter:
                         continue
                     qty = q12(raw.get("qty_on_hand", 0))
                     if qty == 0 and not include_bins:
@@ -302,7 +411,7 @@ class CountsRepository:
                         item_id=str(raw["item_id"]),
                         location_id=str(raw["location_id"]),
                         inventory_status_id=str(raw["inventory_status_id"]),
-                        uom_id=str(meta.get("base_uom_id")) if meta.get("base_uom_id") else str(raw.get("uom_id") or ""),
+                        uom_id=self._position_uom(raw, meta),
                         qty_on_hand=qty,
                         value_base=Decimal(str(raw.get("value_base") or 0)),
                         ledger_sequence=int(raw["last_ledger_sequence"]) if raw.get("last_ledger_sequence") is not None else None,
@@ -317,16 +426,17 @@ class CountsRepository:
         if include_bins:
             for item_id in item_ids or (None,):
                 for location_id in location_ids or (None,):
-                    response = await port.by_bin(item_id=item_id, location_id=location_id)
-                    for raw in response.get("items") or []:
-                        if status_ids and str(raw["inventory_status_id"]) not in {str(s) for s in status_ids}:
+                    async for raw in _read_bins(item_id=item_id, location_id=location_id):
+                        if str(raw.get("qty_class") or POSITION_QTY_CLASS).upper() != POSITION_QTY_CLASS:
+                            continue
+                        if status_filter and str(raw["inventory_status_id"]) not in status_filter:
                             continue
                         meta = await self._item_meta(str(raw["item_id"]))
                         position = CountPosition(
                             item_id=str(raw["item_id"]),
                             location_id=str(raw["location_id"]),
                             inventory_status_id=str(raw["inventory_status_id"]),
-                            uom_id=str(meta.get("base_uom_id")) if meta.get("base_uom_id") else "",
+                            uom_id=self._position_uom(raw, meta),
                             qty_on_hand=q12(raw.get("qty_on_hand", 0)),
                             bin_id=str(raw["bin_id"]),
                             lot_id=str(raw["lot_id"]) if raw.get("lot_id") else None,
@@ -409,6 +519,29 @@ class CountsRepository:
         )
         return result
 
+    async def post_consigned_variance(self, count: Mapping[str, Any], lines: Sequence[Mapping[str, Any]], settings: CountSettings) -> dict[str, Any]:
+        """Post approved CONSIGNED count variance through the T-23 consigned adjustment path (D-15).
+
+        Source document is the count (``INVENTORY_COUNT``), which DATA-MODEL T-23 lists as a valid
+        consigned-adjustment source. Never routed through T-20 / ``post_count_variance``.
+        """
+        from app.modules.inventory_ledger.facade import PostingPort
+
+        reason_code_id = await self.reason_code_id()
+        command = build_t23_command(
+            count=count, lines=lines, reason_code_id=reason_code_id,
+            idempotency_key=f"count:{count['id']}:consigned",
+        )
+        port = PostingPort(self.session, self.tenant_id)
+        return await port.post_consigned_adjustment(
+            transaction_date=count["count_date"],
+            source_doc_type="INVENTORY_COUNT",
+            source_doc_id=str(count["id"]),
+            external_ref=str(count["count_number"]),
+            idempotency_key=command["idempotency_key"],
+            movements=command["movements"],
+        )
+
     async def emit(self, event_type: str, *, aggregate_id: str, payload: Mapping[str, Any], aggregate_type: str = "inventory_count") -> None:
         await emit_outbox(
             self.session,
@@ -419,18 +552,20 @@ class CountsRepository:
             payload=dict(payload),
         )
 
-    async def document_links(self, count_id: str, transaction_id: str) -> None:
-        from app.core.models import platform as platform_models
-
-        table = platform_models.metadata.tables["platform.document_link"]
-        await self.session.execute(
-            insert(table).values(
-                id=uuid4(), tenant_id=self.tenant_id,
-                link_type="INVENTORY_COUNT_VARIANCE",
-                from_type="INVENTORY_COUNT", from_id=_uuid(count_id),
-                to_type="INVENTORY_TRANSACTION", to_id=_uuid(transaction_id),
-                version=1,
-            )
+    async def document_links(
+        self, count_id: str, transaction_id: str, *, link_type: str = "INVENTORY_COUNT_VARIANCE"
+    ) -> None:
+        # P4-3b: registry-validated, idempotent document link via the shared provenance helper
+        # (same natural key / ON CONFLICT semantics as the ledger edges).
+        await require_source_document_type(self.session, "INVENTORY_COUNT")
+        await create_document_link(
+            self.session,
+            tenant_id=self.tenant_id,
+            link_type=link_type,
+            from_type="INVENTORY_COUNT",
+            from_id=_uuid(count_id),
+            to_type="INVENTORY_TRANSACTION",
+            to_id=_uuid(transaction_id),
         )
 
 

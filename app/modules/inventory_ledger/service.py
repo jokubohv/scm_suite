@@ -1,14 +1,16 @@
 """FS-04 atomic inventory ledger engine (async SQLAlchemy Core).
 
-All posting paths go through :meth:`LedgerService.post`: validate → idempotency → ordered balance locks →
-append-only header/lines/details → synchronous balance/bin/lot projections → outbox events, in the
-caller's transaction. Commitments and owned documents (adjustment, worksheet, transfer, TO, distribution,
+All posting paths go through :meth:`LedgerService.post`: validate → idempotency → ordered cost-item
+advisory locks (when FS-05 costing is injected) → ordered balance locks → append-only
+header/lines/details → synchronous balance/bin/lot projections → outbox events, in the caller's
+transaction. Commitments and owned documents (adjustment, worksheet, transfer, TO, distribution,
 import) use the same transaction/idempotency discipline. No HTTP imports; no writes to other contexts.
 """
 
 from __future__ import annotations
 
 import uuid
+from calendar import monthrange
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, date, datetime
 from decimal import ROUND_HALF_UP, Decimal
@@ -19,7 +21,14 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.document_links import (
+    SourceDocumentTypeInactive,
+    SourceDocumentTypeNotFound,
+    record_ledger_provenance,
+    require_source_document_type,
+)
 from app.core.outbox import emit
+from app.core.pagination import PaginationError, clamp_limit, decode_offset_cursor, encode_offset_cursor
 from app.modules.inventory_ledger.errors import (
     IdempotencyConflict,
     NegativeInventoryBlocked,
@@ -28,6 +37,7 @@ from app.modules.inventory_ledger.errors import (
     ValidationFailed,
     ledger_error,
 )
+from app.modules.inventory_ledger.worksheet_rules import assert_worksheet_movements_allowed
 
 POSTING_TYPES: tuple[str, ...] = tuple(f"T-{number:02d}" for number in range(1, 31))
 #: Posting types whose movements are value-only (qty 0, non-zero value; no inventory position effect).
@@ -103,6 +113,36 @@ def quantize(value: Any) -> Decimal:
 
 def availability(on_hand: Decimal, committed: Decimal) -> Decimal:
     return max(on_hand - committed, QTY_ZERO)
+
+
+def allocate_detail_values(
+    line_value: Any, line_qty: Any, details: Sequence[Mapping[str, Any]]
+) -> list[Decimal]:
+    """C-02b: allocate a line's ``value_base`` across its detail rows so the details sum exactly.
+
+    Physical lines (``line_qty != 0``) allocate proportionally to each detail's signed quantity
+    (``line_value * detail_qty / line_qty``, quantized to 12 dp with ``ROUND_HALF_UP``); the rounding
+    residual goes to the **last** detail in line order, so ``SUM(detail.value_base) ==
+    line.value_base`` exactly (positive, negative and non-divisible values included). Value-only
+    lines (``line_qty == 0``) are not physical allocations: their detail values are left as supplied
+    (the default zero-qty/zero-value sentinel is skipped at insert by the posting engine), so C-02b
+    is defined on physical lines. Deterministic and DB-free (unit-tested).
+    """
+    value = quantize(line_value)
+    qty = quantize(line_qty)
+    rows = list(details)
+    if not rows:
+        return []
+    if qty == 0:
+        return [quantize(row.get("value_base", QTY_ZERO)) for row in rows]
+    weights = [quantize(row.get("qty_base", QTY_ZERO)) for row in rows]
+    total_weight = sum(weights, QTY_ZERO)
+    if total_weight == 0:  # defensive: validation requires detail qty to sum to the line qty
+        return [value, *[QTY_ZERO] * (len(rows) - 1)]
+    allocated = [quantize(value * weight / total_weight) for weight in weights]
+    residual = value - sum(allocated, QTY_ZERO)
+    allocated[-1] = quantize(allocated[-1] + residual)
+    return allocated
 
 
 def _as_uuid(value: Any, *, field: str) -> uuid.UUID:
@@ -241,23 +281,46 @@ def validate_command(command: Mapping[str, Any]) -> dict[str, Any]:
                 }
             )
         movements.append(line)
+    # D-09/P4-3: the legacy free-text source reference stays on the transaction header for the
+    # compatibility window; new postings use the exact registered code (no case folding —
+    # ``quality.inspection`` keeps its dotted lower-case legacy form) and a real UUID id.
+    raw_source_type = command.get("source_doc_type")
+    if raw_source_type is not None and not isinstance(raw_source_type, str):
+        raise ValidationFailed("source_doc_type must be a string")
+    source_doc_type = raw_source_type.strip() if isinstance(raw_source_type, str) else None
+    if source_doc_type == "":
+        source_doc_type = None
+    raw_source_id = command.get("source_doc_id")
+    source_doc_id = (
+        _as_uuid(raw_source_id, field="source_doc_id") if raw_source_id not in (None, "") else None
+    )
+    raw_reversal_of = command.get("reversal_of_transaction_id")
+    reversal_of_transaction_id = (
+        _as_uuid(raw_reversal_of, field="reversal_of_transaction_id")
+        if raw_reversal_of not in (None, "")
+        else None
+    )
     return {
         "posting_type": posting_type,
         "transaction_date": _as_date(command.get("transaction_date") or utc_now().date()),
-        "source_doc_type": command.get("source_doc_type"),
-        "source_doc_id": command.get("source_doc_id"),
+        "source_doc_type": source_doc_type,
+        "source_doc_id": source_doc_id,
         "external_ref": command.get("external_ref"),
         "currency_code": str(command["currency_code"]).upper() if command.get("currency_code") else None,
         "exchange_rate": quantize(command.get("exchange_rate", 1)),
         "idempotency_key": command.get("idempotency_key"),
         "correlation_id": command.get("correlation_id"),
-        "import_batch_id": command.get("import_batch_id"),
+        "import_batch_id": (
+            _as_uuid(command["import_batch_id"], field="import_batch_id")
+            if command.get("import_batch_id")
+            else None
+        ),
         "memo": command.get("memo"),
         "negative_policy_override": command.get("negative_policy_override"),
         "allow_unallocated": bool(command.get("allow_unallocated", False)),
         "movements": movements,
         "value_only": posting_type in VALUE_ONLY_POSTING_TYPES,
-        "reversal_of_transaction_id": command.get("reversal_of_transaction_id"),
+        "reversal_of_transaction_id": reversal_of_transaction_id,
         "reversal_reason": command.get("reversal_reason"),
     }
 
@@ -313,6 +376,246 @@ class LedgerService:
         except ValueError:
             return NegativePolicy.BLOCK
 
+    # -- fiscal period gate (M-23 / C-20) ------------------------------------------------------
+    async def _explicit_fiscal_periods(self) -> list[dict[str, Any]]:
+        """Explicit finance calendar rows (the ledger's repo-default ``AUTO-*`` months excluded)."""
+        return await self._all(
+            "SELECT id, period_key, start_date, end_date, status FROM platform.fiscal_period "
+            "WHERE tenant_id = :tenant_id AND period_key NOT LIKE 'AUTO-%' ORDER BY start_date, end_date, id"
+        )
+
+    @staticmethod
+    def _period_covers(period: Mapping[str, Any], day: date) -> bool:
+        start, end = period["start_date"], period["end_date"]
+        start = start if isinstance(start, date) else _as_date(start)
+        end = end if isinstance(end, date) else _as_date(end)
+        return start <= day <= end
+
+    @staticmethod
+    def _period_block_error(period: Mapping[str, Any], day: date) -> Any:
+        status = str(period["status"])
+        code = {"CLOSED": "FISCAL_PERIOD_CLOSED", "LOCKED": "FISCAL_PERIOD_LOCKED"}.get(
+            status, "FISCAL_PERIOD_NOT_OPEN"
+        )
+        return ledger_error(
+            f"fiscal period {period['period_key']} is {status}; posting on {day.isoformat()} is blocked",
+            code=code,
+            http_status=409,
+        )
+
+    async def _post_to_open_period_when_closed(self) -> bool:
+        """Tenant flag (default false): closed-period corrections shift to the earliest open period."""
+        row = await self._one(
+            "SELECT value FROM platform.tenant_setting WHERE tenant_id = :tenant_id AND namespace = 'inventory' "
+            "AND key IN ('inventory.post_to_open_period_when_closed', 'post_to_open_period_when_closed') "
+            "ORDER BY key LIMIT 1"
+        )
+        if row is None:
+            return False
+        value = row["value"]
+        if isinstance(value, bool):
+            return value
+        return str(value).strip('"').lower() in {"1", "true", "yes", "on"}
+
+    async def _default_monthly_period(self, day: date) -> dict[str, Any]:
+        """Repo-default calendar for a tenant with no explicit finance calendar: monthly OPEN period.
+
+        The platform layer exposes no fiscal-calendar provisioning for new tenants, while C-20 requires
+        every posted row to carry a real ``fiscal_period_id``. When a tenant has no explicit (non
+        ``AUTO-``) period rows, the ledger materialises ``AUTO-YYYY-MM`` covering the transaction month
+        (OPEN). Explicit finance periods always take precedence and ignore these rows; see
+        phase3/fiscal-c02b.md (deliberate repo extension, not NetSuite parity).
+        """
+        period_key = f"AUTO-{day:%Y-%m}"
+        row = await self._one(
+            "SELECT id, period_key, start_date, end_date, status FROM platform.fiscal_period "
+            "WHERE tenant_id = :tenant_id AND period_key = :key",
+            key=period_key,
+        )
+        if row is None:
+            start = day.replace(day=1)
+            end = date(day.year, day.month, monthrange(day.year, day.month)[1])
+            await self._exec(
+                "INSERT INTO platform.fiscal_period (id, tenant_id, period_key, start_date, end_date, status) "
+                "VALUES (:id, :tenant_id, :key, :start, :end, 'OPEN') "
+                "ON CONFLICT (tenant_id, period_key) DO NOTHING",
+                id=uuid.uuid4(),
+                key=period_key,
+                start=start,
+                end=end,
+            )
+            row = await self._one(
+                "SELECT id, period_key, start_date, end_date, status FROM platform.fiscal_period "
+                "WHERE tenant_id = :tenant_id AND period_key = :key",
+                key=period_key,
+            )
+        if row is None:  # pragma: no cover - defensive
+            raise ledger_error(
+                "default fiscal period could not be materialised",
+                code="FISCAL_PERIOD_NOT_FOUND",
+                http_status=409,
+            )
+        return row
+
+    async def _backdate_flag(self, requested: date) -> tuple[bool, date | None]:
+        latest = await self._scalar(
+            "SELECT max(transaction_date) FROM inventory_ledger.inventory_transaction WHERE tenant_id = :tenant_id"
+        )
+        if latest is None:
+            return False, None
+        latest_date = latest if isinstance(latest, date) else _as_date(latest)
+        if requested < latest_date:
+            return True, requested
+        return False, None
+
+    async def _resolve_fiscal_period(
+        self, requested: date, *, reversal_of: Mapping[str, Any] | None = None
+    ) -> dict[str, Any]:
+        """M-23 / C-20: resolve the effective date + fiscal period for a posting (or reversal).
+
+        * Explicit finance calendar (non-``AUTO-`` rows) wins: the date must fall in exactly one
+          period; ``OPEN`` posts, ``CLOSED`` is rejected unless tenant flag
+          ``inventory.post_to_open_period_when_closed`` is set, ``LOCKED`` is always rejected, and a
+          date not covered by any period is ``FISCAL_PERIOD_NOT_FOUND``.
+        * Closed-period correction (flag on): the **earliest OPEN explicit period after** the requested
+          date wins; ``transaction_date`` is shifted to that period's ``start_date``,
+          ``backdated_original_date`` keeps the requested date and ``period_shifted=True``.
+        * No explicit calendar for the tenant: the repo-default monthly OPEN period
+          ``AUTO-YYYY-MM`` is materialised so every posted row has a real ``fiscal_period_id``.
+        * An OPEN posting dated before the tenant's latest existing ledger transaction date is marked
+          ``is_backdated=True`` with ``backdated_original_date=requested``.
+        * Reversal (R-06): original ``transaction_date`` when its period is OPEN (not marked
+          backdated); otherwise the earliest OPEN period after it with ``backdated_original_date``
+          preserved and ``period_shifted=True``; no open period -> rejected.
+        """
+        if reversal_of is not None:
+            raw_original = reversal_of["transaction_date"]
+            original = raw_original if isinstance(raw_original, date) else _as_date(raw_original)
+            explicit = await self._explicit_fiscal_periods()
+            covering = [period for period in explicit if self._period_covers(period, original)]
+            if len(covering) > 1:
+                raise ledger_error(
+                    f"multiple fiscal periods cover {original.isoformat()}: "
+                    + ", ".join(str(period["period_key"]) for period in covering),
+                    code="FISCAL_PERIOD_AMBIGUOUS",
+                    http_status=409,
+                )
+            if covering and str(covering[0]["status"]) == "OPEN":
+                return {
+                    "fiscal_period_id": covering[0]["id"],
+                    "transaction_date": original,
+                    "is_backdated": False,
+                    "backdated_original_date": None,
+                    "period_shifted": False,
+                }
+            if not covering:
+                # Original was posted under the repo-default monthly calendar: that AUTO period is OPEN.
+                auto = await self._one(
+                    "SELECT id, status FROM platform.fiscal_period WHERE tenant_id = :tenant_id AND period_key = :key",
+                    key=f"AUTO-{original:%Y-%m}",
+                )
+                if auto is not None and str(auto["status"]) == "OPEN":
+                    return {
+                        "fiscal_period_id": auto["id"],
+                        "transaction_date": original,
+                        "is_backdated": False,
+                        "backdated_original_date": None,
+                        "period_shifted": False,
+                    }
+                if not explicit:
+                    # Legacy row posted before the fiscal gate, for a tenant with no explicit finance
+                    # calendar: materialise the repo-default month for the original date and treat it
+                    # as OPEN (nothing finance-configured applies to it).
+                    auto = await self._default_monthly_period(original)
+                    return {
+                        "fiscal_period_id": auto["id"],
+                        "transaction_date": original,
+                        "is_backdated": False,
+                        "backdated_original_date": None,
+                        "period_shifted": False,
+                    }
+            candidates = [
+                period for period in explicit
+                if str(period["status"]) == "OPEN" and period["start_date"] > original
+            ]
+            if not candidates:
+                raise ledger_error(
+                    f"cannot reverse a transaction dated {original.isoformat()}: its fiscal period is "
+                    "not OPEN and no later OPEN fiscal period exists",
+                    code="FISCAL_PERIOD_CLOSED",
+                    http_status=409,
+                )
+            target = min(candidates, key=lambda period: (period["start_date"], str(period["period_key"])))
+            return {
+                "fiscal_period_id": target["id"],
+                "transaction_date": target["start_date"],
+                "is_backdated": True,
+                "backdated_original_date": original,
+                "period_shifted": True,
+            }
+        explicit = await self._explicit_fiscal_periods()
+        covering = [period for period in explicit if self._period_covers(period, requested)]
+        if explicit:
+            if not covering:
+                raise ledger_error(
+                    f"no fiscal period covers {requested.isoformat()}; configure the finance calendar "
+                    "or post into an OPEN period",
+                    code="FISCAL_PERIOD_NOT_FOUND",
+                    http_status=409,
+                )
+            if len(covering) > 1:
+                raise ledger_error(
+                    f"multiple fiscal periods cover {requested.isoformat()}: "
+                    + ", ".join(str(period["period_key"]) for period in covering),
+                    code="FISCAL_PERIOD_AMBIGUOUS",
+                    http_status=409,
+                )
+            period = covering[0]
+            status = str(period["status"])
+            if status == "OPEN":
+                backdated, original_date = await self._backdate_flag(requested)
+                return {
+                    "fiscal_period_id": period["id"],
+                    "transaction_date": requested,
+                    "is_backdated": backdated,
+                    "backdated_original_date": original_date,
+                    "period_shifted": False,
+                }
+            if status == "LOCKED":
+                raise self._period_block_error(period, requested)
+            if not await self._post_to_open_period_when_closed():
+                raise self._period_block_error(period, requested)
+            candidates = [
+                candidate for candidate in explicit
+                if str(candidate["status"]) == "OPEN" and candidate["start_date"] > requested
+            ]
+            if not candidates:
+                raise ledger_error(
+                    f"fiscal period {period['period_key']} is CLOSED and no later OPEN fiscal period "
+                    f"exists for a {requested.isoformat()} correction",
+                    code="FISCAL_PERIOD_CLOSED",
+                    http_status=409,
+                )
+            target = min(candidates, key=lambda candidate: (candidate["start_date"], str(candidate["period_key"])))
+            return {
+                "fiscal_period_id": target["id"],
+                "transaction_date": target["start_date"],
+                "is_backdated": True,
+                "backdated_original_date": requested,
+                "period_shifted": True,
+            }
+        auto = await self._default_monthly_period(requested)
+        if str(auto["status"]) != "OPEN":
+            raise self._period_block_error(auto, requested)
+        backdated, original_date = await self._backdate_flag(requested)
+        return {
+            "fiscal_period_id": auto["id"],
+            "transaction_date": requested,
+            "is_backdated": backdated,
+            "backdated_original_date": original_date,
+            "period_shifted": False,
+        }
+
     @staticmethod
     def _balance_delta(movements: Iterable[Mapping[str, Any]]) -> dict[tuple, Decimal]:
         """Aggregate balance deltas at the physical dimension carried by each detail.
@@ -367,9 +670,100 @@ class LedgerService:
         )
         if existing is not None:
             return await self._result(existing)
+        # M-23 / C-20: resolve the reversal target early (the D-09 legacy pass-through rule and the
+        # fiscal period/backdate resolution below both need it). Raises 404 for an unknown target.
+        reversal_original: Mapping[str, Any] | None = None
+        if validated.get("reversal_of_transaction_id"):
+            reversal_original = await self._one(
+                "SELECT * FROM inventory_ledger.inventory_transaction WHERE tenant_id = :tenant_id AND id = :id",
+                id=_as_uuid(validated["reversal_of_transaction_id"], field="reversal_of_transaction_id"),
+            )
+            if reversal_original is None:
+                raise TransactionNotFound("reversal target transaction not found")
+        # P4-5a: T-08 is the absolute worksheet posting type. Even a direct PostingPort /
+        # generic-route T-08 may not use lot/serial or numbered items, consigned/non-OWNED
+        # ownership, inactive items, or more than 1,000 lines. Reversals of existing T-08 rows
+        # stay allowed so an older (pre-hardening) worksheet can still be reversed.
+        if validated["posting_type"] == "T-08" and not validated.get("reversal_of_transaction_id"):
+            await assert_worksheet_movements_allowed(self.session, self.tenant_id, validated["movements"])
+        # D-09/P4-3: source-document provenance. Every new posting that carries a source_doc_type
+        # must name a registered, active code in platform.source_document_type; a source_doc_id
+        # requires a typed source (an untyped id cannot write a typed edge). The legacy free-text
+        # columns remain on the header for the compatibility window, and existing-row replays
+        # returned above stay readable even if a pre-0042 row carries an unregistered label.
+        # Compatibility exception: a *reversal* of an existing row inherits that row's source
+        # reference verbatim; when the inherited code is unregistered or retired it is passed
+        # through on the reversal header (no LEDGER_SOURCE edge, since an unregistered code may not
+        # be the from_type of a provenance edge) and the reversal still gets its LEDGER_REVERSAL
+        # edge. Arbitrary new postings with an unknown/inactive code remain rejected 422.
+        legacy_source_passthrough = False
+        raw_original_source_type = (
+            reversal_original.get("source_doc_type")
+            if reversal_original is not None and reversal_original.get("source_doc_type") is not None
+            else None
+        )
+        original_source_type = (
+            str(raw_original_source_type).strip() or None if raw_original_source_type is not None else None
+        )
+        inherited_source = bool(
+            reversal_original is not None
+            and original_source_type == validated["source_doc_type"]
+            and reversal_original.get("source_doc_id") == validated["source_doc_id"]
+        )
+        if validated["source_doc_id"] is not None and not validated["source_doc_type"]:
+            if inherited_source:
+                # Legacy row with an untyped source id: the reversal inherits it verbatim, writes
+                # only LEDGER_REVERSAL and does not fabricate a typed LEDGER_SOURCE edge.
+                legacy_source_passthrough = True
+            else:
+                raise ledger_error(
+                    "source_doc_id requires a registered source_doc_type",
+                    code="SOURCE_DOCUMENT_TYPE_REQUIRED",
+                    http_status=422,
+                )
+        if validated["source_doc_type"]:
+            try:
+                await require_source_document_type(self.session, validated["source_doc_type"])
+            except SourceDocumentTypeNotFound as exc:
+                if not inherited_source:
+                    raise ledger_error(
+                        str(exc), code="UNKNOWN_SOURCE_DOCUMENT_TYPE", http_status=422
+                    ) from exc
+                legacy_source_passthrough = True
+            except SourceDocumentTypeInactive as exc:
+                if not inherited_source:
+                    raise ledger_error(
+                        str(exc), code="SOURCE_DOCUMENT_TYPE_INACTIVE", http_status=422
+                    ) from exc
+                legacy_source_passthrough = True
+        # M-23 / C-20: resolve the fiscal period + backdate/period-shift flags BEFORE any valuation or
+        # insert. Raises (409 FISCAL_PERIOD_*) closed/locked/missing periods without touching anything.
+        fiscal = await self._resolve_fiscal_period(
+            validated["transaction_date"], reversal_of=reversal_original
+        )
+        validated["transaction_date"] = fiscal["transaction_date"]
+        validated["fiscal_period_id"] = fiscal["fiscal_period_id"]
+        validated["is_backdated"] = fiscal["is_backdated"]
+        validated["backdated_original_date"] = fiscal["backdated_original_date"]
+        validated["period_shifted"] = fiscal["period_shifted"]
         value_only = bool(validated.get("value_only"))
         policy = NegativePolicy.ALLOW if value_only else await self._negative_policy(validated["posting_type"])
         deltas: dict[tuple, Decimal] = {} if value_only else self._balance_delta(validated["movements"])
+        # FS-05 cost-object serialization: when costing is injected, every item referenced by the
+        # posting takes a transaction-scoped advisory lock BEFORE any balance-row FOR UPDATE and
+        # before valuation/persistence, in deterministic sorted order. The item-level key is a safe
+        # superset of the derived cost object (method/group/lot/serial/status/ownership/qty_class):
+        # it covers cross-balance-row layered races, group-average cross-location writes, first-receipt
+        # get_or_create_item_cost creation and value-only documents (record_value_document). Locks are
+        # held until commit/rollback. See app/modules/costing/locks.py.
+        if self.costing is not None:
+            from app.modules.costing.locks import acquire_cost_object_item_locks
+
+            await acquire_cost_object_item_locks(
+                self.session,
+                self.tenant_id,
+                (movement["item_id"] for movement in validated["movements"]),
+            )
         # Ordered row locks; BLOCK policy rejects a resulting negative ON_HAND position.
         for position in sorted(deltas, key=lambda item: tuple(str(part) for part in item)):
             item_id, location_id, status_id, ownership, qty_class, lot_id, serial_id = position
@@ -389,12 +783,14 @@ class LedgerService:
         sequence = await self._next_sequence()
         transaction_id = uuid.uuid4()
         posting_at = utc_now()
+        # Stable per-line ids for the whole posting (costing + insert use the same id).
+        for movement in validated["movements"]:
+            movement["_line_id"] = uuid.uuid4()
         # FS-05 valuation (steps 8/9/13): compute/persist costing BEFORE the append-only line insert and
         # write the final value columns in the insert itself (the append-only trigger forbids line UPDATE).
         if self.costing is not None and not value_only:
             for movement in validated["movements"]:
-                line_id = uuid.uuid4()
-                movement["_line_id"] = line_id
+                line_id = movement["_line_id"]
                 try:
                     costed = await self.costing.value_line(
                         item_id=movement["item_id"], location_id=movement["location_id"], qty=movement["qty_base"],
@@ -402,6 +798,13 @@ class LedgerService:
                         transaction_id=transaction_id, line_id=line_id, lot_id=movement["lot_id"],
                         serial_id=movement["serial_id"], unit_cost=movement["unit_cost"],
                         value_delta=movement["value_base"] if movement["value_base"] != 0 else None,
+                        # D-07/D-02: the costing adapter needs the quantity class to tell an IN_TRANSIT
+                        # transfer leg from an ON_HAND position (group-average in-transit policy).
+                        qty_class=movement["qty_class"],
+                        # M-23: the costing journal carries the posting's fiscal period.
+                        fiscal_period_id=validated["fiscal_period_id"],
+                        # F2/W1: a period-shifted posting carries its flag onto the cost journal.
+                        period_shifted=validated["period_shifted"],
                         reason=validated["memo"],
                     )
                 except Exception as exc:  # noqa: BLE001 - typed costing errors abort the posting
@@ -412,8 +815,25 @@ class LedgerService:
                     movement["value_txn"] = Decimal(str(value))
                     movement["unit_cost"] = Decimal(str(costed.get("unit_cost"))) if costed.get("unit_cost") is not None else movement["unit_cost"]
                     movement["cost_estimated"] = bool(costed.get("estimated", False))
+        # C-02b: allocate each line's final value_base across its detail rows so
+        # SUM(detail.value_base) == line.value_base exactly (rounding residual on the last detail).
+        for movement in validated["movements"]:
+            allocated_values = allocate_detail_values(
+                movement["value_base"], movement["qty_base"], movement["details"]
+            )
+            for detail, allocated_value in zip(movement["details"], allocated_values, strict=True):
+                detail["value_base"] = allocated_value
         total_qty = sum((movement["qty_base"] for movement in validated["movements"]), QTY_ZERO)
         total_value = sum((movement["value_base"] for movement in validated["movements"]), QTY_ZERO)
+        # FS-04 §5.10 / FS-05 §5.4: propagate the costing ``estimated`` flag to the ledger header
+        # (reporting V-01 and the transaction API read the header flag) and per line. Value-only
+        # postings never run the line valuation loop, so they stay false. The header flag is the OR
+        # of its lines: a reversal whose OUT leg consumes an estimated layer therefore has header
+        # ``cost_estimated=true`` (its inbound reversal leg stays false), while normal known-cost
+        # transfers, their reversals and value-only postings stay false.
+        cost_estimated = any(
+            bool(movement.get("cost_estimated", False)) for movement in validated["movements"]
+        )
         try:
             await self._exec(
                 """
@@ -421,10 +841,12 @@ class LedgerService:
                     (id, tenant_id, transaction_type, transaction_date, posting_at, ledger_sequence, source_doc_type,
                      source_doc_id, external_ref, reversal_of_transaction_id, reversal_reason, currency_code,
                      exchange_rate, total_qty_base, total_value_base, idempotency_key, import_batch_id, correlation_id,
-                     memo, created_at, updated_at, version)
+                     memo, fiscal_period_id, is_backdated, backdated_original_date, period_shifted, cost_estimated,
+                     created_at, updated_at, version)
                 VALUES (:id, :tenant_id, :type, :date, :posting_at, :sequence, :source_type, :source_id, :external,
                         :reversal_of, :reversal_reason, :currency, :exchange_rate, :total_qty, :total_value, :key,
-                        :import_batch, :correlation, :memo, now(), now(), 1)
+                        :import_batch, :correlation, :memo, :period, :backdated, :original_date, :shifted,
+                        :cost_estimated, now(), now(), 1)
                 """,
                 id=transaction_id, type=validated["posting_type"], date=validated["transaction_date"], posting_at=posting_at,
                 sequence=sequence, source_type=validated["source_doc_type"], source_id=validated["source_doc_id"],
@@ -432,6 +854,9 @@ class LedgerService:
                 reversal_reason=validated["reversal_reason"], currency=validated["currency_code"],
                 exchange_rate=validated["exchange_rate"], total_qty=total_qty, total_value=total_value, key=str(key),
                 import_batch=validated["import_batch_id"], correlation=validated["correlation_id"], memo=validated["memo"],
+                period=validated["fiscal_period_id"], backdated=validated["is_backdated"],
+                original_date=validated["backdated_original_date"], shifted=validated["period_shifted"],
+                cost_estimated=cost_estimated,
             )
         except IntegrityError as exc:
             # Concurrent same-key insert: replay the winner.
@@ -454,7 +879,7 @@ class LedgerService:
                 VALUES (:id, :tenant_id, :txn, :line, :item, :location, :status, :ownership, :qty_class, :lot, :serial,
                         :uom, :qty_uom, :factor, :qty_base, :value_base, :value_txn, :unit_cost, :movement_type,
                         :direction, :reason, :source_ref, :class_ref, :department_ref, :subsidiary_ref, :cost_object,
-                        false, :date, now(), now(), 1)
+                        :cost_estimated, :date, now(), now(), 1)
                 """,
                 id=line_id, txn=transaction_id, line=line["line_number"], item=line["item_id"], location=line["location_id"],
                 status=line["inventory_status_id"], ownership=line["ownership"], qty_class=line["qty_class"], lot=line["lot_id"],
@@ -462,7 +887,8 @@ class LedgerService:
                 qty_base=line["qty_base"], value_base=line["value_base"], value_txn=line["value_txn"], unit_cost=line["unit_cost"],
                 movement_type=line["movement_type"], direction=line["movement_direction"], reason=line["reason_code_id"],
                 source_ref=line["source_line_ref"], class_ref=line["class_ref"], department_ref=line["department_ref"],
-                subsidiary_ref=line["subsidiary_ref"], cost_object=line["cost_object_id"], date=validated["transaction_date"],
+                subsidiary_ref=line["subsidiary_ref"], cost_object=line["cost_object_id"],
+                cost_estimated=bool(line.get("cost_estimated", False)), date=validated["transaction_date"],
             )
             for detail in line["details"]:
                 # Procurement's value-only calls may carry an empty physical
@@ -488,8 +914,41 @@ class LedgerService:
                     bin=detail["bin_id"], lot=detail["lot_id"], serial=detail["serial_id"], status=detail["inventory_status_id"],
                     ownership=detail["ownership"], qty=detail["qty_base"], value=detail["value_base"],
                 )
+        # D-09/P4-3: append the provenance edge(s) in the same posting transaction, after the
+        # header/lines exist: LEDGER_SOURCE (registered source document -> INVENTORY_TRANSACTION)
+        # for every posting with a source id, plus LEDGER_REVERSAL (original txn -> reversal) for
+        # reversals. Idempotent: replay returns above and ON CONFLICT DO NOTHING protects retries.
+        await record_ledger_provenance(
+            self.session,
+            tenant_id=self.tenant_id,
+            source_doc_type=None if legacy_source_passthrough else validated["source_doc_type"],
+            source_doc_id=None if legacy_source_passthrough else validated["source_doc_id"],
+            transaction_id=transaction_id,
+            total_qty_base=total_qty,
+            total_value_base=total_value,
+            reversal_of_transaction_id=validated["reversal_of_transaction_id"],
+        )
         if not value_only:
             await self._apply_balance_deltas(validated["movements"], sequence=sequence, posting_at=posting_at)
+        elif self.costing is not None:
+            # R-02: value-only documents (T-19/24/25/26/27/28) get their cost-journal effect through the
+            # same posting transaction. The adapter method is optional (absent = ledger runs without
+            # cost artefacts); costing errors are NOT swallowed — they abort the posting transaction.
+            recorder = getattr(self.costing, "record_value_document", None)
+            if recorder is not None:
+                try:
+                    await recorder(
+                        transaction_id=transaction_id,
+                        posting_type=validated["posting_type"],
+                        transaction_date=validated["transaction_date"],
+                        source_doc_type=validated["source_doc_type"],
+                        source_doc_id=validated["source_doc_id"],
+                        movements=validated["movements"],
+                    )
+                except Exception as exc:  # noqa: BLE001 - typed costing errors abort the posting
+                    raise ledger_error(
+                        f"costing valuation failed: {exc}", code="COSTING_ERROR", http_status=409
+                    ) from exc
         event_ids: list[str] = []
         payload = {
             "transaction_id": str(transaction_id), "ledger_sequence": sequence, "transaction_type": validated["posting_type"],
@@ -503,6 +962,16 @@ class LedgerService:
             "transaction_id": str(transaction_id),
             "ledger_sequence": sequence,
             "transaction_type": validated["posting_type"],
+            "fiscal_period_id": (
+                str(validated["fiscal_period_id"]) if validated["fiscal_period_id"] else None
+            ),
+            "is_backdated": bool(validated["is_backdated"]),
+            "backdated_original_date": (
+                validated["backdated_original_date"].isoformat()
+                if validated["backdated_original_date"] is not None
+                else None
+            ),
+            "period_shifted": bool(validated["period_shifted"]),
             "status": "POSTED",
             "posting_at": posting_at.isoformat(),
             "source_doc_type": validated["source_doc_type"],
@@ -517,8 +986,23 @@ class LedgerService:
     async def _apply_balance_deltas(self, movements: Sequence[Mapping[str, Any]], *, sequence: int, posting_at: datetime) -> None:
         bin_deltas: dict[tuple, Decimal] = {}
         lot_deltas: dict[tuple, tuple[Decimal, Decimal]] = {}
+        # W1: ``inventory_balance.value_base`` is owned by this writer: the detail-truth value of
+        # the physical units at each balance key (Σ detail.value_base, analogously to
+        # qty_on_hand = Σ detail.qty_base). Costing facts remain canonical (D-07); this is a
+        # derived position projection checked by C-10.
+        value_deltas: dict[tuple, Decimal] = {}
         for movement in movements:
             for detail in movement["details"]:
+                value_key = (
+                    movement["item_id"], movement["location_id"],
+                    detail.get("inventory_status_id") or movement["inventory_status_id"],
+                    detail.get("ownership") or movement["ownership"], movement["qty_class"],
+                    detail.get("lot_id") if detail.get("lot_id") is not None else movement.get("lot_id"),
+                    detail.get("serial_id") if detail.get("serial_id") is not None else movement.get("serial_id"),
+                )
+                value_deltas[value_key] = value_deltas.get(value_key, QTY_ZERO) + quantize(
+                    detail.get("value_base", QTY_ZERO)
+                )
                 if detail["bin_id"] is not None and movement["qty_class"] == "ON_HAND":
                     key = (
                         movement["item_id"], movement["location_id"], detail["bin_id"], detail["inventory_status_id"],
@@ -534,6 +1018,7 @@ class LedgerService:
                     lot_deltas[lot_key] = (on_hand + detail["qty_base"], committed)
         for key, delta in self._balance_delta(movements).items():
             item_id, location_id, status_id, ownership, qty_class, lot_id, serial_id = key
+            value_delta = value_deltas.get(key, QTY_ZERO)
             await self._exec(
                 """
                 INSERT INTO inventory_ledger.inventory_balance
@@ -541,15 +1026,17 @@ class LedgerService:
                      qty_on_hand, qty_committed, qty_on_order, qty_backordered, value_base, last_ledger_sequence,
                      last_posting_at, created_at, updated_at, version)
                 VALUES (:id, :tenant_id, :item, :location, :status, :ownership, :qty_class, :lot, :serial, :qty, 0, 0, 0,
-                        0, :sequence, :posting_at, now(), now(), 1)
+                        :value, :sequence, :posting_at, now(), now(), 1)
                 ON CONFLICT ON CONSTRAINT uq_inventory_balance_key
                 DO UPDATE SET qty_on_hand = inventory_ledger.inventory_balance.qty_on_hand + EXCLUDED.qty_on_hand,
+                              value_base = inventory_ledger.inventory_balance.value_base + EXCLUDED.value_base,
                               last_ledger_sequence = EXCLUDED.last_ledger_sequence,
                               last_posting_at = EXCLUDED.last_posting_at,
                               updated_at = now(), version = inventory_ledger.inventory_balance.version + 1
                 """,
                 id=uuid.uuid4(), item=item_id, location=location_id, status=status_id, ownership=ownership,
                 qty_class=qty_class, lot=lot_id, serial=serial_id, qty=delta, sequence=sequence, posting_at=posting_at,
+                value=value_delta,
             )
         for key, delta in bin_deltas.items():
             item_id, location_id, bin_id, status_id, ownership, lot_id, serial_id = key
@@ -572,9 +1059,9 @@ class LedgerService:
             await self._exec(
                 """
                 INSERT INTO inventory_ledger.inventory_balance_lot
-                    (id, tenant_id, item_id, location_id, lot_id, inventory_status_id, ownership, qty_on_hand, qty_committed,
+                    (id, tenant_id, item_id, location_id, lot_id, inventory_status_id, ownership, qty_on_hand,
                      created_at, updated_at, version)
-                VALUES (:id, :tenant_id, :item, :location, :lot, :status, :ownership, :qty, 0, now(), now(), 1)
+                VALUES (:id, :tenant_id, :item, :location, :lot, :status, :ownership, :qty, now(), now(), 1)
                 ON CONFLICT ON CONSTRAINT uq_inventory_balance_lot_key
                 DO UPDATE SET qty_on_hand = inventory_ledger.inventory_balance_lot.qty_on_hand + EXCLUDED.qty_on_hand,
                               updated_at = now(), version = inventory_ledger.inventory_balance_lot.version + 1
@@ -592,6 +1079,10 @@ class LedgerService:
             "transaction_id": str(header["id"]),
             "ledger_sequence": int(header["ledger_sequence"]),
             "transaction_type": str(header["transaction_type"]),
+            "fiscal_period_id": str(header["fiscal_period_id"]) if header.get("fiscal_period_id") else None,
+            "is_backdated": bool(header.get("is_backdated", False)),
+            "backdated_original_date": _jsonable(header.get("backdated_original_date")),
+            "period_shifted": bool(header.get("period_shifted", False)),
             "status": "POSTED",
             "posting_at": _jsonable(header["posting_at"]),
             "source_doc_type": header.get("source_doc_type"),
@@ -645,9 +1136,13 @@ class LedgerService:
                     for detail in line_details
                 ]
             movements.append(movement)
+        original_date = header["transaction_date"]
+        original_date = original_date if isinstance(original_date, date) else _as_date(original_date)
         command = {
             "posting_type": REVERSAL_TYPE.get(str(header["transaction_type"]), str(header["transaction_type"])),
-            "transaction_date": utc_now().date().isoformat(),
+            # R-06: post() resolves the reversal date/period from the original period (original date
+            # when its period is OPEN, else the earliest OPEN period with period_shifted=True).
+            "transaction_date": original_date.isoformat(),
             "source_doc_type": header.get("source_doc_type"),
             "source_doc_id": header.get("source_doc_id"),
             "reversal_of_transaction_id": txn_uuid,
@@ -723,33 +1218,53 @@ class LedgerService:
 
     async def balances(self, *, item_id: str | None = None, location_id: str | None = None, inventory_status_id: str | None = None,
                        ownership: str | None = None, qty_class: str | None = None, lot_id: str | None = None,
-                       serial_id: str | None = None, limit: int = 100) -> dict[str, Any]:
-        clauses = ["tenant_id = :tenant_id"]
-        params: dict[str, Any] = {"limit": max(1, min(int(limit), 500))}
+                       serial_id: str | None = None, limit: int = 100, cursor: str | None = None) -> dict[str, Any]:
+        clauses = ["b.tenant_id = :tenant_id"]
+        cap = clamp_limit(limit)
+        try:
+            offset = decode_offset_cursor(cursor)
+        except PaginationError as exc:
+            raise ValidationFailed(str(exc)) from exc
+        params: dict[str, Any] = {"limit": cap + 1, "offset": offset}
         for column, value in (("item_id", item_id), ("location_id", location_id), ("inventory_status_id", inventory_status_id),
                               ("lot_id", lot_id), ("serial_id", serial_id)):
             if value:
-                clauses.append(f"{column} = :{column}")
+                clauses.append(f"b.{column} = :{column}")
                 params[column] = _as_uuid(value, field=column)
         if ownership:
-            clauses.append("ownership = :ownership")
+            clauses.append("b.ownership = :ownership")
             params["ownership"] = ownership.upper()
         if qty_class:
-            clauses.append("qty_class = :qty_class")
+            clauses.append("b.qty_class = :qty_class")
             params["qty_class"] = qty_class.upper()
         rows = await self._all(
-            "SELECT * FROM inventory_ledger.inventory_balance WHERE " + " AND ".join(clauses) +
-            " ORDER BY item_id, location_id, inventory_status_id LIMIT :limit", **params,
+            "SELECT b.*, i.base_uom_id, ten.base_currency_code AS value_currency "
+            "FROM inventory_ledger.inventory_balance b "
+            "LEFT JOIN item_master.item i ON i.tenant_id = b.tenant_id AND i.id = b.item_id "
+            "LEFT JOIN platform.tenant ten ON ten.id = b.tenant_id "
+            "WHERE " + " AND ".join(clauses) +
+            " ORDER BY b.item_id, b.location_id, b.inventory_status_id, b.id LIMIT :limit OFFSET :offset", **params,
         )
-        items = [_jsonable(row) for row in rows]
-        return {"items": items, "next_cursor": None}
+        has_more = len(rows) > cap
+        items = [_jsonable(row) for row in rows[:cap]]
+        return {"items": items, "next_cursor": encode_offset_cursor(offset + cap) if has_more else None}
 
-    async def availability_summary(self, *, item_id: str, location_id: str, inventory_status_id: str | None = None) -> dict[str, Any]:
+    async def availability_summary(
+        self,
+        *,
+        item_id: str,
+        location_id: str,
+        inventory_status_id: str | None = None,
+        ownership: str | None = None,
+    ) -> dict[str, Any]:
         clauses = ["tenant_id = :tenant_id", "item_id = :item", "location_id = :location", "qty_class = 'ON_HAND'"]
         params: dict[str, Any] = {"item": _as_uuid(item_id, field="item_id"), "location": _as_uuid(location_id, field="location_id")}
         if inventory_status_id:
             clauses.append("inventory_status_id = :status")
             params["status"] = _as_uuid(inventory_status_id, field="inventory_status_id")
+        if ownership:
+            clauses.append("ownership = :ownership")
+            params["ownership"] = str(ownership).upper()
         rows = await self._all("SELECT qty_on_hand, qty_committed, qty_on_order, qty_backordered FROM inventory_ledger.inventory_balance WHERE " + " AND ".join(clauses), **params)
         on_hand = sum((Decimal(str(row["qty_on_hand"])) for row in rows), QTY_ZERO)
         committed = sum((Decimal(str(row["qty_committed"])) for row in rows), QTY_ZERO)
@@ -759,46 +1274,90 @@ class LedgerService:
             "SELECT coalesce(sum(qty_in_transit), 0) FROM inventory_ledger.inventory_in_transit WHERE tenant_id = :tenant_id AND item_id = :item AND to_location_id = :location",
             item=_as_uuid(item_id, field="item_id"), location=_as_uuid(location_id, field="location_id"),
         )
+        context = await self._one(
+            "SELECT i.base_uom_id, ten.base_currency_code AS value_currency "
+            "FROM item_master.item i LEFT JOIN platform.tenant ten ON ten.id = i.tenant_id "
+            "WHERE i.tenant_id = :tenant_id AND i.id = :item",
+            item=_as_uuid(item_id, field="item_id"),
+        ) or {}
         return {
             "item_id": str(item_id), "location_id": str(location_id),
+            "base_uom_id": context.get("base_uom_id"), "value_currency": context.get("value_currency"),
             "on_hand": _jsonable(on_hand), "committed": _jsonable(committed),
             "available": _jsonable(availability(on_hand, committed)), "on_order": _jsonable(on_order),
             "backordered": _jsonable(backordered), "in_transit": _jsonable(Decimal(str(in_transit or 0))),
         }
 
-    async def balance_by_bin(self, *, item_id: str | None = None, location_id: str | None = None, bin_id: str | None = None) -> dict[str, Any]:
-        clauses = ["tenant_id = :tenant_id"]
-        params: dict[str, Any] = {}
+    async def balance_by_bin(self, *, item_id: str | None = None, location_id: str | None = None, bin_id: str | None = None,
+                             limit: int = 100, cursor: str | None = None) -> dict[str, Any]:
+        clauses = ["b.tenant_id = :tenant_id"]
+        cap = clamp_limit(limit)
+        try:
+            offset = decode_offset_cursor(cursor)
+        except PaginationError as exc:
+            raise ValidationFailed(str(exc)) from exc
+        params: dict[str, Any] = {"limit": cap + 1, "offset": offset}
         for column, value in (("item_id", item_id), ("location_id", location_id), ("bin_id", bin_id)):
             if value:
-                clauses.append(f"{column} = :{column}")
+                clauses.append(f"b.{column} = :{column}")
                 params[column] = _as_uuid(value, field=column)
-        rows = await self._all("SELECT * FROM inventory_ledger.inventory_balance_bin WHERE " + " AND ".join(clauses) + " ORDER BY item_id, bin_id", **params)
-        return {"items": [_jsonable(row) for row in rows]}
+        rows = await self._all(
+            "SELECT b.*, i.base_uom_id, ten.base_currency_code AS value_currency "
+            "FROM inventory_ledger.inventory_balance_bin b "
+            "LEFT JOIN item_master.item i ON i.tenant_id = b.tenant_id AND i.id = b.item_id "
+            "LEFT JOIN platform.tenant ten ON ten.id = b.tenant_id "
+            "WHERE " + " AND ".join(clauses) + " ORDER BY b.item_id, b.bin_id, b.id LIMIT :limit OFFSET :offset", **params,
+        )
+        return {"items": [_jsonable(row) for row in rows[:cap]], "next_cursor": encode_offset_cursor(offset + cap) if len(rows) > cap else None}
 
-    async def balance_by_lot(self, *, item_id: str | None = None, location_id: str | None = None, lot_id: str | None = None) -> dict[str, Any]:
-        clauses = ["tenant_id = :tenant_id"]
-        params: dict[str, Any] = {}
+    async def balance_by_lot(self, *, item_id: str | None = None, location_id: str | None = None, lot_id: str | None = None,
+                             limit: int = 100, cursor: str | None = None) -> dict[str, Any]:
+        clauses = ["b.tenant_id = :tenant_id"]
+        cap = clamp_limit(limit)
+        try:
+            offset = decode_offset_cursor(cursor)
+        except PaginationError as exc:
+            raise ValidationFailed(str(exc)) from exc
+        params: dict[str, Any] = {"limit": cap + 1, "offset": offset}
         for column, value in (("item_id", item_id), ("location_id", location_id), ("lot_id", lot_id)):
             if value:
-                clauses.append(f"{column} = :{column}")
+                clauses.append(f"b.{column} = :{column}")
                 params[column] = _as_uuid(value, field=column)
-        rows = await self._all("SELECT * FROM inventory_ledger.inventory_balance_lot WHERE " + " AND ".join(clauses) + " ORDER BY item_id, lot_id", **params)
-        return {"items": [_jsonable(row) for row in rows]}
+        rows = await self._all(
+            "SELECT b.*, i.base_uom_id, ten.base_currency_code AS value_currency, lot.expiry_date AS expiry_date "
+            "FROM inventory_ledger.inventory_balance_lot b "
+            "LEFT JOIN item_master.item i ON i.tenant_id = b.tenant_id AND i.id = b.item_id "
+            "LEFT JOIN platform.tenant ten ON ten.id = b.tenant_id "
+            "LEFT JOIN traceability.lot lot ON lot.tenant_id = b.tenant_id AND lot.id = b.lot_id "
+            "WHERE " + " AND ".join(clauses) + " ORDER BY b.item_id, b.lot_id, b.id LIMIT :limit OFFSET :offset", **params,
+        )
+        return {"items": [_jsonable(row) for row in rows[:cap]], "next_cursor": encode_offset_cursor(offset + cap) if len(rows) > cap else None}
 
-    async def in_transit(self, *, item_id: str | None = None, to_location_id: str | None = None, status: str | None = None) -> dict[str, Any]:
-        clauses = ["tenant_id = :tenant_id"]
-        params: dict[str, Any] = {}
+    async def in_transit(self, *, item_id: str | None = None, to_location_id: str | None = None, status: str | None = None,
+                         limit: int = 100, cursor: str | None = None) -> dict[str, Any]:
+        clauses = ["it.tenant_id = :tenant_id"]
+        cap = clamp_limit(limit)
+        try:
+            offset = decode_offset_cursor(cursor)
+        except PaginationError as exc:
+            raise ValidationFailed(str(exc)) from exc
+        params: dict[str, Any] = {"limit": cap + 1, "offset": offset}
         if item_id:
-            clauses.append("item_id = :item")
+            clauses.append("it.item_id = :item")
             params["item"] = _as_uuid(item_id, field="item_id")
         if to_location_id:
-            clauses.append("to_location_id = :location")
+            clauses.append("it.to_location_id = :location")
             params["location"] = _as_uuid(to_location_id, field="to_location_id")
         if status:
-            clauses.append("status = :status")
+            clauses.append("it.status = :status")
             params["status"] = status.upper()
-        rows = await self._all("SELECT * FROM inventory_ledger.inventory_in_transit WHERE " + " AND ".join(clauses) + " ORDER BY created_at", **params)
-        return {"items": [_jsonable(row) for row in rows]}
+        rows = await self._all(
+            "SELECT it.*, i.base_uom_id, ten.base_currency_code AS value_currency "
+            "FROM inventory_ledger.inventory_in_transit it "
+            "LEFT JOIN item_master.item i ON i.tenant_id = it.tenant_id AND i.id = it.item_id "
+            "LEFT JOIN platform.tenant ten ON ten.id = it.tenant_id "
+            "WHERE " + " AND ".join(clauses) + " ORDER BY it.created_at, it.id LIMIT :limit OFFSET :offset", **params,
+        )
+        return {"items": [_jsonable(row) for row in rows[:cap]], "next_cursor": encode_offset_cursor(offset + cap) if len(rows) > cap else None}
 
     __all__ = ["LedgerService", "NegativePolicy", "POSTING_TYPES", "availability", "quantize", "validate_command", "utc_now"]

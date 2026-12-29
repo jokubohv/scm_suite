@@ -1,4 +1,4 @@
-"""FS-15 read-model contract: 21 views, catalogue, endpoints, scopes, events, jobs (no DB)."""
+"""FS-15 read-model contract: 23 views (18 plain + 5 materialized), catalogue, endpoints, scopes, events, jobs (no DB)."""
 
 from __future__ import annotations
 
@@ -14,9 +14,10 @@ PERMISSIONS = json.loads((ROOT / "design/permissions.json").read_text())
 CATALOGUE = {entry["scope"] for entry in PERMISSIONS["catalogue"]}
 
 
-def test_21_read_models_contract() -> None:
-    assert len(VIEWS) == 21
-    assert len(contract.VIEWS) == 21
+def test_23_read_models_contract() -> None:
+    assert len(VIEWS) == 23
+    assert len(contract.VIEWS) == 23
+    assert len([view for view in VIEWS if view.materialized]) == 5
     assert contract.CONTRACT == "reporting.readmodels" and contract.VERSION == "1.0.0"
 
 
@@ -50,6 +51,8 @@ def test_openapi_fragment_covers_all_endpoints() -> None:
     paths = fragment["paths"]
     assert "/api/v1/reports" in paths
     assert "/api/v1/reports/stock-ledger" in paths
+    assert "/api/v1/reports/stock-ledger-summary/export" in paths
     assert "/api/v1/inventory/balances/search" in paths
     assert "/api/v1/reports/{report}/export" in paths
-    assert len(paths) == 24
+    assert "/api/v1/reports/revenue" in paths and "/api/v1/reports/revenue-detail" in paths
+    assert len(paths) == 28

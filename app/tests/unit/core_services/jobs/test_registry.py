@@ -29,20 +29,20 @@ async def test_registry_covers_every_live_seeded_job_name(db_session) -> None:
     table = p.metadata.tables["platform.job_definition"]
     rows = (await db_session.execute(select(table.c.name).distinct())).scalars().all()
     live = set(rows)
-    assert len(live) == 57, f"unexpected seeded job count {len(live)}"
+    assert len(live) == 59, f"unexpected seeded job count {len(live)}"
     assert live == set(SEEDED_JOB_NAMES)
     assert live == set(JOB_SPECS)
-    assert len(JOB_HANDLERS) == 46
+    assert len(JOB_HANDLERS) == 49
     summary = coverage_summary()
     assert summary["covered"] is True
     assert summary["missing"] == [] and summary["unseeded_extra"] == []
-    assert summary["by_kind"] == {"sweep": 39, "command": 7, "noop": 11}
-    assert summary["implemented"] == 46 and summary["noop"] == 11
+    assert summary["by_kind"] == {"sweep": 42, "command": 7, "noop": 10}
+    assert summary["implemented"] == 49 and summary["noop"] == 10
 
 
 def test_specs_are_well_formed() -> None:
     names = [spec.name for spec in iter_specs()]
-    assert len(names) == len(set(names)) == 57
+    assert len(names) == len(set(names)) == 59
     for spec in JOB_SPECS.values():
         assert spec.name == spec.name.strip()
         assert isinstance(spec.description, str) and spec.description
@@ -76,8 +76,8 @@ def test_resolution_and_unknown_job_errors() -> None:
 def test_listing_and_implemented_filter() -> None:
     all_jobs = list_jobs()
     implemented = list_jobs(implemented_only=True)
-    assert len(all_jobs) == 57 and len(implemented) == 46
+    assert len(all_jobs) == 59 and len(implemented) == 49
     assert {row["name"] for row in implemented} == set(JOB_HANDLERS)
     assert all(row["implemented"] for row in implemented)
     noop = [row for row in all_jobs if row["kind"] == "noop"]
-    assert len(noop) == 11 and all(row["noop_reason"] for row in noop)
+    assert len(noop) == 10 and all(row["noop_reason"] for row in noop)

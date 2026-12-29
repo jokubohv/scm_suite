@@ -41,10 +41,20 @@ async def test_type_migration_creates_inventory_item_and_inactivates_source(item
     assert target.status_code == 200 and target.json()["item_type_code"] == "INVENTORY"
     source_after = await item_client.get(f"/api/v1/items/{source_id}", headers=tenant_ctx["headers"])
     assert source_after.json()["is_active"] is False
-    link = (await db_session.execute(text(
-        "SELECT count(*) FROM platform.document_link WHERE tenant_id = :tenant AND link_type = 'TYPE_MIGRATION' AND from_id = :source"
-    ), {"tenant": tenant_ctx["tenant_id"], "source": uuid.UUID(source_id)})).scalar_one()
-    assert int(link) == 1
+    link_rows = (
+        await db_session.execute(
+            text(
+                "SELECT link_type, from_type, from_id, to_type, to_id FROM platform.document_link "
+                "WHERE tenant_id = :tenant AND link_type = 'TYPE_MIGRATION' AND from_id = :source"
+            ),
+            {"tenant": tenant_ctx["tenant_id"], "source": uuid.UUID(source_id)},
+        )
+    ).mappings().all()
+    assert len(link_rows) == 1
+    # P4-3b: TYPE_MIGRATION is written through the shared helper (ITEM -> ITEM endpoints).
+    link = link_rows[0]
+    assert link["from_type"] == "ITEM" and link["to_type"] == "ITEM"
+    assert str(link["from_id"]) == source_id and str(link["to_id"]) == body["new_item_id"]
     retry = await item_client.post(
         f"/api/v1/items/{source_id}/convert-to-inventory",
         json={"item_number": f"CONV2-{uuid.uuid4().hex[:8].upper()}"},
@@ -52,6 +62,16 @@ async def test_type_migration_creates_inventory_item_and_inactivates_source(item
     )
     assert retry.status_code == 201, retry.text
     assert retry.json()["new_item_id"] == body["new_item_id"] and retry.json()["converted"] is True
+    retry_count = (
+        await db_session.execute(
+            text(
+                "SELECT count(*) FROM platform.document_link WHERE tenant_id = :tenant "
+                "AND link_type = 'TYPE_MIGRATION' AND from_id = :source"
+            ),
+            {"tenant": tenant_ctx["tenant_id"], "source": uuid.UUID(source_id)},
+        )
+    ).scalar_one()
+    assert int(retry_count) == 1  # replay returns the existing target; helper does not duplicate
 
 
 async def test_uom_deactivation_is_guarded_when_referenced(item_client, tenant_ctx) -> None:
@@ -160,7 +180,7 @@ async def test_planning_values_idempotent_replay(item_client, tenant_ctx, db_ses
     missing_key = await item_client.post(
         f"/api/v1/items/{item_id}/planning-values",
         json={"reorder_point": "7"},
-        headers=tenant_ctx["headers"],
+        headers={**tenant_ctx["headers"], "X-Test-Omit-Idempotency-Key": "1"},
     )
     assert missing_key.status_code == 400
 

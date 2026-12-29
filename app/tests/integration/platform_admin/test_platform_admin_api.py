@@ -186,8 +186,14 @@ async def test_create_validation_and_currency_rules(api_client: Any) -> None:
     )
     assert unknown_currency.status_code == 422
 
-    missing_key = await api_client.post("/api/v1/platform/tenants", json=_body(_code()))
-    assert missing_key.status_code == 422
+    missing_key = await api_client.post(
+        "/api/v1/platform/tenants", json=_body(_code()), headers={"X-Test-Omit-Idempotency-Key": "1"}
+    )
+    # Phase 1 hardening: a missing required Idempotency-Key is a stable 400 problem+json command
+    # error (IDEMPOTENCY_KEY_REQUIRED), not a generic body-validation 422.
+    assert missing_key.status_code == 400
+    assert missing_key.headers["content-type"].startswith("application/problem+json")
+    assert missing_key.json()["code"] == "IDEMPOTENCY_KEY_REQUIRED"
 
 
 # --------------------------------------------------------------------------- list / detail -----
@@ -238,6 +244,16 @@ async def test_detail_membership_count_and_404(api_client: Any, db_session: Any)
     assert body["tenant"]["id"] == created["tenant_id"]
     assert body["membership_count"] == 1
     assert body["settings_summary"]["negative_inventory_policy"] == "BLOCK"
+    # R-12 gap #10: top-level row version mirrors tenant.version and emits an ETag for If-Match.
+    assert body["version"] == body["tenant"]["version"]
+    assert detail.headers["etag"] == f'"{body["version"]}"'
+    patched = await api_client.patch(
+        f"/api/v1/platform/tenants/{created['tenant_id']}",
+        json={"name": "ETag Renamed Tenant"},
+        headers={"If-Match": detail.headers["etag"]},
+    )
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["tenant"]["version"] == body["version"] + 1
 
     missing = await api_client.get(f"/api/v1/platform/tenants/{uuid4()}")
     assert missing.status_code == 404

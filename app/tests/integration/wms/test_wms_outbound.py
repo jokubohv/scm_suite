@@ -46,7 +46,7 @@ async def _release_single_line_wave(
 async def test_wave_release_pick_completion_posts_fulfillment(
     client: Any, db_session: Any, seeded: dict[str, Any]
 ) -> None:
-    from app.tests.integration.wms.conftest import balance_on_hand, bin_on_hand
+    from app.tests.integration.wms.conftest import assert_ledger_source_edge, balance_on_hand, bin_on_hand
 
     wave, task = await _release_single_line_wave(client, db_session, seeded)
     assert task["status"] == "PENDING"
@@ -67,6 +67,15 @@ async def test_wave_release_pick_completion_posts_fulfillment(
     body = completed.json()
     assert body["status"] == "PICKED"
     assert body["posted_transaction_id"]
+    # P4-3b: pick completion posts T-13 sourced from WMS_PICK_TASK with a LEDGER_SOURCE edge.
+    await assert_ledger_source_edge(
+        db_session,
+        tenant_id=seeded["tenant_id"],
+        source_type="WMS_PICK_TASK",
+        source_id=task["id"],
+        transaction_id=body["posted_transaction_id"],
+        qty="3",
+    )
     assert await bin_on_hand(db_session, seeded["pick_bin"]) == "7.000000000000"
     assert await balance_on_hand(db_session, seeded["item_id"]) == "7.000000000000"
     wave_detail = (await client.get(f"/api/v1/waves/{wave['id']}")).json()
@@ -177,6 +186,44 @@ async def test_pack_and_shipment_lifecycle_with_manifest(
     assert any(row["id"] == manifest.json()["id"] for row in manifests["items"])
     detail = (await client.get("/api/v1/shipments")).json()
     assert any(row["id"] == shipment_id for row in detail["items"])
+
+
+async def test_manual_shipment_posts_fulfillment_with_ledger_source(
+    client: Any, db_session: Any, seeded: dict[str, Any]
+) -> None:
+    """P4-3b: manual shipment completion posts from WMS_SHIPMENT and writes LEDGER_SOURCE."""
+    from app.tests.integration.wms.conftest import assert_ledger_source_edge, seed_stock
+
+    await seed_stock(db_session, item_id=seeded["item_id"], bin_id=seeded["pick_bin"], qty="5")
+    shipment = await client.post(
+        "/api/v1/shipments",
+        json={
+            "location_id": seeded["location_id"],
+            "carrier_code": "UPS",
+            "is_manual_ship": True,
+            "lines": [
+                {"source_type": "SALES_ORDER", "source_ref": "SO-MANUAL-1", "item_id": seeded["item_id"], "qty": "2"}
+            ],
+        },
+        headers={"Idempotency-Key": uuid4().hex},
+    )
+    assert shipment.status_code == 201, shipment.text
+    shipment_id = shipment.json()["id"]
+    assert shipment.json()["is_manual_ship"] is True
+    ready = await client.post(f"/api/v1/shipments/{shipment_id}/ready", headers={"Idempotency-Key": uuid4().hex})
+    assert ready.status_code == 200, ready.text
+    shipped = await client.post(f"/api/v1/shipments/{shipment_id}/ship", headers={"Idempotency-Key": uuid4().hex})
+    assert shipped.status_code == 200, shipped.text
+    transaction_id = shipped.json()["posted_transaction_id"]
+    assert transaction_id
+    await assert_ledger_source_edge(
+        db_session,
+        tenant_id=seeded["tenant_id"],
+        source_type="WMS_SHIPMENT",
+        source_id=shipment_id,
+        transaction_id=transaction_id,
+        qty="2",
+    )
 
 
 async def test_wave_cancel_blocked_by_open_task_completion(

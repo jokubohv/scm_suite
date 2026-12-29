@@ -5346,6 +5346,15 @@
               ],
               "title": "If-Match"
             }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -15790,6 +15799,15 @@
                 }
               ],
               "title": "If-Match"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "title": "Idempotency-Key",
+              "type": "string"
             }
           }
         ],
@@ -27904,12 +27922,22 @@
               ],
               "title": "If-Match"
             }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
+                "additionalProperties": false,
                 "properties": {
                   "address": {
                     "anyOf": [
@@ -27933,17 +27961,6 @@
                       }
                     ],
                     "title": "Allow Commit From Non Available"
-                  },
-                  "code": {
-                    "anyOf": [
-                      {
-                        "type": "string"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
-                    "title": "Code"
                   },
                   "is_bins_enabled": {
                     "anyOf": [
@@ -27977,28 +27994,6 @@
                       }
                     ],
                     "title": "Is Statuses Enabled"
-                  },
-                  "is_unallocated": {
-                    "anyOf": [
-                      {
-                        "type": "boolean"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
-                    "title": "Is Unallocated"
-                  },
-                  "location_type": {
-                    "anyOf": [
-                      {
-                        "type": "string"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
-                    "title": "Location Type"
                   },
                   "name": {
                     "anyOf": [
@@ -46998,6 +46993,15 @@
                 }
               ],
               "title": "If-Match"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "title": "Idempotency-Key",
+              "type": "string"
             }
           }
         ],

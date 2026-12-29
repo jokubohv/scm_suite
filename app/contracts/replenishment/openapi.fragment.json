@@ -1850,16 +1850,6 @@
               "title": "Idempotency-Key",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "type": "string"
-            }
           }
         ],
         "requestBody": {
@@ -3680,6 +3670,7 @@
     },
     "/api/v1/allocation-runs/{id}": {
       "get": {
+        "deprecated": true,
         "operationId": "fs05_get_api_v1_allocation-runs_id",
         "parameters": [
           {
@@ -5472,6 +5463,7 @@
     },
     "/api/v1/allocation-runs/{id}/cancel": {
       "post": {
+        "deprecated": true,
         "operationId": "fs05_post_api_v1_allocation-runs_id_cancel",
         "parameters": [
           {
@@ -5489,16 +5481,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -7393,6 +7375,7 @@
     },
     "/api/v1/allocation-runs/{id}/exceptions": {
       "get": {
+        "deprecated": true,
         "operationId": "fs05_get_api_v1_allocation-runs_id_exceptions",
         "parameters": [
           {
@@ -9236,6 +9219,7 @@
     },
     "/api/v1/allocation-runs/{id}/results": {
       "get": {
+        "deprecated": true,
         "operationId": "fs05_get_api_v1_allocation-runs_id_results",
         "parameters": [
           {
@@ -12927,16 +12911,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -20559,16 +20533,6 @@
               "title": "Idempotency-Key",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "type": "string"
-            }
           }
         ],
         "requestBody": {
@@ -22564,6 +22528,7 @@
     },
     "/api/v1/allocation-strategies/{id}": {
       "patch": {
+        "deprecated": true,
         "operationId": "fs05_patch_api_v1_allocation-strategies_id",
         "parameters": [
           {
@@ -22580,9 +22545,24 @@
             "name": "Idempotency-Key",
             "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
             }
           }
         ],
@@ -22669,6 +22649,17 @@
                       }
                     ],
                     "title": "Priority"
+                  },
+                  "version": {
+                    "anyOf": [
+                      {
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Version"
                   }
                 },
                 "title": "StrategyUpdate",
@@ -24603,6 +24594,7 @@
     },
     "/api/v1/allocation-strategies/{id}/rules": {
       "get": {
+        "deprecated": true,
         "operationId": "fs05_get_api_v1_allocation-strategies_id_rules",
         "parameters": [
           {
@@ -26393,6 +26385,7 @@
         "x-skeleton": false
       },
       "put": {
+        "deprecated": true,
         "operationId": "fs05_put_api_v1_allocation-strategies_id_rules",
         "parameters": [
           {
@@ -26410,16 +26403,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -28242,9 +28225,24 @@
             "name": "Idempotency-Key",
             "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
             }
           }
         ],
@@ -28331,6 +28329,17 @@
                       }
                     ],
                     "title": "Priority"
+                  },
+                  "version": {
+                    "anyOf": [
+                      {
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Version"
                   }
                 },
                 "title": "StrategyUpdate",
@@ -32072,16 +32081,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -37582,16 +37581,6 @@
               "title": "Idempotency-Key",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "type": "string"
-            }
           }
         ],
         "requestBody": {
@@ -41078,16 +41067,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -46483,16 +46462,6 @@
               "title": "Idempotency-Key",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "type": "string"
-            }
           }
         ],
         "requestBody": {
@@ -48298,6 +48267,7 @@
     },
     "/api/v1/bills-of-distribution/{id}/levels": {
       "get": {
+        "deprecated": true,
         "operationId": "fs05_get_api_v1_bills-of-distribution_id_levels",
         "parameters": [
           {
@@ -50089,6 +50059,7 @@
         "x-skeleton": false
       },
       "put": {
+        "deprecated": true,
         "operationId": "fs05_put_api_v1_bills-of-distribution_id_levels",
         "parameters": [
           {
@@ -50106,16 +50077,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -53823,16 +53784,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -57785,16 +57736,6 @@
               "title": "Idempotency-Key",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "type": "string"
-            }
           }
         ],
         "requestBody": {
@@ -59871,6 +59812,7 @@
     },
     "/api/v1/demand-plans/{id}": {
       "get": {
+        "deprecated": true,
         "operationId": "fs05_get_api_v1_demand-plans_id",
         "parameters": [
           {
@@ -61906,6 +61848,7 @@
         "x-skeleton": false
       },
       "patch": {
+        "deprecated": true,
         "operationId": "fs05_patch_api_v1_demand-plans_id",
         "parameters": [
           {
@@ -61922,9 +61865,24 @@
             "name": "Idempotency-Key",
             "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
             }
           }
         ],
@@ -61991,6 +61949,17 @@
                       }
                     ],
                     "title": "Scope"
+                  },
+                  "version": {
+                    "anyOf": [
+                      {
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Version"
                   }
                 },
                 "title": "DemandPlanPatch",
@@ -64009,6 +63978,7 @@
     },
     "/api/v1/demand-plans/{id}/approve": {
       "post": {
+        "deprecated": true,
         "operationId": "fs05_post_api_v1_demand-plans_id_approve",
         "parameters": [
           {
@@ -64026,16 +63996,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -66103,6 +66063,7 @@
     },
     "/api/v1/demand-plans/{id}/archive": {
       "post": {
+        "deprecated": true,
         "operationId": "fs05_post_api_v1_demand-plans_id_archive",
         "parameters": [
           {
@@ -66120,16 +66081,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -68253,6 +68204,7 @@
     },
     "/api/v1/demand-plans/{id}/calculate": {
       "post": {
+        "deprecated": true,
         "operationId": "fs05_post_api_v1_demand-plans_id_calculate",
         "parameters": [
           {
@@ -68270,16 +68222,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -70403,6 +70345,7 @@
     },
     "/api/v1/demand-plans/{id}/lines": {
       "get": {
+        "deprecated": true,
         "operationId": "fs05_get_api_v1_demand-plans_id_lines",
         "parameters": [
           {
@@ -72257,6 +72200,7 @@
     },
     "/api/v1/demand-plans/{id}/lines/{line_id}": {
       "patch": {
+        "deprecated": true,
         "operationId": "fs05_patch_api_v1_demand-plans_id_lines_line_id",
         "parameters": [
           {
@@ -72282,9 +72226,24 @@
             "name": "Idempotency-Key",
             "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
             }
           }
         ],
@@ -72308,6 +72267,17 @@
                       }
                     ],
                     "title": "Reason"
+                  },
+                  "version": {
+                    "anyOf": [
+                      {
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Version"
                   }
                 },
                 "required": [
@@ -76146,9 +76116,24 @@
             "name": "Idempotency-Key",
             "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
             }
           }
         ],
@@ -76215,6 +76200,17 @@
                       }
                     ],
                     "title": "Scope"
+                  },
+                  "version": {
+                    "anyOf": [
+                      {
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Version"
                   }
                 },
                 "title": "DemandPlanPatch",
@@ -78250,16 +78246,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -80344,16 +80330,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -82494,16 +82470,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -86506,9 +86472,24 @@
             "name": "Idempotency-Key",
             "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
             }
           }
         ],
@@ -86532,6 +86513,17 @@
                       }
                     ],
                     "title": "Reason"
+                  },
+                  "version": {
+                    "anyOf": [
+                      {
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Version"
                   }
                 },
                 "required": [
@@ -90091,16 +90083,6 @@
               "title": "Idempotency-Key",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "type": "string"
-            }
           }
         ],
         "requestBody": {
@@ -91869,16 +91851,6 @@
               "title": "Idempotency-Key",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "type": "string"
-            }
           }
         ],
         "requestBody": {
@@ -93519,6 +93491,7 @@
     },
     "/api/v1/distribution-categories/{id}/members": {
       "put": {
+        "deprecated": true,
         "operationId": "fs05_put_api_v1_distribution-categories_id_members",
         "parameters": [
           {
@@ -93536,16 +93509,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -96995,16 +96958,6 @@
               "title": "Idempotency-Key",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "type": "string"
-            }
           }
         ],
         "requestBody": {
@@ -98830,6 +98783,7 @@
     },
     "/api/v1/drp/networks/{id}": {
       "get": {
+        "deprecated": true,
         "operationId": "fs05_get_api_v1_drp_networks_id",
         "parameters": [
           {
@@ -100585,6 +100539,7 @@
         "x-skeleton": false
       },
       "patch": {
+        "deprecated": true,
         "operationId": "fs05_patch_api_v1_drp_networks_id",
         "parameters": [
           {
@@ -100601,9 +100556,24 @@
             "name": "Idempotency-Key",
             "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
             }
           }
         ],
@@ -100668,6 +100638,17 @@
                       }
                     ],
                     "title": "Status"
+                  },
+                  "version": {
+                    "anyOf": [
+                      {
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Version"
                   }
                 },
                 "title": "DrpNetworkPatch",
@@ -102422,6 +102403,7 @@
     },
     "/api/v1/drp/networks/{id}/members": {
       "get": {
+        "deprecated": true,
         "operationId": "fs05_get_api_v1_drp_networks_id_members",
         "parameters": [
           {
@@ -104224,6 +104206,7 @@
         "x-skeleton": false
       },
       "put": {
+        "deprecated": true,
         "operationId": "fs05_put_api_v1_drp_networks_id_members",
         "parameters": [
           {
@@ -104241,16 +104224,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -107840,9 +107813,24 @@
             "name": "Idempotency-Key",
             "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
             }
           }
         ],
@@ -107907,6 +107895,17 @@
                       }
                     ],
                     "title": "Status"
+                  },
+                  "version": {
+                    "anyOf": [
+                      {
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Version"
                   }
                 },
                 "title": "DrpNetworkPatch",
@@ -111480,16 +111479,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -115182,6 +115171,7 @@
     },
     "/api/v1/planning-action-messages/{id}/acknowledge": {
       "post": {
+        "deprecated": true,
         "operationId": "fs05_post_api_v1_planning-action-messages_id_acknowledge",
         "parameters": [
           {
@@ -115199,16 +115189,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -117095,6 +117075,7 @@
     },
     "/api/v1/planning-action-messages/{id}/ignore": {
       "post": {
+        "deprecated": true,
         "operationId": "fs05_post_api_v1_planning-action-messages_id_ignore",
         "parameters": [
           {
@@ -117112,16 +117093,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -119008,6 +118979,7 @@
     },
     "/api/v1/planning-action-messages/{id}/resolve": {
       "post": {
+        "deprecated": true,
         "operationId": "fs05_post_api_v1_planning-action-messages_id_resolve",
         "parameters": [
           {
@@ -119025,16 +118997,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -120940,16 +120902,6 @@
               "title": "Idempotency-Key",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "type": "string"
-            }
           }
         ],
         "requestBody": {
@@ -122853,16 +122805,6 @@
               "title": "Idempotency-Key",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "type": "string"
-            }
           }
         ],
         "requestBody": {
@@ -124764,16 +124706,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -128669,16 +128601,6 @@
               "title": "Idempotency-Key",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "type": "string"
-            }
           }
         ],
         "requestBody": {
@@ -130711,6 +130633,7 @@
     },
     "/api/v1/planning-rules/{id}": {
       "patch": {
+        "deprecated": true,
         "operationId": "fs05_patch_api_v1_planning-rules_id",
         "parameters": [
           {
@@ -130727,9 +130650,24 @@
             "name": "Idempotency-Key",
             "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
             }
           }
         ],
@@ -130852,6 +130790,17 @@
                       }
                     ],
                     "title": "Time Fence Days"
+                  },
+                  "version": {
+                    "anyOf": [
+                      {
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Version"
                   }
                 },
                 "title": "PlanningRulePatch",
@@ -132792,6 +132741,7 @@
     },
     "/api/v1/planning-rules/{id}/scopes": {
       "get": {
+        "deprecated": true,
         "operationId": "fs05_get_api_v1_planning-rules_id_scopes",
         "parameters": [
           {
@@ -134560,6 +134510,7 @@
         "x-skeleton": false
       },
       "put": {
+        "deprecated": true,
         "operationId": "fs05_put_api_v1_planning-rules_id_scopes",
         "parameters": [
           {
@@ -134577,16 +134528,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -136422,9 +136363,24 @@
             "name": "Idempotency-Key",
             "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
             }
           }
         ],
@@ -136547,6 +136503,17 @@
                       }
                     ],
                     "title": "Time Fence Days"
+                  },
+                  "version": {
+                    "anyOf": [
+                      {
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Version"
                   }
                 },
                 "title": "PlanningRulePatch",
@@ -140274,16 +140241,6 @@
               "title": "Idempotency-Key",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "type": "string"
-            }
           }
         ],
         "requestBody": {
@@ -142130,6 +142087,17 @@
                       },
                       "title": "Policy Versions",
                       "type": "object"
+                    },
+                    "version": {
+                      "anyOf": [
+                        {
+                          "type": "integer"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "title": "Version"
                     }
                   },
                   "title": "PlanningPreferencesOut",
@@ -143734,12 +143702,18 @@
           },
           {
             "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
+            "name": "If-Match",
+            "required": false,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "type": "string"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
             }
           }
         ],
@@ -143753,6 +143727,17 @@
                     "additionalProperties": true,
                     "title": "Settings",
                     "type": "object"
+                  },
+                  "version": {
+                    "anyOf": [
+                      {
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Version"
                   }
                 },
                 "title": "PreferencesUpdate",
@@ -143790,6 +143775,17 @@
                       },
                       "title": "Policy Versions",
                       "type": "object"
+                    },
+                    "version": {
+                      "anyOf": [
+                        {
+                          "type": "integer"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "title": "Version"
                     }
                   },
                   "title": "PlanningPreferencesOut",
@@ -151810,16 +151806,6 @@
               "title": "Idempotency-Key",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "type": "string"
-            }
           }
         ],
         "requestBody": {
@@ -155954,16 +155940,6 @@
               "title": "Idempotency-Key",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "type": "string"
-            }
           }
         ],
         "requestBody": {
@@ -159531,6 +159507,7 @@
     },
     "/api/v1/replenishment-calculations/{id}": {
       "get": {
+        "deprecated": true,
         "operationId": "fs05_get_api_v1_replenishment-calculations_id",
         "parameters": [
           {
@@ -161574,6 +161551,7 @@
     },
     "/api/v1/replenishment-calculations/{id}/apply": {
       "post": {
+        "deprecated": true,
         "operationId": "fs05_post_api_v1_replenishment-calculations_id_apply",
         "parameters": [
           {
@@ -161591,16 +161569,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -163259,6 +163227,7 @@
     },
     "/api/v1/replenishment-calculations/{id}/lines": {
       "get": {
+        "deprecated": true,
         "operationId": "fs05_get_api_v1_replenishment-calculations_id_lines",
         "parameters": [
           {
@@ -170992,16 +170961,6 @@
               "title": "Idempotency-Key",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "type": "string"
-            }
           }
         ],
         "requestBody": {
@@ -173334,6 +173293,7 @@
     },
     "/api/v1/supply-plans/{id}": {
       "get": {
+        "deprecated": true,
         "operationId": "fs05_get_api_v1_supply-plans_id",
         "parameters": [
           {
@@ -175620,6 +175580,7 @@
     },
     "/api/v1/supply-plans/{id}/approve": {
       "post": {
+        "deprecated": true,
         "operationId": "fs05_post_api_v1_supply-plans_id_approve",
         "parameters": [
           {
@@ -175637,16 +175598,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -177963,6 +177914,7 @@
     },
     "/api/v1/supply-plans/{id}/cancel": {
       "post": {
+        "deprecated": true,
         "operationId": "fs05_post_api_v1_supply-plans_id_cancel",
         "parameters": [
           {
@@ -177980,16 +177932,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -180362,6 +180304,7 @@
     },
     "/api/v1/supply-plans/{id}/create-orders": {
       "post": {
+        "deprecated": true,
         "operationId": "fs05_post_api_v1_supply-plans_id_create-orders",
         "parameters": [
           {
@@ -180379,16 +180322,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -182104,6 +182037,7 @@
     },
     "/api/v1/supply-plans/{id}/lines": {
       "get": {
+        "deprecated": true,
         "operationId": "fs05_get_api_v1_supply-plans_id_lines",
         "parameters": [
           {
@@ -183989,6 +183923,7 @@
     },
     "/api/v1/supply-plans/{id}/run": {
       "post": {
+        "deprecated": true,
         "operationId": "fs05_post_api_v1_supply-plans_id_run",
         "parameters": [
           {
@@ -184006,16 +183941,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -186388,6 +186313,7 @@
     },
     "/api/v1/supply-plans/{id}/suggestions": {
       "get": {
+        "deprecated": true,
         "operationId": "fs05_get_api_v1_supply-plans_id_suggestions",
         "parameters": [
           {
@@ -188303,6 +188229,7 @@
     },
     "/api/v1/supply-plans/{id}/suggestions/{suggestion_id}/dismiss": {
       "post": {
+        "deprecated": true,
         "operationId": "fs05_post_api_v1_supply-plans_id_suggestions_suggestion_id_dismiss",
         "parameters": [
           {
@@ -188329,16 +188256,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -192578,16 +192495,6 @@
               "title": "Idempotency-Key",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "type": "string"
-            }
           }
         ],
         "requestBody": {
@@ -194919,16 +194826,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -197318,16 +197215,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -200945,16 +200832,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -205270,16 +205147,6 @@
               "title": "Idempotency-Key",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "type": "string"
-            }
           }
         ],
         "requestBody": {
@@ -209035,16 +208902,6 @@
               "title": "Idempotency-Key",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "type": "string"
-            }
           }
         ],
         "requestBody": {
@@ -210862,8 +210719,7 @@
             "name": "Idempotency-Key",
             "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -212470,9 +212326,24 @@
             "name": "Idempotency-Key",
             "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
             }
           }
         ],
@@ -212539,6 +212410,17 @@
                       }
                     ],
                     "title": "Scope Type"
+                  },
+                  "version": {
+                    "anyOf": [
+                      {
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Version"
                   }
                 },
                 "title": "TimeFencePatch",
@@ -214293,6 +214175,7 @@
     },
     "/api/v1/time-fences/{id}": {
       "delete": {
+        "deprecated": true,
         "operationId": "fs05_delete_api_v1_time-fences_id",
         "parameters": [
           {
@@ -214309,8 +214192,7 @@
             "name": "Idempotency-Key",
             "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -215901,6 +215783,7 @@
         "x-skeleton": false
       },
       "patch": {
+        "deprecated": true,
         "operationId": "fs05_patch_api_v1_time-fences_id",
         "parameters": [
           {
@@ -215917,9 +215800,24 @@
             "name": "Idempotency-Key",
             "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
             }
           }
         ],
@@ -215986,6 +215884,17 @@
                       }
                     ],
                     "title": "Scope Type"
+                  },
+                  "version": {
+                    "anyOf": [
+                      {
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Version"
                   }
                 },
                 "title": "TimeFencePatch",

@@ -15,7 +15,7 @@ from datetime import UTC, date, datetime
 from typing import Annotated, Any
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
-from fastapi import APIRouter, Depends, Header, Request
+from fastapi import APIRouter, Depends, Header, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, update
 
@@ -25,7 +25,10 @@ from app.api.routers.platform.boundary import (
     DemandDoublesIn,
     ExchangeRatesIn,
     OutboxReplayIn,
+    RevenueTransactionsIn,
     _http_error,
+    _reporting_http_error,
+    _run_idempotent,
     get_adapter,
 )
 from app.api.routing import SCMAPIRoute
@@ -40,6 +43,8 @@ from app.core.repositories.boundary import (
     replay_outbox,
     upsert_exchange_rates,
 )
+from app.modules.reporting.revenue import apply_revenue_feed
+from app.modules.reporting.service import ReportingError
 
 router = APIRouter(responses=PROBLEM_RESPONSES, tags=["platform-internal"], route_class=SCMAPIRoute)
 
@@ -56,6 +61,7 @@ ROUTE_SCOPES: dict[tuple[str, str], str] = {
     ("PUT", "/internal/finance/exchange-rates"): PLATFORM_FINANCE_SYNC,
     ("PUT", "/internal/finance/fiscal-periods"): PLATFORM_FINANCE_SYNC,
     ("PUT", "/internal/order-boundary/demand-doubles"): PLATFORM_INTERNAL,
+    ("PUT", "/internal/order-boundary/revenue-transactions"): PLATFORM_INTERNAL,
 }
 
 
@@ -163,6 +169,53 @@ async def demand_doubles(body: DemandDoublesIn, db: DbDep, principal: PrincipalD
                  "changed_count": len(rows), "occurred_at": datetime.now(UTC).isoformat()},
     )
     return {"loaded": len(rows), "fixture_version": body.fixture_version}
+
+
+@router.put(
+    "/internal/order-boundary/revenue-transactions", response_model=PlatformObject,
+    dependencies=[Depends(require_scope(PLATFORM_INTERNAL))],
+)
+async def revenue_transactions(
+    body: RevenueTransactionsIn,
+    db: DbDep,
+    principal: PrincipalDep,
+    response: Response,
+    _: InternalService,
+    idempotency_key: IdempotencyKey,
+) -> dict[str, Any]:
+    """Canonical un-prefixed alias of the external revenue feed (same semantics as the /api/v1 route)."""
+    endpoint_id = "internal:order-boundary:revenue-transactions:canonical"
+    path = "/internal/order-boundary/revenue-transactions"
+    store, replay = await _run_idempotent(
+        db=db,
+        principal=principal,
+        endpoint_id=endpoint_id,
+        key=idempotency_key,
+        method="PUT",
+        path=path,
+        payload=body.model_dump(mode="json", exclude_none=True),
+        response=response,
+    )
+    if replay is not None:
+        return replay
+    try:
+        result = await apply_revenue_feed(
+            db,
+            tenant_id=principal.tenant_id,
+            rows=[row.model_dump() for row in body.rows],
+            replace=body.replace,
+        )
+    except ReportingError as exc:
+        raise _reporting_http_error(exc) from exc
+    await store.complete(
+        tenant_id=principal.tenant_id,
+        endpoint_id=endpoint_id,
+        key=idempotency_key,
+        response_status=200,
+        response_body=result,
+        resource_id=None,
+    )
+    return result
 
 
 __all__ = ["ROUTE_SCOPES", "router"]

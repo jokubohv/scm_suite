@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import Any
 
 import pytest
+from sqlalchemy import text
 
 pytestmark = pytest.mark.integration
 
@@ -142,6 +144,37 @@ async def test_agreement_receipt_consume_bill_adjust_and_return(client, world, d
     )
     final_consigned = sum(float(row["qty_on_hand"]) for row in balances.json()["consigned"])
     assert final_consigned == 3.0  # 5 - 2 consumed - 1 returned + 1 adjusted = 3
+
+    # P4-3b: every consignment-transfer posting carries LEDGER_SOURCE from its
+    # CONSIGNMENT_TRANSFER transfer id to the posted transaction (abs header qty/amount).
+    consignment_edges = (
+        await db_session.execute(
+            text(
+                "SELECT l.from_type, l.from_id, l.to_type, l.to_id, l.qty, l.amount_base, "
+                "t.id AS transaction_id, t.transaction_type, t.source_doc_type, t.source_doc_id, "
+                "t.total_qty_base, t.total_value_base "
+                "FROM platform.document_link l "
+                "JOIN inventory_ledger.inventory_transaction t "
+                "  ON t.tenant_id = l.tenant_id AND t.id = l.to_id "
+                "WHERE l.tenant_id = :t AND l.link_type = 'LEDGER_SOURCE' "
+                "  AND l.from_type = 'CONSIGNMENT_TRANSFER' ORDER BY t.ledger_sequence"
+            ),
+            {"t": world["tenant_id"]},
+        )
+    ).mappings().all()
+    assert len(consignment_edges) >= 4, consignment_edges
+    assert {str(row["from_id"]) for row in consignment_edges} >= {
+        receipt_id,
+        adjust.json()["id"],
+        return_doc.json()["id"],
+    }
+    for edge in consignment_edges:
+        assert edge["to_type"] == "INVENTORY_TRANSACTION"
+        assert edge["source_doc_type"] == "CONSIGNMENT_TRANSFER"
+        assert str(edge["source_doc_id"]) == str(edge["from_id"])
+        assert str(edge["to_id"]) == str(edge["transaction_id"])
+        assert Decimal(str(edge["qty"])) == abs(Decimal(str(edge["total_qty_base"])))
+        assert Decimal(str(edge["amount_base"])) == abs(Decimal(str(edge["total_value_base"])))
 
     consumption = await client.get(
         "/api/v1/consignment-consumption", params={"agreement_id": agreement_id}, headers=world["headers"]

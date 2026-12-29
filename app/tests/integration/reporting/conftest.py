@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 from typing import Any
 from uuid import UUID
 
@@ -16,19 +17,21 @@ READ_SCOPES = frozenset({"reporting.read", "reporting.cost.view", "reporting.exp
 TENANT_ID = "00000000-0000-0000-0000-000000000000"
 
 
-@pytest.fixture()
-def reporting_principal() -> Principal:
-    return Principal(identity_id=str(UUID(int=1)), app_user_id=None, tenant_id=TENANT_ID,
-                     token_version=0, scopes=READ_SCOPES)
+def _principal(*, tenant_id: str, app_user_id: str | None = None,
+               scopes: frozenset[str] = READ_SCOPES) -> Principal:
+    return Principal(identity_id=str(UUID(int=1)), app_user_id=app_user_id, tenant_id=tenant_id,
+                     token_version=0, scopes=scopes)
 
 
-@pytest.fixture()
-async def reporting_client(db_session: Any, reporting_principal: Principal) -> AsyncIterator[Any]:
-    import httpx
+async def _reporting_ready(db_session: Any) -> bool:
     from sqlalchemy import text
 
-    if not await db_session.scalar(text("SELECT to_regclass('reporting.v_stock_ledger') IS NOT NULL")):
-        pytest.skip("reporting views not applied yet")
+    return bool(await db_session.scalar(text("SELECT to_regclass('reporting.v_stock_ledger') IS NOT NULL")))
+
+
+@asynccontextmanager
+async def _open_client(db_session: Any, principal: Principal) -> AsyncIterator[Any]:
+    import httpx
     from fastapi import FastAPI
 
     app = FastAPI()
@@ -39,6 +42,43 @@ async def reporting_client(db_session: Any, reporting_principal: Principal) -> A
         yield db_session
 
     app.dependency_overrides[get_db] = _get_db
-    app.dependency_overrides[get_current_principal] = lambda: reporting_principal
+    app.dependency_overrides[get_current_principal] = lambda: principal
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
         yield client
+
+
+@pytest.fixture()
+def reporting_principal() -> Principal:
+    return _principal(tenant_id=TENANT_ID)
+
+
+@pytest.fixture()
+async def reporting_client(db_session: Any, reporting_principal: Principal) -> AsyncIterator[Any]:
+    if not await _reporting_ready(db_session):
+        pytest.skip("reporting views not applied yet")
+    async with _open_client(db_session, reporting_principal) as client:
+        yield client
+
+
+@pytest.fixture()
+def reporting_client_for(db_session: Any) -> Callable[..., Any]:
+    """Factory for a reporting API client bound to an arbitrary principal/tenant/scope set.
+
+    Usage::
+
+        async with reporting_client_for(tenant_id=str(world["tenant_id"])) as client: ...
+
+    Lets the D-13 Stock Ledger / period-summary tests exercise their own seeded tenant and the
+    ``reporting.cost.view`` / data-scope checks without touching the fixed zero-tenant fixture.
+    """
+
+    @asynccontextmanager
+    async def _factory(*, tenant_id: str, app_user_id: str | None = None,
+                       scopes: frozenset[str] = READ_SCOPES) -> AsyncIterator[Any]:
+        if not await _reporting_ready(db_session):
+            pytest.skip("reporting views not applied yet")
+        principal = _principal(tenant_id=tenant_id, app_user_id=app_user_id, scopes=scopes)
+        async with _open_client(db_session, principal) as client:
+            yield client
+
+    return _factory

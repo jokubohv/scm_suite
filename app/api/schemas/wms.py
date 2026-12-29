@@ -1092,6 +1092,7 @@ class CartCreate(APIModel):
 class CartUpdate(APIModel):
     status: str | None = None
     assigned_user_id: UUID | None = None
+    version: int | None = None
 
 
 class DeviceSessionCreate(APIModel):

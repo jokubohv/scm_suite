@@ -23,7 +23,9 @@ def _apis() -> list[APIRoute]:
 
 def test_every_ledger_route_has_native_response_model() -> None:
     routes = _apis()
-    assert len(routes) == 74
+    # 74 ledger routes + the Phase 3 M-14 stage-link read (GET /transfer-orders/{id}/stage-links)
+    # + the worksheet approval/refresh routes (approve, reject, refresh).
+    assert len(routes) == 78
     missing = [f"{sorted(route.methods)} {route.path}" for route in routes if route.response_model is None]
     assert missing == []
     for route in routes:
@@ -41,7 +43,8 @@ def test_every_body_operation_uses_inventory_schema_models() -> None:
             if method not in {"POST", "PUT", "PATCH"} or route.body_field is None:
                 continue
             body_routes.append((method, route.path, route.body_field.field_info.annotation))
-    assert len(body_routes) == 34
+    # + worksheet approve (optional body) and reject (required body); refresh takes no body.
+    assert len(body_routes) == 36
     untyped = []
     for method, path, annotation in body_routes:
         candidates = getattr(annotation, "__args__", (annotation,))
@@ -76,7 +79,7 @@ def test_ledger_openapi_responses_are_component_refs_and_bodies_typed() -> None:
                 schema = ((operation["requestBody"].get("content") or {}).get("application/json") or {}).get("schema") or {}
                 if "$ref" not in schema and "anyOf" not in schema and not schema.get("properties"):
                     opaque_bodies.append((method, path, schema))
-    assert checked >= 74
+    assert checked >= 78
     assert opaque_bodies == []
 
 
@@ -86,8 +89,13 @@ def test_migrated_response_components_are_present() -> None:
         "TransactionOut",
         "TransactionPage",
         "WorksheetOut",
+        "WorksheetActionOut",
+        "WorksheetApproveRequest",
+        "WorksheetRejectRequest",
         "TransferOrderOut",
+        "TransferOrderStageLinkPage",
         "CommitmentOut",
+        "CommitmentAllocationOut",
         "AvailabilityOut",
         "DistributionOut",
         "ImportBatchOut",

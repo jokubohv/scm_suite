@@ -34,7 +34,6 @@ _USAGE = {
     "costing.cost_variance": "true",
     "costing.cogs_adjustment": "true",
     "costing.landed_cost": "true",
-    "costing.group_average_balance": "true",
     "costing.planned_standard_cost": "true",
     "costing.standard_cost": "true",
     "costing.cost_rollup_line": "true",

@@ -65,9 +65,17 @@ def test_fragment_is_implementation_backed_and_has_exactly_one_scope() -> None:
             assert operation["x-required-scopes"] == [ROUTE_SCOPES[key]]
             assert operation["operationId"] not in seen
             seen.add(operation["operationId"])
-            if method in {"post", "patch", "put", "delete"}:
+            # Every mutating command declares Idempotency-Key except POST /costs/reconcile, a
+            # read-only reconciliation/report command whose runtime handler takes no key.
+            if method in {"post", "patch", "put", "delete"} and (method.upper(), path) != (
+                "POST",
+                "/api/v1/costs/reconcile",
+            ):
                 names = {parameter["name"] for parameter in operation.get("parameters", [])}
                 assert "Idempotency-Key" in names
+            if (method.upper(), path) == ("POST", "/api/v1/costs/reconcile"):
+                names = {parameter["name"] for parameter in operation.get("parameters", [])}
+                assert "Idempotency-Key" not in names
 
 
 def test_every_router_operation_has_a_scope_and_is_in_the_fragment() -> None:

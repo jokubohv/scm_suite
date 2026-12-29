@@ -61,4 +61,4 @@ async def test_contract_facade_against_db(db_session: AsyncSession) -> None:
     data = await contract.query_view(db_session, tenant_id="00000000-0000-0000-0000-000000000000",
                                      app_user_id=None, view_name="v_stock_ledger", limit=1)
     assert "items" in data and "freshness" in data
-    assert len(contract.endpoint_paths()) == 23
+    assert len(contract.endpoint_paths()) == 27

@@ -96,7 +96,7 @@ def build_feature_table(manifest, coverage, fs_md) -> str:
             ]
         )
     total_topics = sum(int(r[6]) for r in rows)
-    rows.append(["**Total**", "16 feature sets", "10 waves", "—", "116 dependency edges", "21 contracts", f"**{total_topics}**", "287 tables / 21 views"])
+    rows.append(["**Total**", "16 feature sets", "10 waves", "—", "116 dependency edges", "21 contracts", f"**{total_topics}**", "288 tables / 21 views"])
     return md_table(
         ["FS", "Feature set", "Wave", "Size", "Depends on", "Provided contracts", "Source topics", "Tables"],
         rows,
@@ -172,7 +172,7 @@ def inject(blocks: dict[str, str]) -> bool:
         )
         if not pattern.search(text):
             raise SystemExit(f"marker block not found in PLAN.md: {name}")
-        new_text = pattern.sub(lambda m: m.group(1) + body + m.group(2), text)
+        new_text = pattern.sub(lambda m, body=body: m.group(1) + body + m.group(2), text)
         if new_text != text:
             changed = True
             text = new_text

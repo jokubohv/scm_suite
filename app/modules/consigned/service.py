@@ -32,6 +32,7 @@ from app.modules.consigned.errors import (
     ItemNotConsignable,
     NotFound,
     ProhibitedOperation,
+    StaleVersion,
     StockRemains,
     ValidationFailed,
 )
@@ -373,6 +374,8 @@ class ConsignedService:
         expected_version: int | None = None,
     ) -> dict[str, Any]:
         agreement = await self._require_row("consignment_agreement", agreement_id, "consignment agreement")
+        if expected_version is not None and int(agreement["version"]) != int(expected_version):
+            raise StaleVersion("agreement was modified; reload and retry")
         if agreement["status"] != "DRAFT":
             raise InvalidStateTransition("only DRAFT agreements can be edited")
         values = {key: data[key] for key in ("end_date", "payment_trigger", "currency_code", "terms") if key in data}
@@ -384,11 +387,20 @@ class ConsignedService:
             assignments = ", ".join(
                 f"{key} = CAST(:{key} AS jsonb)" if key == "terms" else f"{key} = :{key}" for key in values
             )
-            await self._exec(
-                f"UPDATE consigned.consignment_agreement SET {assignments}, updated_at = now(), version = version + 1 WHERE tenant_id = :tenant_id AND id = :id",
-                id=_as_uuid(agreement_id),
-                **values,
+            params: dict[str, Any] = {"id": _as_uuid(agreement_id), **values}
+            where = "tenant_id = :tenant_id AND id = :id"
+            if expected_version is not None:
+                where += " AND version = :expected_version"
+                params["expected_version"] = int(expected_version)
+            result = await self._exec(
+                f"UPDATE consigned.consignment_agreement SET {assignments}, updated_at = now(), "
+                f"version = version + 1 WHERE {where}",
+                **params,
             )
+            if result.rowcount != 1:
+                if expected_version is not None:
+                    raise StaleVersion("agreement was modified; reload and retry")
+                raise NotFound("consignment agreement not found")
         return await self.get_agreement(agreement_id)
 
     async def _transition_agreement(
@@ -585,7 +597,13 @@ class ConsignedService:
         }
 
     async def update_agreement_item(
-        self, agreement_id: Any, item_id: Any, data: Mapping[str, Any], *, actor_id: str | None = None
+        self,
+        agreement_id: Any,
+        item_id: Any,
+        data: Mapping[str, Any],
+        *,
+        actor_id: str | None = None,
+        expected_version: int | None = None,
     ) -> dict[str, Any]:
         row = await self._one(
             "SELECT * FROM consigned.consignment_agreement_item WHERE tenant_id = :tenant_id AND consignment_agreement_id = :agreement AND item_id = :item",
@@ -594,6 +612,8 @@ class ConsignedService:
         )
         if row is None:
             raise NotFound("agreement item not found")
+        if expected_version is not None and int(row["version"]) != int(expected_version):
+            raise StaleVersion("agreement item was modified; reload and retry")
         values = {key: data[key] for key in ("unit_cost", "min_qty", "max_qty", "is_active") if key in data}
         for key in ("unit_cost",):
             if key in values:
@@ -602,13 +622,21 @@ class ConsignedService:
             if key in values and values[key] is not None:
                 values[key] = qty(values[key])
         if values:
-            await self._exec(
+            params: dict[str, Any] = {"id": _as_uuid(row["id"]), **values}
+            where = "tenant_id = :tenant_id AND id = :id"
+            if expected_version is not None:
+                where += " AND version = :expected_version"
+                params["expected_version"] = int(expected_version)
+            result = await self._exec(
                 "UPDATE consigned.consignment_agreement_item SET "
                 + ", ".join(f"{key} = :{key}" for key in values)
-                + ", updated_at = now(), version = version + 1 WHERE tenant_id = :tenant_id AND id = :id",
-                id=_as_uuid(row["id"]),
-                **values,
+                + f", updated_at = now(), version = version + 1 WHERE {where}",
+                **params,
             )
+            if result.rowcount != 1:
+                if expected_version is not None:
+                    raise StaleVersion("agreement item was modified; reload and retry")
+                raise NotFound("agreement item not found")
         await self._audit(
             "consigned.agreement_item.updated", "consigned.consignment_agreement_item", row["id"], values, actor_id
         )
@@ -1421,6 +1449,62 @@ class ConsignedService:
         "reconcile_strict",
     )
 
+    SETTINGS_VERSION_KEY = "consigned.__config_version"
+
+    async def _settings_version(self) -> int:
+        row = await self._one(
+            "SELECT version FROM platform.tenant_setting WHERE tenant_id = :tenant_id "
+            "AND namespace = 'inventory' AND key = :setting_key",
+            setting_key=self.SETTINGS_VERSION_KEY,
+        )
+        return int(row["version"]) if row else 1
+
+    async def _bump_settings_version(self, expected_version: int | None) -> int:
+        """Atomically CAS/increment the aggregate settings version row (1 = implicit initial version)."""
+        if expected_version is not None:
+            expected = int(expected_version)
+            result = await self._exec(
+                "UPDATE platform.tenant_setting SET version = version + 1, updated_at = now() "
+                "WHERE tenant_id = :tenant_id AND namespace = 'inventory' AND key = :setting_key "
+                "AND version = :expected",
+                setting_key=self.SETTINGS_VERSION_KEY,
+                expected=expected,
+            )
+            if result.rowcount == 1:
+                return await self._settings_version()
+            if expected != 1:
+                raise StaleVersion("consignment settings were modified; reload and retry")
+            # Version 1 is the implicit pre-row version: materialise the version row at 2, but only
+            # when no concurrent writer created it first (else the precondition is stale).
+            try:
+                async with self.session.begin_nested():
+                    await self._exec(
+                        """
+                        INSERT INTO platform.tenant_setting
+                            (id, tenant_id, namespace, key, value, value_type, is_default, created_at, updated_at,
+                             version)
+                        VALUES (gen_random_uuid(), :tenant_id, 'inventory', :setting_key, 'null'::jsonb, 'string',
+                                false, now(), now(), 2)
+                        """,
+                        setting_key=self.SETTINGS_VERSION_KEY,
+                    )
+            except IntegrityError as exc:
+                raise StaleVersion("consignment settings were modified; reload and retry") from exc
+            return await self._settings_version()
+        else:
+            await self._exec(
+                """
+                INSERT INTO platform.tenant_setting
+                    (id, tenant_id, namespace, key, value, value_type, is_default, created_at, updated_at, version)
+                VALUES (gen_random_uuid(), :tenant_id, 'inventory', :setting_key, 'null'::jsonb, 'string', false,
+                        now(), now(), 2)
+                ON CONFLICT (tenant_id, namespace, key)
+                DO UPDATE SET version = platform.tenant_setting.version + 1, updated_at = now()
+                """,
+                setting_key=self.SETTINGS_VERSION_KEY,
+            )
+        return await self._settings_version()
+
     async def get_settings(self) -> dict[str, Any]:
         items = []
         for key in self.SETTING_KEYS:
@@ -1432,15 +1516,20 @@ class ConsignedService:
             if isinstance(value, str) and value.startswith('"') and value.endswith('"'):
                 value = value[1:-1]
             items.append({"key": key, "value": value})
-        return {"items": items}
+        return {"items": items, "version": await self._settings_version()}
 
-    async def patch_settings(self, data: Mapping[str, Any], *, actor_id: str | None = None) -> dict[str, Any]:
+    async def patch_settings(
+        self, data: Mapping[str, Any], *, actor_id: str | None = None, expected_version: int | None = None
+    ) -> dict[str, Any]:
         allowed = set(self.SETTING_KEYS)
         import json as _json
 
-        for key, value in data.items():
+        updates = {key: value for key, value in data.items() if key != "version"}
+        for key in updates:
             if key not in allowed:
                 raise ValidationFailed(f"unknown consignment setting {key!r}")
+        await self._bump_settings_version(expected_version)
+        for key, value in updates.items():
             value_type = (
                 "boolean" if isinstance(value, bool) else ("number" if isinstance(value, int | float) else "string")
             )
@@ -1464,7 +1553,7 @@ class ConsignedService:
                 value=raw,
                 value_type=value_type,
             )
-        await self._audit("consigned.settings.updated", "consigned.settings", self.tenant_id, dict(data), actor_id)
+        await self._audit("consigned.settings.updated", "consigned.settings", self.tenant_id, dict(updates), actor_id)
         return await self.get_settings()
 
     async def disable(self, *, actor_id: str | None = None) -> dict[str, Any]:

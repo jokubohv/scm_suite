@@ -564,6 +564,14 @@ item_receipt = mk(
         UniqueConstraint("tenant_id", "document_number", name="uq_item_receipt_number"),
         CheckConstraint(f"status IN {RECEIPT_STATUSES!r}", name="ck_item_receipt_status"),
         CheckConstraint(f"receipt_type IN {RECEIPT_TYPES!r}", name="ck_item_receipt_type"),
+        # One posted transaction per receipt header; unposted (NULL) receipts stay unconstrained (0034).
+        Index(
+            "uq_item_receipt_posted_txn",
+            "tenant_id",
+            "posted_transaction_id",
+            unique=True,
+            postgresql_where=text("posted_transaction_id IS NOT NULL"),
+        ),
         _fk("purchase_order_id", "procurement", "purchase_order", nullable=True),
         _fk("vendor_id", "procurement", "vendor"),
         _fk("location_id", "traceability", "location", nullable=True),
@@ -660,6 +668,14 @@ vendor_bill = mk(
         CheckConstraint(f"status IN {BILL_STATUSES!r}", name="ck_vendor_bill_status"),
         CheckConstraint("total >= 0", name="ck_vendor_bill_total"),
         CheckConstraint("amount_paid >= 0", name="ck_vendor_bill_paid"),
+        # One posted transaction per bill header; unposted (NULL) bills stay unconstrained (0034).
+        Index(
+            "uq_vendor_bill_posted_txn",
+            "tenant_id",
+            "posted_transaction_id",
+            unique=True,
+            postgresql_where=text("posted_transaction_id IS NOT NULL"),
+        ),
         _fk("vendor_id", "procurement", "vendor"),
         _fk("purchase_order_id", "procurement", "purchase_order", nullable=True),
         _fk("item_receipt_id", "procurement", "item_receipt", nullable=True),
@@ -709,12 +725,20 @@ vendor_bill_variance = mk(
         Column("variance_qty", QTY, nullable=False, server_default=text("0")),
         Column("account_ref", Text, nullable=True),
         Column("status", Text, nullable=False, server_default=text("'POSTED'")),
+        # One T-06 variance transaction per variance row (post_variance per row); partial unique (0034).
         Column("posted_transaction_id", UUID_T, nullable=True),
     ],
     extra=[
         CheckConstraint(f"variance_type IN {VARIANCE_TYPES!r}", name="ck_variance_type"),
         CheckConstraint("variance_amount <> 0", name="ck_variance_amount_nonzero"),
         CheckConstraint("status IN ('POSTED','OVERRIDDEN','WAIVED')", name="ck_variance_status"),
+        Index(
+            "uq_vendor_bill_variance_posted_txn",
+            "tenant_id",
+            "posted_transaction_id",
+            unique=True,
+            postgresql_where=text("posted_transaction_id IS NOT NULL"),
+        ),
         _fk("vendor_bill_line_id", "procurement", "vendor_bill_line"),
         _fk("purchase_order_line_id", "procurement", "purchase_order_line", nullable=True),
         _fk("item_receipt_line_id", "procurement", "item_receipt_line", nullable=True),
@@ -766,6 +790,14 @@ vendor_credit = mk(
         UniqueConstraint("tenant_id", "vendor_id", "vendor_credit_number", name="uq_vendor_credit_number"),
         CheckConstraint(f"status IN {CREDIT_STATUSES!r}", name="ck_vendor_credit_status"),
         CheckConstraint("total >= 0 AND remaining_amount >= 0", name="ck_vendor_credit_total"),
+        # One posted transaction per credit header; unposted (NULL) credits stay unconstrained (0034).
+        Index(
+            "uq_vendor_credit_posted_txn",
+            "tenant_id",
+            "posted_transaction_id",
+            unique=True,
+            postgresql_where=text("posted_transaction_id IS NOT NULL"),
+        ),
         _fk("vendor_id", "procurement", "vendor"),
         _fk("vendor_bill_id", "procurement", "vendor_bill", nullable=True),
     ],
@@ -813,6 +845,14 @@ vendor_return_authorization = mk(
     extra=[
         UniqueConstraint("tenant_id", "document_number", name="uq_vendor_return_number"),
         CheckConstraint(f"status IN {RETURN_STATUSES!r}", name="ck_vendor_return_status"),
+        # One posted transaction per return header; unposted (NULL) returns stay unconstrained (0034).
+        Index(
+            "uq_vendor_return_authorization_posted_txn",
+            "tenant_id",
+            "posted_transaction_id",
+            unique=True,
+            postgresql_where=text("posted_transaction_id IS NOT NULL"),
+        ),
         _fk("vendor_id", "procurement", "vendor"),
         _fk("purchase_order_id", "procurement", "purchase_order", nullable=True),
         _fk("vendor_credit_id", "procurement", "vendor_credit", nullable=True),
@@ -879,6 +919,14 @@ special_order_link = mk(
         CheckConstraint(f"link_type IN {LINK_TYPES!r}", name="ck_special_order_link_type"),
         CheckConstraint(f"status IN {LINK_STATUSES!r}", name="ck_special_order_link_status"),
         CheckConstraint("qty > 0", name="ck_special_order_link_qty"),
+        # One T-28 drop-ship transaction per fulfilled link; unfulfilled links have NULL (0034).
+        Index(
+            "uq_special_order_link_posted_txn",
+            "tenant_id",
+            "posted_transaction_id",
+            unique=True,
+            postgresql_where=text("posted_transaction_id IS NOT NULL"),
+        ),
         _fk("item_id", "item_master", "item"),
         _fk("purchase_order_id", "procurement", "purchase_order"),
         _fk("purchase_order_line_id", "procurement", "purchase_order_line"),

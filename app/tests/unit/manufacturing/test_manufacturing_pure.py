@@ -20,6 +20,7 @@ def test_work_order_state_machine_allows_documented_transitions() -> None:
         ("FIRM_PLANNED", "RELEASED"),
         ("RELEASED", "IN_PROCESS"),
         ("IN_PROCESS", "BUILT"),
+        ("IN_PROCESS", "CLOSED"),  # M-22: partial WIP close writes off residual via T-19
         ("BUILT", "CLOSED"),
         ("CLOSED", "RELEASED"),
     ):
@@ -71,6 +72,37 @@ def test_qty_and_serialize_helpers() -> None:
         {"id": __import__("uuid").uuid4(), "amount": __import__("decimal").Decimal("1.5"), "nested": {"x": 1}}
     )
     assert "__uuid__" not in str(payload) and isinstance(payload["id"], str) and payload["amount"] == "1.5"
+
+
+def test_wip_close_movement_is_value_only_qty_zero() -> None:
+    from app.modules.manufacturing.service import wip_close_movement
+
+    movement = wip_close_movement(
+        item_id="00000000-0000-0000-0000-000000000001",
+        location_id="00000000-0000-0000-0000-000000000002",
+        inventory_status_id="00000000-0000-0000-0000-000000000003",
+        residual="60",
+    )
+    assert movement["qty"] == "0"
+    assert movement["value_base"] == "60"
+    # value-only movement class accepted by the Phase 2 inventory_transaction_line non-zero check
+    assert movement["movement_type"] == "COST_ONLY"
+    # negative residual is passed through as a signed value with qty still zero
+    assert wip_close_movement(
+        item_id="i", location_id="l", inventory_status_id="s", residual="-12.5"
+    )["value_base"] == "-12.5"
+    assert wip_close_movement(
+        item_id="i", location_id="l", inventory_status_id="s", residual="0"
+    )["qty"] == "0"
+
+
+def test_commitment_outstanding_formula_d03() -> None:
+    from app.modules.manufacturing.service import commitment_outstanding
+
+    assert commitment_outstanding({"qty_committed": "20", "qty_fulfilled": "8", "released_qty": "12"}) == 0
+    assert commitment_outstanding({"qty_committed": "20", "qty_fulfilled": "4", "released_qty": "0"}) == 16
+    assert commitment_outstanding({"qty_committed": "20", "qty_fulfilled": "20", "released_qty": "0"}) == 0
+    assert commitment_outstanding({"qty_committed": "20"}) == 20
 
 
 def test_errors_map_to_problem_json() -> None:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from decimal import Decimal
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -250,7 +251,7 @@ async def seed_stock(
     }
     result = await PostingPort(session, TENANT_ID).post_receipt(
         transaction_date=__import__("datetime").date.today(),
-        source_doc_type="TEST_SEED",
+        source_doc_type="ITEM_RECEIPT",
         source_doc_id=uuid4(),
         movements=[movement],
         idempotency_key=f"seed-{uuid4().hex}",
@@ -325,3 +326,51 @@ async def client(wms_app: FastAPI) -> AsyncIterator[Any]:
     transport = httpx.ASGITransport(app=wms_app)
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as http_client:
         yield http_client
+
+
+async def assert_ledger_source_edge(
+    db_session: Any,
+    *,
+    tenant_id: Any,
+    source_type: str,
+    source_id: Any,
+    transaction_id: Any,
+    qty: Any | None = None,
+    amount: Any | None = None,
+) -> dict[str, Any]:
+    """P4-3b: assert exactly one ``LEDGER_SOURCE`` edge from a WMS source document to its txn."""
+    tenant_uuid = UUID(str(tenant_id))
+    rows = (
+        await db_session.execute(
+            text(
+                "SELECT link_type, from_type, from_id, to_type, to_id, qty, amount_base "
+                "FROM platform.document_link WHERE tenant_id = :t AND link_type = 'LEDGER_SOURCE' "
+                "AND from_type = :st AND from_id = :sid AND to_id = :tid"
+            ),
+            {
+                "t": tenant_uuid,
+                "st": source_type,
+                "sid": UUID(str(source_id)),
+                "tid": UUID(str(transaction_id)),
+            },
+        )
+    ).mappings().all()
+    assert len(rows) == 1, rows
+    edge = rows[0]
+    assert edge["to_type"] == "INVENTORY_TRANSACTION"
+    header = (
+        await db_session.execute(
+            text(
+                "SELECT total_qty_base, total_value_base FROM inventory_ledger.inventory_transaction "
+                "WHERE tenant_id = :t AND id = :id"
+            ),
+            {"t": tenant_uuid, "id": UUID(str(transaction_id))},
+        )
+    ).mappings().one()
+    assert Decimal(str(edge["qty"])) == abs(Decimal(str(header["total_qty_base"])))
+    assert Decimal(str(edge["amount_base"])) == abs(Decimal(str(header["total_value_base"])))
+    if qty is not None:
+        assert Decimal(str(edge["qty"])) == abs(Decimal(str(qty)))
+    if amount is not None:
+        assert Decimal(str(edge["amount_base"])) == abs(Decimal(str(amount)))
+    return dict(edge)

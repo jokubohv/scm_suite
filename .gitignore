@@ -21,3 +21,9 @@ node_modules/
 *.log
 !verification/evidence/**/*.log
 .tmp/
+
+# Next.js build/cache + browser-test artifacts
+web/.next/
+web/tsconfig.tsbuildinfo
+web/test-results/
+web/playwright-report/

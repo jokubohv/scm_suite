@@ -109,6 +109,30 @@ async def test_if_match_stale_version(app_client: Any) -> None:
     assert stale.json()["code"] == "PRECONDITION_FAILED"
 
 
+async def test_custom_field_get_emits_version_etag_and_if_match_round_trip(app_client: Any) -> None:
+    created = await app_client.post(PREFIX, json=_payload(field_code="etag_round_trip"))
+    assert created.status_code == 201, created.text
+    field_id = created.json()["id"]
+    fetched = await app_client.get(f"{PREFIX}/{field_id}")
+    assert fetched.status_code == 200, fetched.text
+    assert fetched.json()["version"] == 1
+    assert fetched.headers["etag"] == '"1"'
+
+    patched = await app_client.patch(
+        f"{PREFIX}/{field_id}", json={"label": "Updated label"}, headers={"If-Match": fetched.headers["etag"]}
+    )
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["version"] == 2
+    refreshed = await app_client.get(f"{PREFIX}/{field_id}")
+    assert refreshed.json()["version"] == 2 and refreshed.headers["etag"] == '"2"'
+
+    stale = await app_client.patch(
+        f"{PREFIX}/{field_id}", json={"label": "Stale label"}, headers={"If-Match": fetched.headers["etag"]}
+    )
+    assert stale.status_code == 412, stale.text
+    assert stale.json()["code"] == "PRECONDITION_FAILED"
+
+
 async def test_delete_guarded_when_values_exist(app_client: Any, db_session: Any) -> None:
     created = await app_client.post(PREFIX, json=_payload(field_code="with_values"))
     assert created.status_code == 201

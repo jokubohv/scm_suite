@@ -37,6 +37,10 @@ async def currency_key_client(db_session: Any, seeded: Any, monkeypatch: Any) ->
     await db_session.execute(text(f"GRANT SELECT, INSERT, UPDATE ON platform.currency TO {role}"))
     await db_session.execute(text(f"GRANT SELECT ON platform.tenant, platform.audit_event TO {role}"))
     await db_session.execute(text(f"GRANT INSERT ON platform.audit_event TO {role}"))
+    # R-11: mutating routes require the shared idempotency guard table.
+    await db_session.execute(
+        text(f"GRANT SELECT, INSERT, UPDATE, DELETE ON platform.idempotency_key TO {role}")
+    )
     hasher = ApiKeyHasher(derive_api_key_pepper(deps._settings().jwt_secret))
     keys = {}
     for name, tenant_id, scopes in (

@@ -31,7 +31,7 @@ async def _create_asn(client: Any, seeded: dict[str, Any], qty: str = "4") -> di
 async def test_inbound_receiving_and_putaway_posts_inventory(
     client: Any, db_session: Any, seeded: dict[str, Any]
 ) -> None:
-    from app.tests.integration.wms.conftest import bin_on_hand
+    from app.tests.integration.wms.conftest import assert_ledger_source_edge, bin_on_hand
 
     asn = await _create_asn(client, seeded)
     arrived = await client.post(f"/api/v1/inbound-shipments/{asn['id']}/arrive", headers={"Idempotency-Key": uuid4().hex})
@@ -80,6 +80,17 @@ async def test_inbound_receiving_and_putaway_posts_inventory(
     assert completed_task.status_code == 200, completed_task.text
     assert completed_task.json()["status"] == "COMPLETED"
     assert completed_task.json()["posted_transaction_id"]
+    # P4-3b: putaway bin transfer is a T-29 posting sourced from WMS_PUTAWAY_TASK with a
+    # LEDGER_SOURCE edge (balanced move: qty/amount 0 on the edge; signed lines hold the truth).
+    await assert_ledger_source_edge(
+        db_session,
+        tenant_id=seeded["tenant_id"],
+        source_type="WMS_PUTAWAY_TASK",
+        source_id=task["id"],
+        transaction_id=completed_task.json()["posted_transaction_id"],
+        qty="0",
+        amount="0",
+    )
     assert await bin_on_hand(db_session, seeded["receiving_bin"]) == "0.000000000000"
     assert await bin_on_hand(db_session, seeded["storage_bin"]) == "4.000000000000"
     detail = await client.get(f"/api/v1/putaway-tasks/{task['id']}")

@@ -1,7 +1,7 @@
 """Central resolver for seeded job names → handlers.
 
 The registry is the single source of truth used by the worker (`app/worker.py`), tests and any future
-scheduler wiring. Every name in ``platform.job_definition`` (migrations 0003–0030) resolves to either an
+scheduler wiring. Every name in ``platform.job_definition`` (migrations 0003–0043) resolves to either an
 implemented handler or a ``JobSpec`` marked as a documented idempotent no-op.
 """
 

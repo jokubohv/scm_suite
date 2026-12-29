@@ -178,8 +178,12 @@ async def test_internal_exchange_rate_upsert_idempotency_and_rejections(
     assert conflict.status_code == 409
     assert conflict.json()["code"] == "IDEMPOTENCY_KEY_REUSED"
 
-    missing_key = await api_client.put(INTERNAL_RATES, json={"rates": []})
-    assert missing_key.status_code == 422
+    missing_key = await api_client.put(
+        INTERNAL_RATES, json={"rates": []}, headers={"X-Test-Omit-Idempotency-Key": "1"}
+    )
+    assert missing_key.status_code == 400
+    assert missing_key.headers["content-type"].startswith("application/problem+json")
+    assert missing_key.json()["code"] == "IDEMPOTENCY_KEY_REQUIRED"
 
 
 async def test_internal_exchange_rate_upsert_updates_existing_natural_key(
@@ -202,5 +206,8 @@ async def test_internal_exchange_rate_upsert_updates_existing_natural_key(
     )
     assert str(row.scalar_one()) == "0.950000000000"
 
-    denied = await api_client.put(INTERNAL_RATES, json={"rates": []})
-    assert denied.status_code == 422
+    denied = await api_client.put(
+        INTERNAL_RATES, json={"rates": []}, headers={"X-Test-Omit-Idempotency-Key": "1"}
+    )
+    assert denied.status_code == 400
+    assert denied.json()["code"] == "IDEMPOTENCY_KEY_REQUIRED"

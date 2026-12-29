@@ -112,8 +112,12 @@ async def test_outbox_replay_dry_run_and_actual(api_client: Any, db_session: Any
     no_selector = await api_client.post(REPLAY, json={}, headers={"Idempotency-Key": uuid4().hex})
     assert no_selector.status_code == 422
 
-    missing_key = await api_client.post(REPLAY, json={"event_ids": [str(uuid4())]})
-    assert missing_key.status_code == 422
+    missing_key = await api_client.post(
+        REPLAY, json={"event_ids": [str(uuid4())]}, headers={"X-Test-Omit-Idempotency-Key": "1"}
+    )
+    assert missing_key.status_code == 400
+    assert missing_key.headers["content-type"].startswith("application/problem+json")
+    assert missing_key.json()["code"] == "IDEMPOTENCY_KEY_REQUIRED"
 
     malformed_ids = await api_client.post(
         REPLAY, json={"event_ids": ["not-a-uuid"]}, headers={"Idempotency-Key": uuid4().hex}
@@ -197,8 +201,11 @@ async def test_job_run_enqueue_dedupe_and_validation(api_client: Any, db_session
     assert second.json()["job_run_id"] == run_id
     assert second.json()["run"]["deduplicated"] is True
 
-    missing_key = await api_client.post(JOBS_RUN.format(name="ledger.reconcile_balances"), json={})
-    assert missing_key.status_code == 422
+    missing_key = await api_client.post(
+        JOBS_RUN.format(name="ledger.reconcile_balances"), json={}, headers={"X-Test-Omit-Idempotency-Key": "1"}
+    )
+    assert missing_key.status_code == 400
+    assert missing_key.json()["code"] == "IDEMPOTENCY_KEY_REQUIRED"
 
     disabled = await api_client.post(
         JOBS_RUN.format(name="disabled.job"), json={}, headers={"Idempotency-Key": uuid4().hex}

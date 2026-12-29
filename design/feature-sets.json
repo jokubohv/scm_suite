@@ -48,7 +48,18 @@
         "alembic:0001_platform_core",
         "alembic:0002_platform_security",
         "alembic:0003_platform_events",
-        "alembic:0032_currency_global_writes"
+        "alembic:0032_currency_global_writes",
+        "alembic:0033_posted_link_uniqueness",
+        "alembic:0034_posted_link_headers",
+        "alembic:0035_fields_fks_identity",
+        "alembic:0036_default_partitions",
+        "alembic:0037_transfer_stage_links",
+        "alembic:0038_import_batch_links",
+        "alembic:0039_serial_projection_writers",
+        "alembic:0040_phase3_closure",
+        "alembic:0041_group_average_consolidation",
+        "alembic:0042_source_document_registry",
+        "alembic:0043_partition_defaults"
       ],
       "flags": [
         "platform.core.enabled"
@@ -1490,7 +1501,8 @@
       "migrations": [
         "alembic:0029_reporting_views",
         "alembic:0030_rls_grants_verify",
-        "alembic:0031_count_post_txn_idx"
+        "alembic:0031_count_post_txn_idx",
+        "alembic:0044_reporting_completeness"
       ],
       "flags": [
         "reporting.readmodels.enabled"

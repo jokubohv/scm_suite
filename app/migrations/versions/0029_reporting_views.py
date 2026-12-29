@@ -17,7 +17,7 @@ import uuid
 
 from alembic import op
 
-from app.modules.reporting.views import VIEWS, ViewSpec
+from app.modules.reporting.historical_views import VIEWS, ViewSpec
 
 revision = "0029_reporting_views"
 down_revision = "0028_extensions"

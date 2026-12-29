@@ -254,6 +254,18 @@
                             "title": "Name",
                             "type": "string"
                           },
+                          "next_count_date": {
+                            "anyOf": [
+                              {
+                                "format": "date",
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "title": "Next Count Date"
+                          },
                           "next_run_date": {
                             "anyOf": [
                               {
@@ -1956,16 +1968,6 @@
               "title": "Idempotency-Key",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "type": "string"
-            }
           }
         ],
         "requestBody": {
@@ -2275,6 +2277,18 @@
                     "name": {
                       "title": "Name",
                       "type": "string"
+                    },
+                    "next_count_date": {
+                      "anyOf": [
+                        {
+                          "format": "date",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "title": "Next Count Date"
                     },
                     "next_run_date": {
                       "anyOf": [
@@ -3949,6 +3963,7 @@
     },
     "/api/v1/count-plans/{id}": {
       "get": {
+        "deprecated": true,
         "operationId": "fs05_get_api_v1_count-plans_id",
         "parameters": [
           {
@@ -4130,6 +4145,18 @@
                     "name": {
                       "title": "Name",
                       "type": "string"
+                    },
+                    "next_count_date": {
+                      "anyOf": [
+                        {
+                          "format": "date",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "title": "Next Count Date"
                     },
                     "next_run_date": {
                       "anyOf": [
@@ -5802,6 +5829,7 @@
         "x-skeleton": false
       },
       "patch": {
+        "deprecated": true,
         "operationId": "fs05_patch_api_v1_count-plans_id",
         "parameters": [
           {
@@ -5824,12 +5852,18 @@
           },
           {
             "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
+            "name": "If-Match",
+            "required": false,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "type": "string"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
             }
           }
         ],
@@ -5838,6 +5872,7 @@
             "application/json": {
               "schema": {
                 "additionalProperties": false,
+                "description": "Counts plan PATCH body: the contract fields plus an optional body version precondition.",
                 "properties": {
                   "approval_required": {
                     "anyOf": [
@@ -5996,9 +6031,20 @@
                       }
                     ],
                     "title": "Notes"
+                  },
+                  "version": {
+                    "anyOf": [
+                      {
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Version"
                   }
                 },
-                "title": "CountPlanUpdate",
+                "title": "CountPlanPatch",
                 "type": "object"
               }
             }
@@ -6174,6 +6220,18 @@
                     "name": {
                       "title": "Name",
                       "type": "string"
+                    },
+                    "next_count_date": {
+                      "anyOf": [
+                        {
+                          "format": "date",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "title": "Next Count Date"
                     },
                     "next_run_date": {
                       "anyOf": [
@@ -7848,6 +7906,7 @@
     },
     "/api/v1/count-plans/{id}/archive": {
       "post": {
+        "deprecated": true,
         "operationId": "fs05_post_api_v1_count-plans_id_archive",
         "parameters": [
           {
@@ -7865,16 +7924,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -8081,6 +8130,18 @@
                     "name": {
                       "title": "Name",
                       "type": "string"
+                    },
+                    "next_count_date": {
+                      "anyOf": [
+                        {
+                          "format": "date",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "title": "Next Count Date"
                     },
                     "next_run_date": {
                       "anyOf": [
@@ -9755,6 +9816,7 @@
     },
     "/api/v1/count-plans/{id}/generate": {
       "post": {
+        "deprecated": true,
         "operationId": "fs05_post_api_v1_count-plans_id_generate",
         "parameters": [
           {
@@ -9772,16 +9834,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -11487,6 +11539,7 @@
     },
     "/api/v1/count-plans/{id}/pause": {
       "post": {
+        "deprecated": true,
         "operationId": "fs05_post_api_v1_count-plans_id_pause",
         "parameters": [
           {
@@ -11504,16 +11557,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -11720,6 +11763,18 @@
                     "name": {
                       "title": "Name",
                       "type": "string"
+                    },
+                    "next_count_date": {
+                      "anyOf": [
+                        {
+                          "format": "date",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "title": "Next Count Date"
                     },
                     "next_run_date": {
                       "anyOf": [
@@ -13394,6 +13449,7 @@
     },
     "/api/v1/count-plans/{id}/resume": {
       "post": {
+        "deprecated": true,
         "operationId": "fs05_post_api_v1_count-plans_id_resume",
         "parameters": [
           {
@@ -13411,16 +13467,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -13627,6 +13673,18 @@
                     "name": {
                       "title": "Name",
                       "type": "string"
+                    },
+                    "next_count_date": {
+                      "anyOf": [
+                        {
+                          "format": "date",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "title": "Next Count Date"
                     },
                     "next_run_date": {
                       "anyOf": [
@@ -15483,6 +15541,18 @@
                       "title": "Name",
                       "type": "string"
                     },
+                    "next_count_date": {
+                      "anyOf": [
+                        {
+                          "format": "date",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "title": "Next Count Date"
+                    },
                     "next_run_date": {
                       "anyOf": [
                         {
@@ -17176,12 +17246,18 @@
           },
           {
             "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
+            "name": "If-Match",
+            "required": false,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "type": "string"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
             }
           }
         ],
@@ -17190,6 +17266,7 @@
             "application/json": {
               "schema": {
                 "additionalProperties": false,
+                "description": "Counts plan PATCH body: the contract fields plus an optional body version precondition.",
                 "properties": {
                   "approval_required": {
                     "anyOf": [
@@ -17348,9 +17425,20 @@
                       }
                     ],
                     "title": "Notes"
+                  },
+                  "version": {
+                    "anyOf": [
+                      {
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Version"
                   }
                 },
-                "title": "CountPlanUpdate",
+                "title": "CountPlanPatch",
                 "type": "object"
               }
             }
@@ -17526,6 +17614,18 @@
                     "name": {
                       "title": "Name",
                       "type": "string"
+                    },
+                    "next_count_date": {
+                      "anyOf": [
+                        {
+                          "format": "date",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "title": "Next Count Date"
                     },
                     "next_run_date": {
                       "anyOf": [
@@ -19219,16 +19319,6 @@
               "title": "Idempotency-Key",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "type": "string"
-            }
           }
         ],
         "requestBody": {
@@ -19433,6 +19523,18 @@
                     "name": {
                       "title": "Name",
                       "type": "string"
+                    },
+                    "next_count_date": {
+                      "anyOf": [
+                        {
+                          "format": "date",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "title": "Next Count Date"
                     },
                     "next_run_date": {
                       "anyOf": [
@@ -21124,16 +21226,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -22858,16 +22950,6 @@
               "title": "Idempotency-Key",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "type": "string"
-            }
           }
         ],
         "requestBody": {
@@ -23072,6 +23154,18 @@
                     "name": {
                       "title": "Name",
                       "type": "string"
+                    },
+                    "next_count_date": {
+                      "anyOf": [
+                        {
+                          "format": "date",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "title": "Next Count Date"
                     },
                     "next_run_date": {
                       "anyOf": [
@@ -24765,16 +24859,6 @@
               "title": "Idempotency-Key",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "type": "string"
-            }
           }
         ],
         "requestBody": {
@@ -24979,6 +25063,18 @@
                     "name": {
                       "title": "Name",
                       "type": "string"
+                    },
+                    "next_count_date": {
+                      "anyOf": [
+                        {
+                          "format": "date",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "title": "Next Count Date"
                     },
                     "next_run_date": {
                       "anyOf": [
@@ -26746,6 +26842,22 @@
               "title": "Limit",
               "type": "integer"
             }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
           }
         ],
         "responses": {
@@ -26866,6 +26978,7 @@
                             "title": "Count Round"
                           },
                           "count_type": {
+                            "description": "Count type: MANUAL, CALCULATED or CYCLE.",
                             "title": "Count Type",
                             "type": "string"
                           },
@@ -26957,6 +27070,7 @@
                                       "type": "null"
                                     }
                                   ],
+                                  "description": "Captured physical count quantity (>= 0); serial positions are limited to 0 or 1.",
                                   "title": "Counted Qty"
                                 },
                                 "created_at": {
@@ -27045,6 +27159,7 @@
                                       "type": "null"
                                     }
                                   ],
+                                  "description": "Lot position; lot/serial positions are supported on counts (unlike worksheets).",
                                   "title": "Lot Id"
                                 },
                                 "notes": {
@@ -27067,6 +27182,7 @@
                                       "type": "null"
                                     }
                                   ],
+                                  "description": "OWNED or CONSIGNED; owned variance posts T-20 COUNT_VARIANCE and consigned variance posts T-23 CONSIGNED_ADJUST.",
                                   "title": "Ownership"
                                 },
                                 "serial_id": {
@@ -27079,6 +27195,7 @@
                                       "type": "null"
                                     }
                                   ],
+                                  "description": "Serial position; lot/serial positions are supported on counts (unlike worksheets).",
                                   "title": "Serial Id"
                                 },
                                 "snapshot_qty": {
@@ -27091,7 +27208,20 @@
                                       "type": "null"
                                     }
                                   ],
+                                  "description": "Immutable ON_HAND snapshot captured at count Start; IN_TRANSIT positions are excluded.",
                                   "title": "Snapshot Qty"
+                                },
+                                "uom_id": {
+                                  "anyOf": [
+                                    {
+                                      "format": "uuid",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ],
+                                  "title": "Uom Id"
                                 },
                                 "updated_at": {
                                   "anyOf": [
@@ -27115,6 +27245,7 @@
                                       "type": "null"
                                     }
                                   ],
+                                  "description": "Generated variance: counted_qty - snapshot_qty (stored generated column).",
                                   "title": "Variance Qty"
                                 },
                                 "version": {
@@ -27148,6 +27279,7 @@
                                 "type": "null"
                               }
                             ],
+                            "description": "Primary variance transaction: T-20 when owned variance exists, otherwise T-23; null for a zero-variance POSTED count.",
                             "title": "Posted Transaction Id"
                           },
                           "reason": {
@@ -27248,6 +27380,7 @@
                             "title": "Snapshot At"
                           },
                           "status": {
+                            "description": "Count lifecycle: DRAFT, OPEN, COUNTING, PENDING_REVIEW, APPROVED, REJECTED, POSTED or CANCELLED.",
                             "title": "Status",
                             "type": "string"
                           },
@@ -28936,16 +29069,6 @@
               "title": "Idempotency-Key",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "type": "string"
-            }
           }
         ],
         "requestBody": {
@@ -28980,7 +29103,8 @@
                     "default": "MANUAL",
                     "enum": [
                       "MANUAL",
-                      "CALCULATED"
+                      "CALCULATED",
+                      "CYCLE"
                     ],
                     "title": "Count Type",
                     "type": "string"
@@ -30816,6 +30940,7 @@
                       "title": "Count Round"
                     },
                     "count_type": {
+                      "description": "Count type: MANUAL, CALCULATED or CYCLE.",
                       "title": "Count Type",
                       "type": "string"
                     },
@@ -30907,6 +31032,7 @@
                                 "type": "null"
                               }
                             ],
+                            "description": "Captured physical count quantity (>= 0); serial positions are limited to 0 or 1.",
                             "title": "Counted Qty"
                           },
                           "created_at": {
@@ -30995,6 +31121,7 @@
                                 "type": "null"
                               }
                             ],
+                            "description": "Lot position; lot/serial positions are supported on counts (unlike worksheets).",
                             "title": "Lot Id"
                           },
                           "notes": {
@@ -31017,6 +31144,7 @@
                                 "type": "null"
                               }
                             ],
+                            "description": "OWNED or CONSIGNED; owned variance posts T-20 COUNT_VARIANCE and consigned variance posts T-23 CONSIGNED_ADJUST.",
                             "title": "Ownership"
                           },
                           "serial_id": {
@@ -31029,6 +31157,7 @@
                                 "type": "null"
                               }
                             ],
+                            "description": "Serial position; lot/serial positions are supported on counts (unlike worksheets).",
                             "title": "Serial Id"
                           },
                           "snapshot_qty": {
@@ -31041,7 +31170,20 @@
                                 "type": "null"
                               }
                             ],
+                            "description": "Immutable ON_HAND snapshot captured at count Start; IN_TRANSIT positions are excluded.",
                             "title": "Snapshot Qty"
+                          },
+                          "uom_id": {
+                            "anyOf": [
+                              {
+                                "format": "uuid",
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "title": "Uom Id"
                           },
                           "updated_at": {
                             "anyOf": [
@@ -31065,6 +31207,7 @@
                                 "type": "null"
                               }
                             ],
+                            "description": "Generated variance: counted_qty - snapshot_qty (stored generated column).",
                             "title": "Variance Qty"
                           },
                           "version": {
@@ -31098,6 +31241,7 @@
                           "type": "null"
                         }
                       ],
+                      "description": "Primary variance transaction: T-20 when owned variance exists, otherwise T-23; null for a zero-variance POSTED count.",
                       "title": "Posted Transaction Id"
                     },
                     "reason": {
@@ -31198,6 +31342,7 @@
                       "title": "Snapshot At"
                     },
                     "status": {
+                      "description": "Count lifecycle: DRAFT, OPEN, COUNTING, PENDING_REVIEW, APPROVED, REJECTED, POSTED or CANCELLED.",
                       "title": "Status",
                       "type": "string"
                     },
@@ -32874,16 +33019,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -34948,6 +35083,7 @@
                                 "type": "null"
                               }
                             ],
+                            "description": "Captured physical count quantity (>= 0); serial positions are limited to 0 or 1.",
                             "title": "Counted Qty"
                           },
                           "created_at": {
@@ -35036,6 +35172,7 @@
                                 "type": "null"
                               }
                             ],
+                            "description": "Lot position; lot/serial positions are supported on counts (unlike worksheets).",
                             "title": "Lot Id"
                           },
                           "notes": {
@@ -35058,6 +35195,7 @@
                                 "type": "null"
                               }
                             ],
+                            "description": "OWNED or CONSIGNED; owned variance posts T-20 COUNT_VARIANCE and consigned variance posts T-23 CONSIGNED_ADJUST.",
                             "title": "Ownership"
                           },
                           "serial_id": {
@@ -35070,6 +35208,7 @@
                                 "type": "null"
                               }
                             ],
+                            "description": "Serial position; lot/serial positions are supported on counts (unlike worksheets).",
                             "title": "Serial Id"
                           },
                           "snapshot_qty": {
@@ -35082,7 +35221,20 @@
                                 "type": "null"
                               }
                             ],
+                            "description": "Immutable ON_HAND snapshot captured at count Start; IN_TRANSIT positions are excluded.",
                             "title": "Snapshot Qty"
+                          },
+                          "uom_id": {
+                            "anyOf": [
+                              {
+                                "format": "uuid",
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "title": "Uom Id"
                           },
                           "updated_at": {
                             "anyOf": [
@@ -35106,6 +35258,7 @@
                                 "type": "null"
                               }
                             ],
+                            "description": "Generated variance: counted_qty - snapshot_qty (stored generated column).",
                             "title": "Variance Qty"
                           },
                           "version": {
@@ -36750,16 +36903,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -38797,16 +38940,6 @@
               "title": "Idempotency-Key",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "type": "string"
-            }
           }
         ],
         "responses": {
@@ -40686,16 +40819,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -42600,16 +42723,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -44659,16 +44772,6 @@
               "title": "Idempotency-Key",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "type": "string"
-            }
           }
         ],
         "requestBody": {
@@ -46661,6 +46764,14 @@
                       ],
                       "title": "Id"
                     },
+                    "items": {
+                      "items": {
+                        "additionalProperties": true,
+                        "type": "object"
+                      },
+                      "title": "Items",
+                      "type": "array"
+                    },
                     "lines": {
                       "items": {
                         "properties": {
@@ -46709,6 +46820,7 @@
                                 "type": "null"
                               }
                             ],
+                            "description": "Captured physical count quantity (>= 0); serial positions are limited to 0 or 1.",
                             "title": "Counted Qty"
                           },
                           "created_at": {
@@ -46797,6 +46909,7 @@
                                 "type": "null"
                               }
                             ],
+                            "description": "Lot position; lot/serial positions are supported on counts (unlike worksheets).",
                             "title": "Lot Id"
                           },
                           "notes": {
@@ -46819,6 +46932,7 @@
                                 "type": "null"
                               }
                             ],
+                            "description": "OWNED or CONSIGNED; owned variance posts T-20 COUNT_VARIANCE and consigned variance posts T-23 CONSIGNED_ADJUST.",
                             "title": "Ownership"
                           },
                           "serial_id": {
@@ -46831,6 +46945,7 @@
                                 "type": "null"
                               }
                             ],
+                            "description": "Serial position; lot/serial positions are supported on counts (unlike worksheets).",
                             "title": "Serial Id"
                           },
                           "snapshot_qty": {
@@ -46843,7 +46958,20 @@
                                 "type": "null"
                               }
                             ],
+                            "description": "Immutable ON_HAND snapshot captured at count Start; IN_TRANSIT positions are excluded.",
                             "title": "Snapshot Qty"
+                          },
+                          "uom_id": {
+                            "anyOf": [
+                              {
+                                "format": "uuid",
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "title": "Uom Id"
                           },
                           "updated_at": {
                             "anyOf": [
@@ -46867,6 +46995,7 @@
                                 "type": "null"
                               }
                             ],
+                            "description": "Generated variance: counted_qty - snapshot_qty (stored generated column).",
                             "title": "Variance Qty"
                           },
                           "version": {
@@ -48607,16 +48736,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -50498,16 +50617,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -52401,6 +52510,17 @@
                       ],
                       "title": "Approval Required"
                     },
+                    "blind": {
+                      "anyOf": [
+                        {
+                          "type": "boolean"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "title": "Blind"
+                    },
                     "count_id": {
                       "anyOf": [
                         {
@@ -52480,6 +52600,7 @@
                                 "type": "null"
                               }
                             ],
+                            "description": "Captured physical count quantity (>= 0); serial positions are limited to 0 or 1.",
                             "title": "Counted Qty"
                           },
                           "created_at": {
@@ -52568,6 +52689,7 @@
                                 "type": "null"
                               }
                             ],
+                            "description": "Lot position; lot/serial positions are supported on counts (unlike worksheets).",
                             "title": "Lot Id"
                           },
                           "notes": {
@@ -52590,6 +52712,7 @@
                                 "type": "null"
                               }
                             ],
+                            "description": "OWNED or CONSIGNED; owned variance posts T-20 COUNT_VARIANCE and consigned variance posts T-23 CONSIGNED_ADJUST.",
                             "title": "Ownership"
                           },
                           "serial_id": {
@@ -52602,6 +52725,7 @@
                                 "type": "null"
                               }
                             ],
+                            "description": "Serial position; lot/serial positions are supported on counts (unlike worksheets).",
                             "title": "Serial Id"
                           },
                           "snapshot_qty": {
@@ -52614,7 +52738,20 @@
                                 "type": "null"
                               }
                             ],
+                            "description": "Immutable ON_HAND snapshot captured at count Start; IN_TRANSIT positions are excluded.",
                             "title": "Snapshot Qty"
+                          },
+                          "uom_id": {
+                            "anyOf": [
+                              {
+                                "format": "uuid",
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "title": "Uom Id"
                           },
                           "updated_at": {
                             "anyOf": [
@@ -52638,6 +52775,7 @@
                                 "type": "null"
                               }
                             ],
+                            "description": "Generated variance: counted_qty - snapshot_qty (stored generated column).",
                             "title": "Variance Qty"
                           },
                           "version": {
@@ -52696,6 +52834,18 @@
                         }
                       ],
                       "title": "Total Variance Value"
+                    },
+                    "totals": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": true,
+                          "type": "object"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "title": "Totals"
                     }
                   },
                   "title": "CountVarianceOut",
@@ -54289,6 +54439,7 @@
     },
     "/api/v1/inventory-counts/{id}": {
       "get": {
+        "deprecated": true,
         "operationId": "fs05_get_api_v1_inventory-counts_id",
         "parameters": [
           {
@@ -54415,6 +54566,7 @@
                       "title": "Count Round"
                     },
                     "count_type": {
+                      "description": "Count type: MANUAL, CALCULATED or CYCLE.",
                       "title": "Count Type",
                       "type": "string"
                     },
@@ -54506,6 +54658,7 @@
                                 "type": "null"
                               }
                             ],
+                            "description": "Captured physical count quantity (>= 0); serial positions are limited to 0 or 1.",
                             "title": "Counted Qty"
                           },
                           "created_at": {
@@ -54594,6 +54747,7 @@
                                 "type": "null"
                               }
                             ],
+                            "description": "Lot position; lot/serial positions are supported on counts (unlike worksheets).",
                             "title": "Lot Id"
                           },
                           "notes": {
@@ -54616,6 +54770,7 @@
                                 "type": "null"
                               }
                             ],
+                            "description": "OWNED or CONSIGNED; owned variance posts T-20 COUNT_VARIANCE and consigned variance posts T-23 CONSIGNED_ADJUST.",
                             "title": "Ownership"
                           },
                           "serial_id": {
@@ -54628,6 +54783,7 @@
                                 "type": "null"
                               }
                             ],
+                            "description": "Serial position; lot/serial positions are supported on counts (unlike worksheets).",
                             "title": "Serial Id"
                           },
                           "snapshot_qty": {
@@ -54640,7 +54796,20 @@
                                 "type": "null"
                               }
                             ],
+                            "description": "Immutable ON_HAND snapshot captured at count Start; IN_TRANSIT positions are excluded.",
                             "title": "Snapshot Qty"
+                          },
+                          "uom_id": {
+                            "anyOf": [
+                              {
+                                "format": "uuid",
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "title": "Uom Id"
                           },
                           "updated_at": {
                             "anyOf": [
@@ -54664,6 +54833,7 @@
                                 "type": "null"
                               }
                             ],
+                            "description": "Generated variance: counted_qty - snapshot_qty (stored generated column).",
                             "title": "Variance Qty"
                           },
                           "version": {
@@ -54697,6 +54867,7 @@
                           "type": "null"
                         }
                       ],
+                      "description": "Primary variance transaction: T-20 when owned variance exists, otherwise T-23; null for a zero-variance POSTED count.",
                       "title": "Posted Transaction Id"
                     },
                     "reason": {
@@ -54797,6 +54968,7 @@
                       "title": "Snapshot At"
                     },
                     "status": {
+                      "description": "Count lifecycle: DRAFT, OPEN, COUNTING, PENDING_REVIEW, APPROVED, REJECTED, POSTED or CANCELLED.",
                       "title": "Status",
                       "type": "string"
                     },
@@ -56456,6 +56628,7 @@
     },
     "/api/v1/inventory-counts/{id}/approve": {
       "post": {
+        "deprecated": true,
         "operationId": "fs05_post_api_v1_inventory-counts_id_approve",
         "parameters": [
           {
@@ -56473,16 +56646,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -58390,6 +58553,7 @@
     },
     "/api/v1/inventory-counts/{id}/lines": {
       "get": {
+        "deprecated": true,
         "operationId": "fs05_get_api_v1_inventory-counts_id_lines",
         "parameters": [
           {
@@ -58547,6 +58711,7 @@
                                 "type": "null"
                               }
                             ],
+                            "description": "Captured physical count quantity (>= 0); serial positions are limited to 0 or 1.",
                             "title": "Counted Qty"
                           },
                           "created_at": {
@@ -58635,6 +58800,7 @@
                                 "type": "null"
                               }
                             ],
+                            "description": "Lot position; lot/serial positions are supported on counts (unlike worksheets).",
                             "title": "Lot Id"
                           },
                           "notes": {
@@ -58657,6 +58823,7 @@
                                 "type": "null"
                               }
                             ],
+                            "description": "OWNED or CONSIGNED; owned variance posts T-20 COUNT_VARIANCE and consigned variance posts T-23 CONSIGNED_ADJUST.",
                             "title": "Ownership"
                           },
                           "serial_id": {
@@ -58669,6 +58836,7 @@
                                 "type": "null"
                               }
                             ],
+                            "description": "Serial position; lot/serial positions are supported on counts (unlike worksheets).",
                             "title": "Serial Id"
                           },
                           "snapshot_qty": {
@@ -58681,7 +58849,20 @@
                                 "type": "null"
                               }
                             ],
+                            "description": "Immutable ON_HAND snapshot captured at count Start; IN_TRANSIT positions are excluded.",
                             "title": "Snapshot Qty"
+                          },
+                          "uom_id": {
+                            "anyOf": [
+                              {
+                                "format": "uuid",
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "title": "Uom Id"
                           },
                           "updated_at": {
                             "anyOf": [
@@ -58705,6 +58886,7 @@
                                 "type": "null"
                               }
                             ],
+                            "description": "Generated variance: counted_qty - snapshot_qty (stored generated column).",
                             "title": "Variance Qty"
                           },
                           "version": {
@@ -60332,6 +60514,7 @@
         "x-skeleton": false
       },
       "post": {
+        "deprecated": true,
         "operationId": "fs05_post_api_v1_inventory-counts_id_lines",
         "parameters": [
           {
@@ -60349,16 +60532,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -62377,6 +62550,7 @@
     },
     "/api/v1/inventory-counts/{id}/post": {
       "post": {
+        "deprecated": true,
         "operationId": "fs05_post_api_v1_inventory-counts_id_post",
         "parameters": [
           {
@@ -62394,16 +62568,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -64268,6 +64432,7 @@
     },
     "/api/v1/inventory-counts/{id}/recalculate-snapshot": {
       "post": {
+        "deprecated": true,
         "operationId": "fs05_post_api_v1_inventory-counts_id_recalculate-snapshot",
         "parameters": [
           {
@@ -64285,16 +64450,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -66182,6 +66337,7 @@
     },
     "/api/v1/inventory-counts/{id}/recount": {
       "post": {
+        "deprecated": true,
         "operationId": "fs05_post_api_v1_inventory-counts_id_recount",
         "parameters": [
           {
@@ -66199,16 +66355,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -68239,6 +68385,7 @@
     },
     "/api/v1/inventory-counts/{id}/reject": {
       "post": {
+        "deprecated": true,
         "operationId": "fs05_post_api_v1_inventory-counts_id_reject",
         "parameters": [
           {
@@ -68256,16 +68403,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -70180,6 +70317,7 @@
     },
     "/api/v1/inventory-counts/{id}/snapshot": {
       "get": {
+        "deprecated": true,
         "operationId": "fs05_get_api_v1_inventory-counts_id_snapshot",
         "parameters": [
           {
@@ -70260,6 +70398,14 @@
                       ],
                       "title": "Id"
                     },
+                    "items": {
+                      "items": {
+                        "additionalProperties": true,
+                        "type": "object"
+                      },
+                      "title": "Items",
+                      "type": "array"
+                    },
                     "lines": {
                       "items": {
                         "properties": {
@@ -70308,6 +70454,7 @@
                                 "type": "null"
                               }
                             ],
+                            "description": "Captured physical count quantity (>= 0); serial positions are limited to 0 or 1.",
                             "title": "Counted Qty"
                           },
                           "created_at": {
@@ -70396,6 +70543,7 @@
                                 "type": "null"
                               }
                             ],
+                            "description": "Lot position; lot/serial positions are supported on counts (unlike worksheets).",
                             "title": "Lot Id"
                           },
                           "notes": {
@@ -70418,6 +70566,7 @@
                                 "type": "null"
                               }
                             ],
+                            "description": "OWNED or CONSIGNED; owned variance posts T-20 COUNT_VARIANCE and consigned variance posts T-23 CONSIGNED_ADJUST.",
                             "title": "Ownership"
                           },
                           "serial_id": {
@@ -70430,6 +70579,7 @@
                                 "type": "null"
                               }
                             ],
+                            "description": "Serial position; lot/serial positions are supported on counts (unlike worksheets).",
                             "title": "Serial Id"
                           },
                           "snapshot_qty": {
@@ -70442,7 +70592,20 @@
                                 "type": "null"
                               }
                             ],
+                            "description": "Immutable ON_HAND snapshot captured at count Start; IN_TRANSIT positions are excluded.",
                             "title": "Snapshot Qty"
+                          },
+                          "uom_id": {
+                            "anyOf": [
+                              {
+                                "format": "uuid",
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "title": "Uom Id"
                           },
                           "updated_at": {
                             "anyOf": [
@@ -70466,6 +70629,7 @@
                                 "type": "null"
                               }
                             ],
+                            "description": "Generated variance: counted_qty - snapshot_qty (stored generated column).",
                             "title": "Variance Qty"
                           },
                           "version": {
@@ -72189,6 +72353,7 @@
     },
     "/api/v1/inventory-counts/{id}/start": {
       "post": {
+        "deprecated": true,
         "operationId": "fs05_post_api_v1_inventory-counts_id_start",
         "parameters": [
           {
@@ -72206,16 +72371,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -74080,6 +74235,7 @@
     },
     "/api/v1/inventory-counts/{id}/submit": {
       "post": {
+        "deprecated": true,
         "operationId": "fs05_post_api_v1_inventory-counts_id_submit",
         "parameters": [
           {
@@ -74097,16 +74253,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -75971,6 +76117,7 @@
     },
     "/api/v1/inventory-counts/{id}/variance": {
       "get": {
+        "deprecated": true,
         "operationId": "fs05_get_api_v1_inventory-counts_id_variance",
         "parameters": [
           {
@@ -75999,6 +76146,17 @@
                         }
                       ],
                       "title": "Approval Required"
+                    },
+                    "blind": {
+                      "anyOf": [
+                        {
+                          "type": "boolean"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "title": "Blind"
                     },
                     "count_id": {
                       "anyOf": [
@@ -76079,6 +76237,7 @@
                                 "type": "null"
                               }
                             ],
+                            "description": "Captured physical count quantity (>= 0); serial positions are limited to 0 or 1.",
                             "title": "Counted Qty"
                           },
                           "created_at": {
@@ -76167,6 +76326,7 @@
                                 "type": "null"
                               }
                             ],
+                            "description": "Lot position; lot/serial positions are supported on counts (unlike worksheets).",
                             "title": "Lot Id"
                           },
                           "notes": {
@@ -76189,6 +76349,7 @@
                                 "type": "null"
                               }
                             ],
+                            "description": "OWNED or CONSIGNED; owned variance posts T-20 COUNT_VARIANCE and consigned variance posts T-23 CONSIGNED_ADJUST.",
                             "title": "Ownership"
                           },
                           "serial_id": {
@@ -76201,6 +76362,7 @@
                                 "type": "null"
                               }
                             ],
+                            "description": "Serial position; lot/serial positions are supported on counts (unlike worksheets).",
                             "title": "Serial Id"
                           },
                           "snapshot_qty": {
@@ -76213,7 +76375,20 @@
                                 "type": "null"
                               }
                             ],
+                            "description": "Immutable ON_HAND snapshot captured at count Start; IN_TRANSIT positions are excluded.",
                             "title": "Snapshot Qty"
+                          },
+                          "uom_id": {
+                            "anyOf": [
+                              {
+                                "format": "uuid",
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "title": "Uom Id"
                           },
                           "updated_at": {
                             "anyOf": [
@@ -76237,6 +76412,7 @@
                                 "type": "null"
                               }
                             ],
+                            "description": "Generated variance: counted_qty - snapshot_qty (stored generated column).",
                             "title": "Variance Qty"
                           },
                           "version": {
@@ -76295,6 +76471,18 @@
                         }
                       ],
                       "title": "Total Variance Value"
+                    },
+                    "totals": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": true,
+                          "type": "object"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "title": "Totals"
                     }
                   },
                   "title": "CountVarianceOut",

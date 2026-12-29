@@ -60,6 +60,7 @@ from app.api.schemas.items import (
     ItemUomAssignmentsOut,
     ItemUomAssignmentsReplace,
     ItemUpdate,
+    KitMemberOut,
     KitMembersOut,
     MatrixChildLinkRequest,
     MatrixChildPage,
@@ -71,6 +72,7 @@ from app.api.schemas.items import (
     MatrixOptionValuesReplace,
     PlanningValuesApply,
     PlanningValuesResultOut,
+    PlanningValuesSnapshotOut,
     RelatedItemOut,
     RelatedItemPage,
     TypeMigrationOut,
@@ -124,9 +126,9 @@ PlanningDep = Annotated[PrincipalDep, Depends(require_scope(PLANNING))]
 
 
 async def idempotency_key(
-    x_idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+    x_idempotency_key: Annotated[str, Header(alias="Idempotency-Key")],
 ) -> str:
-    if not x_idempotency_key:
+    if not x_idempotency_key.strip():
         raise IdempotencyKeyRequired("Idempotency-Key header is required")
     return x_idempotency_key
 
@@ -140,7 +142,7 @@ def _version(if_match: str | None) -> int | None:
     try:
         return int(if_match.strip().strip('"'))
     except ValueError as exc:
-        raise item_error("If-Match must be an integer version", code="PRECONDITION_FAILED", http_status=412) from exc
+        raise item_error("If-Match must be an integer version", code="VALIDATION_FAILED", http_status=422) from exc
 
 
 VersionHeader = Annotated[str | None, Header(alias="If-Match")]
@@ -189,8 +191,9 @@ async def get_category(category_id: str, principal: ReadDep, db: DbDep) -> dict[
 async def patch_category(
     category_id: str, body: ItemCategoryUpdate, principal: CategoryDep, db: DbDep, if_match: VersionHeader = None
 ) -> dict[str, Any]:
-    del if_match
-    return await _svc(db, principal).update_category(category_id, body.model_dump(exclude_unset=True))
+    return await _svc(db, principal).update_category(
+        category_id, body.model_dump(exclude_unset=True), expected_version=_version(if_match)
+    )
 
 
 @router.post("/item-categories/{category_id}/move", response_model=ActionResult)
@@ -206,6 +209,11 @@ async def list_uom_types(principal: ReadDep, db: DbDep) -> dict[str, Any]:
     return {"items": await _svc(db, principal).list_uom_types()}
 
 
+@router.get("/uom-types/{uom_type_id}", response_model=UomTypeOut)
+async def get_uom_type(uom_type_id: str, principal: ReadDep, db: DbDep) -> dict[str, Any]:
+    return await _svc(db, principal).get_uom_type(uom_type_id)
+
+
 @router.post("/uom-types", status_code=201, response_model=UomTypeOut)
 async def create_uom_type(body: UomTypeCreate, principal: UomDep, db: DbDep, _: IdempotencyDep = None) -> dict[str, Any]:
     return await _svc(db, principal).create_uom_type(body.model_dump(exclude_unset=True))
@@ -215,8 +223,9 @@ async def create_uom_type(body: UomTypeCreate, principal: UomDep, db: DbDep, _: 
 async def patch_uom_type(
     uom_type_id: str, body: UomTypeUpdate, principal: UomDep, db: DbDep, if_match: VersionHeader = None
 ) -> dict[str, Any]:
-    del if_match
-    return await _svc(db, principal).update_uom_type(uom_type_id, body.model_dump(exclude_unset=True))
+    return await _svc(db, principal).update_uom_type(
+        uom_type_id, body.model_dump(exclude_unset=True), expected_version=_version(if_match)
+    )
 
 
 @router.get("/uoms", response_model=UomPage)
@@ -226,6 +235,11 @@ async def list_uoms(
     return {"items": await _svc(db, principal).list_uoms(uom_type_id=uom_type_id, is_active=is_active)}
 
 
+@router.get("/uoms/{uom_id}", response_model=UomOut)
+async def get_uom(uom_id: str, principal: ReadDep, db: DbDep) -> dict[str, Any]:
+    return await _svc(db, principal).get_uom(uom_id)
+
+
 @router.post("/uoms", status_code=201, response_model=UomOut)
 async def create_uom(body: UomCreate, principal: UomDep, db: DbDep, _: IdempotencyDep = None) -> dict[str, Any]:
     return await _svc(db, principal).create_uom(body.model_dump(exclude_unset=True))
@@ -233,8 +247,7 @@ async def create_uom(body: UomCreate, principal: UomDep, db: DbDep, _: Idempoten
 
 @router.patch("/uoms/{uom_id}", response_model=UomOut)
 async def patch_uom(uom_id: str, body: UomUpdate, principal: UomDep, db: DbDep, if_match: VersionHeader = None) -> dict[str, Any]:
-    del if_match
-    return await _svc(db, principal).update_uom(uom_id, body.model_dump(exclude_unset=True))
+    return await _svc(db, principal).update_uom(uom_id, body.model_dump(exclude_unset=True), expected_version=_version(if_match))
 
 
 @router.get("/uom-conversions", response_model=UomConversionPage)
@@ -447,8 +460,10 @@ async def get_purchasing(item_id: str, principal: ReadDep, db: DbDep) -> dict[st
 
 @router.put("/items/{item_id}/purchasing", response_model=ItemPurchasingOut)
 async def put_purchasing(item_id: str, body: ItemPurchasingSettingsUpdate, principal: UpdateDep, db: DbDep, if_match: VersionHeader = None, _: IdempotencyDep = None) -> dict[str, Any]:
-    del if_match
-    return await _svc(db, principal).upsert_extension(item_id, "purchasing", body.model_dump(exclude_unset=True) | {"actor_id": principal.identity_id})
+    return await _svc(db, principal).upsert_extension(
+        item_id, "purchasing", body.model_dump(exclude_unset=True) | {"actor_id": principal.identity_id},
+        expected_version=_version(if_match),
+    )
 
 
 @router.get("/items/{item_id}/sales", response_model=ItemSalesOut)
@@ -458,8 +473,10 @@ async def get_sales(item_id: str, principal: ReadDep, db: DbDep) -> dict[str, An
 
 @router.put("/items/{item_id}/sales", response_model=ItemSalesOut)
 async def put_sales(item_id: str, body: ItemSalesSettingsUpdate, principal: UpdateDep, db: DbDep, if_match: VersionHeader = None, _: IdempotencyDep = None) -> dict[str, Any]:
-    del if_match
-    return await _svc(db, principal).upsert_extension(item_id, "sales", body.model_dump(exclude_unset=True) | {"actor_id": principal.identity_id})
+    return await _svc(db, principal).upsert_extension(
+        item_id, "sales", body.model_dump(exclude_unset=True) | {"actor_id": principal.identity_id},
+        expected_version=_version(if_match),
+    )
 
 
 @router.get("/items/{item_id}/accounting", response_model=ItemAccountingOut)
@@ -469,8 +486,10 @@ async def get_accounting(item_id: str, principal: ReadDep, db: DbDep) -> dict[st
 
 @router.put("/items/{item_id}/accounting", response_model=ItemAccountingOut)
 async def put_accounting(item_id: str, body: ItemAccountingSettingsUpdate, principal: UpdateDep, db: DbDep, if_match: VersionHeader = None, _: IdempotencyDep = None) -> dict[str, Any]:
-    del if_match
-    return await _svc(db, principal).upsert_extension(item_id, "accounting", body.model_dump(exclude_unset=True) | {"actor_id": principal.identity_id})
+    return await _svc(db, principal).upsert_extension(
+        item_id, "accounting", body.model_dump(exclude_unset=True) | {"actor_id": principal.identity_id},
+        expected_version=_version(if_match),
+    )
 
 
 # -- UoM assignments / locations / planning ----------------------------------------------------
@@ -489,6 +508,11 @@ async def list_locations(item_id: str, principal: ReadDep, db: DbDep, location_i
     return {"items": await _svc(db, principal).list_locations(item_id, location_id=location_id)}
 
 
+@router.get("/items/{item_id}/locations/{location_id}", response_model=ItemLocationOut)
+async def get_location(item_id: str, location_id: str, principal: ReadDep, db: DbDep) -> dict[str, Any]:
+    return await _svc(db, principal).get_location(item_id, location_id)
+
+
 @router.put("/items/{item_id}/locations", response_model=ItemLocationPage)
 async def replace_locations(item_id: str, body: ItemLocationsReplace, principal: LocationDep, db: DbDep, _: IdempotencyDep = None) -> dict[str, Any]:
     return {"items": await _svc(db, principal).replace_locations(item_id, [entry.model_dump(exclude_unset=True) for entry in body.locations])}
@@ -497,6 +521,21 @@ async def replace_locations(item_id: str, body: ItemLocationsReplace, principal:
 @router.patch("/items/{item_id}/locations/{location_id}", response_model=ItemLocationOut)
 async def patch_location(item_id: str, location_id: str, body: ItemLocationUpdate, principal: LocationDep, db: DbDep, if_match: VersionHeader = None) -> dict[str, Any]:
     return await _svc(db, principal).patch_location(item_id, location_id, body.model_dump(exclude_unset=True), expected_version=_version(if_match))
+
+
+@router.get("/items/{item_id}/planning-values", response_model=PlanningValuesSnapshotOut)
+async def get_planning_values(item_id: str, principal: ReadDep, db: DbDep) -> dict[str, Any]:
+    return await _svc(db, principal).get_planning_values(item_id)
+
+
+@router.get(
+    "/items/{item_id}/locations/{location_id}/planning-values",
+    response_model=PlanningValuesSnapshotOut,
+)
+async def get_location_planning_values(
+    item_id: str, location_id: str, principal: ReadDep, db: DbDep
+) -> dict[str, Any]:
+    return await _svc(db, principal).get_planning_values(item_id, location_id=location_id)
 
 
 @router.get("/items/{item_id}/availability-settings", response_model=AvailabilitySettingsOut)
@@ -559,6 +598,11 @@ async def list_barcodes(item_id: str, principal: ReadDep, db: DbDep, barcode_typ
     return {"items": await _svc(db, principal).list_barcodes(item_id, barcode_type=barcode_type)}
 
 
+@router.get("/items/{item_id}/barcodes/{barcode_id}", response_model=ItemBarcodeOut)
+async def get_barcode(item_id: str, barcode_id: str, principal: ReadDep, db: DbDep) -> dict[str, Any]:
+    return await _svc(db, principal).get_barcode(item_id, barcode_id)
+
+
 @router.post("/items/{item_id}/barcodes", status_code=201, response_model=ItemBarcodeOut)
 async def add_barcode(item_id: str, body: ItemBarcodeCreate, principal: BarcodeDep, db: DbDep, _: IdempotencyDep = None) -> dict[str, Any]:
     return await _svc(db, principal).add_barcode(item_id, body.model_dump(exclude_unset=True))
@@ -566,8 +610,9 @@ async def add_barcode(item_id: str, body: ItemBarcodeCreate, principal: BarcodeD
 
 @router.patch("/items/{item_id}/barcodes/{barcode_id}", response_model=ItemBarcodeOut)
 async def patch_barcode(item_id: str, barcode_id: str, body: ItemBarcodeUpdate, principal: BarcodeDep, db: DbDep, if_match: VersionHeader = None) -> dict[str, Any]:
-    del if_match
-    return await _svc(db, principal).update_barcode(item_id, barcode_id, body.model_dump(exclude_unset=True))
+    return await _svc(db, principal).update_barcode(
+        item_id, barcode_id, body.model_dump(exclude_unset=True), expected_version=_version(if_match)
+    )
 
 
 @router.get("/items/{item_id}/aliases", response_model=ItemAliasPage)
@@ -632,6 +677,11 @@ async def list_kit_members(item_id: str, principal: ReadDep, db: DbDep) -> dict[
     return await _svc(db, principal).list_kit_members(item_id)
 
 
+@router.get("/items/{item_id}/kit-members/{member_id}", response_model=KitMemberOut)
+async def get_kit_member(item_id: str, member_id: str, principal: ReadDep, db: DbDep) -> dict[str, Any]:
+    return await _svc(db, principal).get_kit_member(item_id, member_id)
+
+
 @router.post("/items/{item_id}/kit-members", status_code=201, response_model=KitMembersOut)
 async def add_kit_member(item_id: str, body: ItemKitMemberCreate, principal: UpdateDep, db: DbDep, _: IdempotencyDep = None) -> dict[str, Any]:
     return await _svc(db, principal).add_kit_member(item_id, body.model_dump(exclude_unset=True))
@@ -639,8 +689,9 @@ async def add_kit_member(item_id: str, body: ItemKitMemberCreate, principal: Upd
 
 @router.patch("/items/{item_id}/kit-members/{member_id}", response_model=KitMembersOut)
 async def update_kit_member(item_id: str, member_id: str, body: ItemKitMemberUpdate, principal: UpdateDep, db: DbDep, if_match: VersionHeader = None) -> dict[str, Any]:
-    del if_match
-    return await _svc(db, principal).update_kit_member(item_id, member_id, body.model_dump(exclude_unset=True))
+    return await _svc(db, principal).update_kit_member(
+        item_id, member_id, body.model_dump(exclude_unset=True), expected_version=_version(if_match)
+    )
 
 
 @router.delete("/items/{item_id}/kit-members/{member_id}", status_code=204)

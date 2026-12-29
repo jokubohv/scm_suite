@@ -11,8 +11,25 @@ DEFAULT_URL = "postgresql+asyncpg://inventory:inventory-dev-password@localhost:5
 
 
 def _raw_url() -> str:
-    url = os.environ.get("DATABASE_URL") or os.environ.get("TEST_DATABASE_URL") or DEFAULT_URL
+    # Contract builders call os.environ.setdefault("DATABASE_URL", "...localhost...") at import
+    # time, so in a full suite DATABASE_URL can be the localhost default even when the caller
+    # supplied a real TEST_DATABASE_URL. Prefer the explicit test DSN.
+    url = os.environ.get("TEST_DATABASE_URL") or os.environ.get("DATABASE_URL") or DEFAULT_URL
     return url.replace("postgresql+asyncpg://", "postgresql://")
+
+
+def test_raw_url_prefers_test_database_url_over_localhost_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", DEFAULT_URL)
+    monkeypatch.setenv("TEST_DATABASE_URL", "postgresql+asyncpg://inventory:inventory@127.0.0.1:55999/inventory_test")
+    assert _raw_url() == "postgresql://inventory:inventory@127.0.0.1:55999/inventory_test"
+
+
+def test_raw_url_falls_back_to_database_url_then_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("TEST_DATABASE_URL", raising=False)
+    monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://u:p@127.0.0.1:55998/db")
+    assert _raw_url() == "postgresql://u:p@127.0.0.1:55998/db"
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    assert _raw_url() == DEFAULT_URL.replace("postgresql+asyncpg://", "postgresql://")
 
 
 async def _try_connect():
@@ -35,11 +52,14 @@ def test_platform_schema_present() -> None:
             pytest.skip("database unavailable")
         try:
             head = await conn.fetchval("select version_num from public.alembic_version")
+            # Base tables only: exclude inherited month partitions and DEFAULT partitions
+            # (P4-4a/0043 adds platform.audit_event_default + outbox_event_default children).
             tables = await conn.fetchval(
-                "select count(*) from pg_tables where schemaname='platform' and tablename not like '%\\_20%'"
+                "select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace "
+                "where n.nspname = 'platform' and c.relkind in ('r', 'p') and not c.relispartition"
             )
-            assert tables == 34, tables
-            assert head in {"0003_platform_events", "0004_item_master", "0005_item_master_uom", "0006_pricing", "0007_traceability_registry", "0008_ledger_core", "0009_ledger_commitment_guards", "0010_ledger_balances", "0011_costing", "0012_costing_standard", "0013_numbered_inventory", "0014_counts", "0015_procurement_vendors", "0016_procurement_ordering", "0017_procurement_billing", "0018_manufacturing_master", "0019_manufacturing_routing", "0020_manufacturing_execution", "0021_planning", "0022_planning_atp", "0023_wms_setup", "0024_wms_inbound", "0025_wms_execution", "0026_quality", "0027_consigned", "0028_extensions", "0029_reporting_views", "0030_rls_grants_verify", "0031_count_post_txn_idx", "0032_currency_global_writes"}
+            assert tables == 35, tables
+            assert head in {"0003_platform_events", "0004_item_master", "0005_item_master_uom", "0006_pricing", "0007_traceability_registry", "0008_ledger_core", "0009_ledger_commitment_guards", "0010_ledger_balances", "0011_costing", "0012_costing_standard", "0013_numbered_inventory", "0014_counts", "0015_procurement_vendors", "0016_procurement_ordering", "0017_procurement_billing", "0018_manufacturing_master", "0019_manufacturing_routing", "0020_manufacturing_execution", "0021_planning", "0022_planning_atp", "0023_wms_setup", "0024_wms_inbound", "0025_wms_execution", "0026_quality", "0027_consigned", "0028_extensions", "0029_reporting_views", "0030_rls_grants_verify", "0031_count_post_txn_idx", "0032_currency_global_writes", "0033_posted_link_uniqueness", "0034_posted_link_headers", "0035_fields_fks_identity", "0036_default_partitions", "0037_transfer_stage_links", "0038_import_batch_links", "0039_serial_projection_writers", "0040_phase3_closure", "0041_group_average_consolidation", "0042_source_document_registry", "0043_partition_defaults", "0044_reporting_completeness"}
         finally:
             await conn.close()
     _run(check())

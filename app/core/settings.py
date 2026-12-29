@@ -44,6 +44,7 @@ ALLOWED_NAMESPACES: frozenset[str] = frozenset(
         "accounting",
         "rbac",
         "auth",
+        "reporting",
     }
 )
 
@@ -172,9 +173,33 @@ def _definition_from_seed(record: Mapping[str, Any]) -> SettingDefinition:
     )
 
 
+#: Built-in settings declarations that are not seeded in ``app/seed/data/tenant_settings.json``.
+#: FS-15 §8 export caps resolve per tenant through the normal settings chain (tenant row -> global
+#: row -> definition default), so no seed row is required; the DB ``tenant_setting.namespace`` check
+#: constraint already permits ``reporting``.
+BUILTIN_SETTINGS: tuple[SettingDefinition, ...] = (
+    SettingDefinition(
+        namespace="reporting",
+        key="export_max_rows",
+        value_type=SettingType.NUMBER,
+        default=100000,
+        min_value=1,
+        description="Hard cap per reporting export page / requested limit (FS-15 §8)",
+    ),
+    SettingDefinition(
+        namespace="reporting",
+        key="export_page_size",
+        value_type=SettingType.NUMBER,
+        default=10000,
+        min_value=1,
+        description="Default page size for reporting export endpoints (FS-15 §8)",
+    ),
+)
+
+
 @lru_cache(maxsize=1)
 def declared_settings() -> Mapping[tuple[str, str], SettingDefinition]:
-    """Read-only seed setting catalogue (namespaces not allowed by the DB constraint are skipped)."""
+    """Read-only setting catalogue: seed records plus built-in declarations (e.g. ``reporting``)."""
     try:
         records: list[dict[str, Any]] = json.loads(SEED_SETTINGS_PATH.read_text(encoding="utf-8"))["records"]
     except (OSError, KeyError, json.JSONDecodeError) as exc:  # pragma: no cover - corrupted deployment
@@ -185,6 +210,8 @@ def declared_settings() -> Mapping[tuple[str, str], SettingDefinition]:
             continue
         definition = _definition_from_seed(record)
         definitions[(definition.namespace, definition.key)] = definition
+    for definition in BUILTIN_SETTINGS:
+        definitions.setdefault((definition.namespace, definition.key), definition)
     return definitions
 
 
@@ -445,6 +472,7 @@ class SettingsService:
 
 __all__ = [
     "ALLOWED_NAMESPACES",
+    "BUILTIN_SETTINGS",
     "SEED_SETTINGS_PATH",
     "InvalidNamespace",
     "InvalidSettingValue",

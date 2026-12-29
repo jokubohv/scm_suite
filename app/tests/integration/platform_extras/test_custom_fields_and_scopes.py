@@ -43,6 +43,11 @@ async def test_custom_field_values_roundtrip_validation_and_tenant_isolation(
     body = {"entity_type": "ITEM", "entity_id": entity_id, "values": {"color": "RED", "rack": 42}}
     headers = {"Idempotency-Key": "cf-1"}
 
+    missing_key = await extras_client.put(put_path, json=body, headers={"X-Test-Omit-Idempotency-Key": "1"})
+    assert missing_key.status_code == 400, missing_key.text
+    assert missing_key.headers["content-type"].startswith("application/problem+json")
+    assert missing_key.json()["code"] == "IDEMPOTENCY_KEY_REQUIRED"
+
     put = await extras_client.put(put_path, json=body, headers=headers)
     assert put.status_code == 200, put.text
     stored = {item["field_code"]: item["value"] for item in put.json()["values"]}
@@ -102,6 +107,10 @@ async def test_replace_user_data_scopes(extras_client, db_session, principal_hol
             {"scope_type": "CLASS", "scope_value": "CLASS-A", "include_descendants": True},
         ]
     }
+    missing_key = await extras_client.put(path, json=body, headers={"X-Test-Omit-Idempotency-Key": "1"})
+    assert missing_key.status_code == 400, missing_key.text
+    assert missing_key.headers["content-type"].startswith("application/problem+json")
+    assert missing_key.json()["code"] == "IDEMPOTENCY_KEY_REQUIRED"
     response = await extras_client.put(path, json=body, headers=headers)
     assert response.status_code == 200, response.text
     assert response.json()["count"] == 2

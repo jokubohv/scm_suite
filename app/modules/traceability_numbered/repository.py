@@ -215,10 +215,29 @@ class NumberedRepository:
         return Decimal(result.scalar_one() or 0)
 
     async def lot_committed(self, tenant_id: UUID | str, lot_id: UUID | str) -> Decimal:
-        table = ledger_tables.inventory_balance_lot
+        """Lot-grain committed quantity derived from active allocations (W1/0040, D-03).
+
+        ``inventory_balance_lot.qty_committed`` was retired: commitments are the source, and only
+        allocation rows that reference the lot contribute to this lot projection.
+        """
+        allocation = ledger_tables.inventory_commitment_allocation
+        commitment = ledger_tables.inventory_commitment
         result = await self.session.execute(
-            select(func.coalesce(func.sum(table.c.qty_committed), 0)).where(
-                table.c.tenant_id == tenant_id, table.c.lot_id == lot_id
+            select(func.coalesce(func.sum(allocation.c.qty), 0))
+            .select_from(
+                allocation.join(
+                    commitment,
+                    and_(
+                        commitment.c.tenant_id == allocation.c.tenant_id,
+                        commitment.c.id == allocation.c.commitment_id,
+                    ),
+                )
+            )
+            .where(
+                allocation.c.tenant_id == tenant_id,
+                allocation.c.lot_id == lot_id,
+                allocation.c.released_at.is_(None),
+                commitment.c.status.in_(("ACTIVE", "PARTIALLY_FULFILLED")),
             )
         )
         return Decimal(result.scalar_one() or 0)
@@ -227,6 +246,33 @@ class NumberedRepository:
         balance = ledger_tables.inventory_balance_lot
         status = registry_tables.inventory_status
         location = registry_tables.location
+        allocation = ledger_tables.inventory_commitment_allocation
+        commitment = ledger_tables.inventory_commitment
+        committed = (
+            select(func.coalesce(func.sum(allocation.c.qty), 0))
+            .select_from(
+                allocation.join(
+                    commitment,
+                    and_(
+                        commitment.c.tenant_id == allocation.c.tenant_id,
+                        commitment.c.id == allocation.c.commitment_id,
+                    ),
+                )
+            )
+            .where(
+                allocation.c.tenant_id == balance.c.tenant_id,
+                allocation.c.lot_id == balance.c.lot_id,
+                allocation.c.released_at.is_(None),
+                commitment.c.status.in_(("ACTIVE", "PARTIALLY_FULFILLED")),
+                commitment.c.item_id == balance.c.item_id,
+                commitment.c.location_id == balance.c.location_id,
+                commitment.c.inventory_status_id == balance.c.inventory_status_id,
+                commitment.c.ownership == balance.c.ownership,
+            )
+            .correlate(balance)
+            .scalar_subquery()
+            .label("qty_committed")
+        )
         stmt = (
             select(
                 balance.c.location_id,
@@ -235,8 +281,8 @@ class NumberedRepository:
                 status.c.code.label("status_code"),
                 balance.c.ownership,
                 balance.c.qty_on_hand,
-                balance.c.qty_committed,
-                balance.c.expiry_date,
+                committed,
+                t.lot.c.expiry_date.label("expiry_date"),
             )
             .select_from(
                 balance.join(
@@ -244,6 +290,9 @@ class NumberedRepository:
                 ).join(
                     status,
                     and_(status.c.tenant_id == balance.c.tenant_id, status.c.id == balance.c.inventory_status_id),
+                ).join(
+                    t.lot,
+                    and_(t.lot.c.tenant_id == balance.c.tenant_id, t.lot.c.id == balance.c.lot_id),
                 )
             )
             .where(balance.c.tenant_id == tenant_id, balance.c.lot_id == lot_id)
@@ -268,6 +317,30 @@ class NumberedRepository:
         ownership: str | None = None,
     ) -> list[dict[str, Any]]:
         balance = ledger_tables.inventory_balance_lot
+        allocation = ledger_tables.inventory_commitment_allocation
+        commitment = ledger_tables.inventory_commitment
+        committed = (
+            select(func.coalesce(func.sum(allocation.c.qty), 0))
+            .select_from(
+                allocation.join(
+                    commitment,
+                    and_(
+                        commitment.c.tenant_id == allocation.c.tenant_id,
+                        commitment.c.id == allocation.c.commitment_id,
+                    ),
+                )
+            )
+            .where(
+                allocation.c.tenant_id == tenant_id,
+                allocation.c.lot_id == t.lot.c.id,
+                allocation.c.released_at.is_(None),
+                commitment.c.status.in_(("ACTIVE", "PARTIALLY_FULFILLED")),
+                commitment.c.item_id == t.lot.c.item_id,
+            )
+            .correlate(t.lot)
+            .scalar_subquery()
+            .label("qty_committed")
+        )
         stmt = (
             select(
                 t.lot.c.id.label("lot_id"),
@@ -278,7 +351,7 @@ class NumberedRepository:
                 balance.c.inventory_status_id,
                 balance.c.ownership,
                 balance.c.qty_on_hand,
-                balance.c.qty_committed,
+                committed,
             )
             .select_from(
                 t.lot.join(
@@ -344,7 +417,6 @@ class NumberedRepository:
         current_location_id: UUID | str | None = None,
         current_status_id: UUID | str | None = None,
         ownership: str | None = None,
-        customer_ref: str | None = None,
         limit: int = 100,
         offset: int = 0,
     ) -> list[dict[str, Any]]:
@@ -361,8 +433,6 @@ class NumberedRepository:
             stmt = stmt.where(t.serial_number.c.current_status_id == current_status_id)
         if ownership:
             stmt = stmt.where(t.serial_number.c.ownership == ownership)
-        if customer_ref:
-            stmt = stmt.where(t.serial_number.c.customer_ref == customer_ref)
         stmt = stmt.order_by(t.serial_number.c.serial_number).limit(limit).offset(offset)
         return [_row_dict(row) for row in (await self.session.execute(stmt)).mappings().all()]
 

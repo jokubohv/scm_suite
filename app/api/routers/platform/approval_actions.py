@@ -2,7 +2,7 @@
 
 Additive to the existing read endpoints in ``app/api/routers/platform/approvals.py`` (not edited):
 POST decisions (APPROVE/REJECT/DELEGATE/RECALL) and GET status/progress. Every route requires the
-single catalogued scope ``platform.approval.act`` (deny-by-default); decisions support an optional
+single catalogued scope ``platform.approval.act`` (deny-by-default); decisions require an
 ``Idempotency-Key`` header with replay safety. Lifecycle semantics live in
 :mod:`app.core.approvals` (sequential/parallel steps, requester≠approver SoD, terminal guards).
 """
@@ -11,10 +11,11 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from app.api.deps import DbDep, PrincipalDep, require_scope
+from app.api.idempotency import IdempotencyHeader
 from app.api.routing import SCMAPIRoute
 from app.api.schemas.common import PROBLEM_RESPONSES
 from app.api.schemas.platform import PlatformObject
@@ -42,7 +43,7 @@ async def decide_approval(
     session: DbDep,
     principal: PrincipalDep,
     _: ApprovalActor,
-    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+    idempotency_key: IdempotencyHeader = None,
 ) -> dict[str, Any]:
     service = _service(session)
     return await service.decide(

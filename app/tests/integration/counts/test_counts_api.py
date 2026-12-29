@@ -7,7 +7,7 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError
 
 from app.core.models import platform as p
@@ -243,7 +243,12 @@ async def test_snapshot_rows_are_immutable(client: Any, db_session: Any) -> None
     await db_session.rollback()
 
 
-async def test_consigned_position_is_prohibited_from_t20(client: Any, db_session: Any) -> None:
+async def test_consigned_count_posts_t23_not_t20(client: Any, db_session: Any) -> None:
+    """D-15 override: CONSIGNED positions are counted and post via T-23, never through T-20.
+
+    This replaces the pre-D-15 expectation that consigned positions were excluded / rejected by the
+    T-20 guard. T-20 stays owned-only; T-23 is the consigned adjustment path.
+    """
     await seed_balance(
         db_session, tenant_id=TENANT_ID, item_id=ITEM_A, location_id=LOCATION_ID, status_id=STATUS_ID,
         qty="2", value="8", ownership="CONSIGNED",
@@ -252,13 +257,34 @@ async def test_consigned_position_is_prohibited_from_t20(client: Any, db_session
     count = await _create_manual_count(client)
     await _start_count(client, count["count_id"])
     lines = (await client.get(f"/api/v1/inventory-counts/{count['count_id']}/lines")).json()["items"]
+    assert {line["ownership"] for line in lines} == {"OWNED", "CONSIGNED"}
     payload = [{"line_id": line["id"], "counted_qty": "1"} for line in lines]
     await _capture(client, count["count_id"], payload)
     submitted = await client.post(f"/api/v1/inventory-counts/{count['count_id']}/submit", headers=idem())
     assert submitted.status_code == 200
     approved = await client.post(f"/api/v1/inventory-counts/{count['count_id']}/approve", headers=idem())
-    assert approved.status_code == 409, approved.text
-    assert approved.json()["code"] == "PROHIBITED_COUNT_TYPE"
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["status"] == "POSTED"
+    txns = (
+        await db_session.execute(
+            text(
+                "SELECT transaction_type FROM inventory_ledger.inventory_transaction "
+                "WHERE tenant_id=:t AND source_doc_type='INVENTORY_COUNT' AND source_doc_id=:c"
+            ),
+            {"t": TENANT_ID, "c": count["count_id"]},
+        )
+    ).mappings().all()
+    assert {row["transaction_type"] for row in txns} == {"T-20", "T-23"}
+    consigned_on_t20 = await db_session.execute(
+        text(
+            "SELECT count(*) FROM inventory_ledger.inventory_transaction_line l "
+            "JOIN inventory_ledger.inventory_transaction t ON t.tenant_id=l.tenant_id AND t.id=l.inventory_transaction_id "
+            "WHERE t.tenant_id=:t AND t.source_doc_type='INVENTORY_COUNT' AND t.source_doc_id=:c "
+            "AND t.transaction_type='T-20' AND l.ownership='CONSIGNED'"
+        ),
+        {"t": TENANT_ID, "c": count["count_id"]},
+    )
+    assert int(consigned_on_t20.scalar_one()) == 0
 
 
 async def test_disabled_flag_blocks_writes_but_reads_work(client: Any, db_session: Any) -> None:

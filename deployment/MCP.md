@@ -27,8 +27,8 @@ schemas, resources and prompts.
 
 ## Tool catalogue
 
-The server derives a **255-tool** curated catalogue from the runtime OpenAPI document (982 paths /
-1,259 operations):
+The server derives a **255-tool** curated catalogue from the runtime OpenAPI document (995 paths /
+1,282 operations; 276 legacy aliases deprecated, 1,263 ops with `x-required-scopes`):
 
 - CRUD tools for items, UOMs, locations, bins, inventory statuses, lots, adjustments, transfers,
   counts, fulfilments, inventory transactions, vendors, purchase orders, receipts, bills, warehouses,
@@ -45,7 +45,7 @@ The server derives a **255-tool** curated catalogue from the runtime OpenAPI doc
 Every tool input schema is generated from the runtime OpenAPI contract. All request bodies are typed in
 the runtime API contract (0 opaque body operations), so all **144 body-bearing MCP tools** expose real
 fields, required flags, enums and nested line schemas. Every tool inherits the caller's tenant and
-API-key scopes. Write calls automatically receive an `Idempotency-Key`; approval tools require a key
+API-key scopes. Every mutating REST call requires an `Idempotency-Key` (R-11 full policy); write calls automatically receive one and approval tools require a key
 with the relevant approval scope.
 
 ## Examples

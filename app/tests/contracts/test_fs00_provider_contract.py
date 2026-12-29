@@ -117,7 +117,7 @@ def test_app_openapi_covers_the_committed_builder_fragment() -> None:
             problems.append(f"{method} {path}: expected exactly one scope, got {scopes}")
         if scopes and scopes[0] not in catalogue:
             problems.append(f"{method} {path}: scope outside catalogue: {scopes}")
-        if not scopes and allowlist not in {"public", "self-service"}:
+        if not scopes and allowlist not in {"public", "self-service", "api-key"}:
             problems.append(f"{method} {path}: no scope and no valid allowlist ({allowlist!r})")
         if scopes and allowlist:
             problems.append(f"{method} {path}: declared both a scope and an allowlist")
@@ -137,7 +137,6 @@ def test_app_openapi_covers_implemented_aggregate_operations() -> None:
     missing = sorted(f"{method} {path}" for method, path in implemented if (method, path) not in app_ops)
     assert missing == [], f"aggregate operations marked implemented are missing from app OpenAPI: {missing}"
 
-    fragment_ops = utils.fragment_operations(utils.platform_fragment())
     counts = aggregate["x-counts"]
     implemented_total = sum(1 for operation in aggregate_ops.values() if operation.get("x-implemented") is True)
     assert counts["implemented_operations"] == implemented_total

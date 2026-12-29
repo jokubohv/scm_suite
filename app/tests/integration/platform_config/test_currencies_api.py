@@ -89,6 +89,30 @@ async def test_currency_if_match_stale_version(app_client: Any) -> None:
     assert stale.json()["code"] == "PRECONDITION_FAILED"
 
 
+async def test_currency_get_emits_version_etag_and_if_match_round_trip(app_client: Any) -> None:
+    created = await app_client.post(PREFIX, json={"code": "ZZX"})
+    assert created.status_code == 201, created.text
+    fetched = await app_client.get(f"{PREFIX}/ZZX")
+    assert fetched.status_code == 200, fetched.text
+    body = fetched.json()
+    assert body["version"] == created.json()["version"] == 1
+    assert fetched.headers["etag"] == f'"{body["version"]}"'
+
+    patched = await app_client.patch(
+        f"{PREFIX}/ZZX", json={"is_active": False}, headers={"If-Match": fetched.headers["etag"]}
+    )
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["version"] == 2
+    refreshed = await app_client.get(f"{PREFIX}/ZZX")
+    assert refreshed.json()["version"] == 2 and refreshed.headers["etag"] == '"2"'
+
+    stale = await app_client.patch(
+        f"{PREFIX}/ZZX", json={"is_active": True}, headers={"If-Match": fetched.headers["etag"]}
+    )
+    assert stale.status_code == 412, stale.text
+    assert stale.json()["code"] == "PRECONDITION_FAILED"
+
+
 async def test_currency_requires_catalogued_scope(client_factory: Any, principal: Any) -> None:
     from app.api.deps import Principal
 

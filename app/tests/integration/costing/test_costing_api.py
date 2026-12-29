@@ -5,10 +5,10 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from app.modules.costing import tables as ct
 from app.tests.integration.costing.conftest import (
@@ -150,14 +150,30 @@ async def test_standard_cost_overlap_guard(client: Any, seeded: dict[str, Any]) 
     assert overlapping.json()["code"] == "STANDARD_COST_OVERLAP"
 
 
-async def test_revaluation_lifecycle(client: Any, seeded: dict[str, Any]) -> None:
+async def test_revaluation_lifecycle(client: Any, db_session: Any, seeded: dict[str, Any]) -> None:
+    # R-02: a revaluation revalues real on-hand stock and posts a T-24 transaction (not a bare flip).
+    await db_session.execute(
+        ct.item_cost.insert().values(
+            id=uuid4(),
+            tenant_id=TENANT_ID,
+            item_id=ITEM_A,
+            location_id=LOCATION_ID,
+            costing_method="AVERAGE",
+            qty_on_hand=Decimal("10"),
+            value_base=Decimal("50"),
+            avg_cost=Decimal("5"),
+            status="CURRENT",
+            version=1,
+        )
+    )
+    await db_session.flush()
     created = await client.post(
         "/api/v1/cost-revaluations",
         json={
             "revaluation_type": "STANDARD_CHANGE",
             "reason": "annual standard update",
             "lines": [
-                {"item_id": str(ITEM_A), "old_cost": "5", "new_cost": "6", "qty": "10"},
+                {"item_id": str(ITEM_A), "location_id": str(LOCATION_ID), "old_cost": "5", "new_cost": "6", "qty": "10"},
             ],
         },
         headers=idem(),
@@ -172,9 +188,37 @@ async def test_revaluation_lifecycle(client: Any, seeded: dict[str, Any]) -> Non
     approved = await client.post(f"/api/v1/cost-revaluations/{revaluation_id}/approve", headers=idem())
     assert approved.status_code == 200
     posted = await client.post(f"/api/v1/cost-revaluations/{revaluation_id}/post", headers=idem())
-    assert posted.status_code == 200
+    assert posted.status_code == 200, posted.text
     assert posted.json()["status"] == "POSTED"
     assert posted.json()["document_number"].startswith("REVAL-")
+    posted_txn_id = posted.json()["posted_transaction_id"]
+    assert posted_txn_id, "POSTED revaluation must reference its T-24 transaction"
+
+    txn = (await db_session.execute(
+        text("SELECT transaction_type, total_value_base FROM inventory_ledger.inventory_transaction "
+             "WHERE tenant_id = :t AND id = :id"),
+        {"t": TENANT_ID, "id": UUID(str(posted_txn_id))},
+    )).one()
+    assert txn[0] == "T-24"
+    assert Decimal(str(txn[1])) == Decimal("10")
+    entries = (await db_session.execute(
+        text("SELECT movement_type, value_delta, inventory_transaction_id FROM costing.cost_ledger_entry "
+             "WHERE tenant_id = :t AND inventory_transaction_id = :id"),
+        {"t": TENANT_ID, "id": UUID(str(posted_txn_id))},
+    )).all()
+    assert [(row[0], Decimal(str(row[1]))) for row in entries] == [("REVALUE", Decimal("10"))]
+    cost = (await db_session.execute(
+        select(ct.item_cost).where(ct.item_cost.c.tenant_id == TENANT_ID, ct.item_cost.c.item_id == ITEM_A)
+    )).mappings().one()
+    assert Decimal(str(cost["value_base"])) == Decimal("60")
+    assert Decimal(str(cost["avg_cost"])) == Decimal("6")
+    line_txn = (await db_session.execute(
+        text("SELECT inventory_transaction_id FROM costing.cost_revaluation_line "
+             "WHERE tenant_id = :t AND cost_revaluation_id = :id"),
+        {"t": TENANT_ID, "id": UUID(revaluation_id)},
+    )).scalar_one()
+    assert str(line_txn) == str(posted_txn_id)
+
     # invalid transition
     invalid = await client.post(f"/api/v1/cost-revaluations/{revaluation_id}/approve", headers=idem())
     assert invalid.status_code == 409
@@ -208,6 +252,15 @@ async def test_landed_cost_allocation_sums_to_line_amount(client: Any, db_sessio
             {"id": line_id, "t": TENANT_ID, "receipt": receipt_id, "line": index + 1,
              "item": item_id, "qty": Decimal("2") if index == 0 else Decimal("6")},
         )
+    # Landed cost capitalises into real on-hand stock (R-02: cost ledger LANDED effect on T-26).
+    for item_id, qty, value in ((ITEM_A, "2", "10"), (ITEM_B, "6", "30")):
+        await db_session.execute(
+            ct.item_cost.insert().values(
+                id=uuid4(), tenant_id=TENANT_ID, item_id=item_id, location_id=LOCATION_ID,
+                costing_method="AVERAGE", qty_on_hand=Decimal(qty), value_base=Decimal(value),
+                avg_cost=Decimal("5"), status="CURRENT", version=1,
+            )
+        )
     await db_session.flush()
     created = await client.post(
         "/api/v1/landed-costs",
@@ -216,8 +269,10 @@ async def test_landed_cost_allocation_sums_to_line_amount(client: Any, db_sessio
             "allocation_basis": "QUANTITY",
             "currency_code": "USD",
             "receipt_refs": [
-                {"item_receipt_line_id": str(receipt_line_ids[0]), "item_id": str(ITEM_A), "qty": "2", "weight": "1", "amount": "20"},
-                {"item_receipt_line_id": str(receipt_line_ids[1]), "item_id": str(ITEM_B), "qty": "6", "weight": "1", "amount": "60"},
+                {"item_receipt_line_id": str(receipt_line_ids[0]), "item_id": str(ITEM_A), "qty": "2", "weight": "1", "amount": "20",
+                 "location_id": str(LOCATION_ID), "inventory_status_id": seeded["status_id"]},
+                {"item_receipt_line_id": str(receipt_line_ids[1]), "item_id": str(ITEM_B), "qty": "6", "weight": "1", "amount": "60",
+                 "location_id": str(LOCATION_ID), "inventory_status_id": seeded["status_id"]},
             ],
             "lines": [{"description": "Freight", "amount": "8"}],
         },
@@ -232,6 +287,8 @@ async def test_landed_cost_allocation_sums_to_line_amount(client: Any, db_sessio
     posted = await client.post(f"/api/v1/landed-costs/{landed_id}/post", headers=idem())
     assert posted.status_code == 200, posted.text
     assert posted.json()["status"] == "POSTED"
+    posted_txn_id = posted.json()["posted_transaction_id"]
+    assert posted_txn_id, "POSTED landed cost must reference its T-26 transaction"
 
     allocations = await client.get(f"/api/v1/landed-costs/{landed_id}/allocations")
     assert allocations.status_code == 200
@@ -239,6 +296,40 @@ async def test_landed_cost_allocation_sums_to_line_amount(client: Any, db_sessio
     assert body["total_allocated"] == "8.000000000000"
     assert len(body["items"]) == 2
     assert {row["allocated_amount"] for row in body["items"]} == {"2.000000000000", "6.000000000000"}
+
+    # One real T-26 transaction + one LANDED cost ledger entry per movement, item_cost capitalised.
+    txn = (await db_session.execute(
+        text("SELECT transaction_type, source_doc_type, total_value_base, fiscal_period_id "
+             "FROM inventory_ledger.inventory_transaction WHERE tenant_id = :t AND id = :id"),
+        {"t": TENANT_ID, "id": UUID(str(posted_txn_id))},
+    )).one()
+    assert txn[0] == "T-26" and txn[1] == "LANDED_COST"
+    assert Decimal(str(txn[2])) == Decimal("8")
+    # M-23 / C-20: the T-26 transaction has a fiscal period; the landed-cost document and its
+    # cost_ledger_entry rows carry the same period.
+    assert txn[3] is not None
+    landed_period = (await db_session.execute(
+        text("SELECT fiscal_period_id FROM costing.landed_cost WHERE tenant_id = :t AND id = :id"),
+        {"t": TENANT_ID, "id": UUID(landed_id)},
+    )).scalar_one()
+    assert landed_period == txn[3]
+    entries = (await db_session.execute(
+        text("SELECT movement_type, sum(value_delta), count(*) AS rows, "
+             "       count(*) FILTER (WHERE fiscal_period_id = :period) AS rows_with_period "
+             "FROM costing.cost_ledger_entry "
+             "WHERE tenant_id = :t AND inventory_transaction_id = :id GROUP BY movement_type"),
+        {"t": TENANT_ID, "id": UUID(str(posted_txn_id)), "period": txn[3]},
+    )).all()
+    assert [(row[0], Decimal(str(row[1]))) for row in entries] == [("LANDED", Decimal("8"))]
+    assert entries[0][2] == entries[0][3] == 2  # both LANDED entries carry the txn's period
+    costs = {
+        str(row["item_id"]): row
+        for row in (await db_session.execute(
+            select(ct.item_cost).where(ct.item_cost.c.tenant_id == TENANT_ID)
+        )).mappings().all()
+    }
+    assert Decimal(str(costs[str(ITEM_A)]["value_base"])) == Decimal("12")
+    assert Decimal(str(costs[str(ITEM_B)]["value_base"])) == Decimal("36")
 
 
 async def test_estimated_landed_cost_template(client: Any, seeded: dict[str, Any]) -> None:
@@ -294,11 +385,31 @@ async def test_cogs_adjustment_lifecycle(client: Any, db_session: Any, seeded: d
     assert (await client.post(f"/api/v1/cogs-adjustments/{adjustment_id}/submit", headers=idem())).status_code == 200
     assert (await client.post(f"/api/v1/cogs-adjustments/{adjustment_id}/approve", headers=idem())).status_code == 200
     posted = await client.post(f"/api/v1/cogs-adjustments/{adjustment_id}/post", headers=idem())
-    assert posted.status_code == 200
+    assert posted.status_code == 200, posted.text
     assert posted.json()["status"] == "POSTED"
+    posted_txn_id = posted.json()["posted_transaction_id"]
+    assert posted_txn_id, "POSTED COGS adjustment must reference its T-25 transaction"
+    txn = (await db_session.execute(
+        text("SELECT transaction_type, total_value_base FROM inventory_ledger.inventory_transaction "
+             "WHERE tenant_id = :t AND id = :id"),
+        {"t": TENANT_ID, "id": UUID(str(posted_txn_id))},
+    )).one()
+    assert txn[0] == "T-25"
+    assert Decimal(str(txn[1])) == Decimal("3.5")
+    entries = (await db_session.execute(
+        text("SELECT movement_type, value_delta FROM costing.cost_ledger_entry "
+             "WHERE tenant_id = :t AND inventory_transaction_id = :id"),
+        {"t": TENANT_ID, "id": UUID(str(posted_txn_id))},
+    )).all()
+    assert [(row[0], Decimal(str(row[1]))) for row in entries] == [("COGS_ADJUST", Decimal("3.5"))]
+    # A COGS true-up does not change the inventory value projection.
+    cost = (await db_session.execute(
+        select(ct.item_cost).where(ct.item_cost.c.tenant_id == TENANT_ID, ct.item_cost.c.item_id == ITEM_A)
+    )).mappings().one()
+    assert Decimal(str(cost["value_base"])) == Decimal("50")
 
 
-async def test_costing_group_and_balances(client: Any, seeded: dict[str, Any]) -> None:
+async def test_costing_group_and_balances(client: Any, db_session: Any, seeded: dict[str, Any]) -> None:
     created = await client.post(
         "/api/v1/location-costing-groups",
         json={
@@ -313,8 +424,40 @@ async def test_costing_group_and_balances(client: Any, seeded: dict[str, Any]) -
     group = created.json()
     assert group["status"] == "ACTIVE"
     assert len(group["members"]) == 1
-    balances = await client.get("/api/v1/group-average-balances")
+
+    # P4-1 / D-07: GET /group-average-balances is a derived read of the canonical (item, group)
+    # item_cost row; there is no group_average_balance mirror table (0041 dropped it).
+    await db_session.execute(
+        ct.item_cost.insert().values(
+            id=uuid4(),
+            tenant_id=TENANT_ID,
+            item_id=ITEM_A,
+            location_id=None,
+            location_costing_group_id=UUID(group["id"]),
+            lot_id=None,
+            serial_id=None,
+            costing_method="GROUP_AVERAGE",
+            qty_on_hand=Decimal("30"),
+            value_base=Decimal("210"),
+            avg_cost=Decimal("7"),
+            last_cost_ledger_seq=3,
+            status="CURRENT",
+        )
+    )
+    balances = await client.get("/api/v1/group-average-balances", params={"group_id": group["id"]})
     assert balances.status_code == 200
+    derived = balances.json()
+    assert derived["count"] == 1
+    row = derived["items"][0]
+    assert row["item_id"] == str(ITEM_A)
+    assert row["location_costing_group_id"] == group["id"]
+    assert Decimal(str(row["qty_on_hand"])) == Decimal("30")
+    assert Decimal(str(row["value_base"])) == Decimal("210")
+    assert Decimal(str(row["avg_cost"])) == Decimal("7")
+    assert row["last_cost_ledger_seq"] == 3
+    assert row["status"] == "CURRENT"
+    empty = await client.get("/api/v1/group-average-balances", params={"group_id": str(uuid4())})
+    assert empty.status_code == 200 and empty.json()["count"] == 0
     listing = await client.get("/api/v1/location-costing-groups")
     assert listing.status_code == 200
     assert any(row["code"] == "GRP1" for row in listing.json()["items"])

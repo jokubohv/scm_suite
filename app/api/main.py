@@ -10,6 +10,8 @@ from typing import Any
 from fastapi import Depends, FastAPI, Header, HTTPException, Response
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
+from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
+from starlette.requests import Request
 
 from app import __version__
 from app.api.deps import authenticate_api_key, reject_empty_create_body
@@ -49,9 +51,14 @@ from app.api.routers.traceability import router as traceability_router
 from app.api.routers.traceability_numbered import router as traceability_numbered_router
 from app.api.routers.wms import router as wms_router
 from app.api.schemas.common import PROBLEM_RESPONSES, HealthOut, ReadyOut
-from app.api.security_metadata import apply_security_schemes
+from app.api.security_metadata import apply_scope_metadata, apply_security_schemes
 from app.core.config import get_settings
+from app.core.context import get_request_context
 from app.core.logging import configure_logging
+from app.core.posting_freeze import PostingFreeze, get_posting_freeze
+
+POSTING_FROZEN_CODE = "POSTING_FROZEN"
+POSTING_FROZEN_MEDIA_TYPE = "application/problem+json"
 
 
 @asynccontextmanager
@@ -60,8 +67,77 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     yield
 
 
+def _posting_frozen_response(request: Request, scope: str, freeze: PostingFreeze) -> JSONResponse:
+    """Build the explicit 409 problem+json answer for a frozen posting command.
+
+    Runs before auth/validation/DB so no credential or database access is needed (or attempted).
+    The envelope follows ``app.api.errors.problem_response`` and adds ``scope`` and RFC 9457
+    ``detail`` so an operator/client can tell exactly which kill switch matched.
+    """
+    ctx = get_request_context()
+    correlation_id = (
+        (ctx.correlation_id if ctx else None)
+        or getattr(request.state, "correlation_id", None)
+        or request.headers.get("X-Request-ID")
+    )
+    trace_id = (
+        (ctx.trace_id if ctx else None) or getattr(request.state, "trace_id", None) or request.headers.get("X-Trace-ID")
+    )
+    message = (
+        f"posting is frozen for scope {scope!r} by the operator POSTING_FREEZE switch; "
+        "reads and unrelated commands remain available"
+    )
+    payload: dict[str, Any] = {
+        "type": "about:blank",
+        "title": POSTING_FROZEN_CODE,
+        "status": 409,
+        "code": POSTING_FROZEN_CODE,
+        "message": message,
+        "detail": message,
+        "scope": scope,
+        "details": [
+            {
+                "scope": scope,
+                "method": request.method,
+                "path": request.url.path,
+                "configured": list(freeze.configured),
+            }
+        ],
+        "correlation_id": correlation_id,
+        "trace_id": trace_id,
+    }
+    response = JSONResponse(status_code=409, content=payload, media_type=POSTING_FROZEN_MEDIA_TYPE)
+    if correlation_id:
+        response.headers["X-Request-ID"] = correlation_id
+    if trace_id:
+        response.headers["X-Trace-ID"] = trace_id
+    return response
+
+
+class PostingFreezeMiddleware(BaseHTTPMiddleware):
+    """Fail-closed HTTP gate for the Phase 0 posting freeze scopes.
+
+    Registered inside ``RequestContextMiddleware`` (which is outermost) so a blocked command still
+    gets correlation ids/logging, and outside the router/dependency stack so it blocks before auth,
+    request-body validation and any database work.
+    """
+
+    def __init__(self, app: Any, *, freeze: PostingFreeze) -> None:
+        super().__init__(app)
+        self._freeze = freeze
+
+    async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
+        scope = self._freeze.scope_for_request(request.method, request.url.path)
+        if scope is not None:
+            return _posting_frozen_response(request, scope, self._freeze)
+        return await call_next(request)
+
+
 def create_app() -> FastAPI:
     settings = get_settings()
+    # Parse/validate POSTING_FREEZE once per app instance: an unknown scope fails app creation loudly
+    # (never silently unfreezes). Changing the env requires restarting the API/worker process.
+    posting_freeze = get_posting_freeze(settings)
     app = FastAPI(
         title="Inventory Platform",
         version=__version__,
@@ -119,6 +195,9 @@ def create_app() -> FastAPI:
         )
 
     install_error_handlers(app)
+    # Starlette wraps middleware in reverse registration order: PostingFreeze is inner (runs after
+    # RequestContext sets the correlation context and before routing/auth/DB), RequestContext outer.
+    app.add_middleware(PostingFreezeMiddleware, freeze=posting_freeze)
     app.add_middleware(RequestContextMiddleware)
     register_router(platform_ops.router)
     register_router(platform_approvals.router)
@@ -201,6 +280,7 @@ def create_app() -> FastAPI:
             return app.openapi_schema
         schema = original_openapi()
         apply_security_schemes(schema)
+        apply_scope_metadata(app, schema)
         app.openapi_schema = schema
         return schema
 

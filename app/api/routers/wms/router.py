@@ -10,6 +10,7 @@ Each route declares exactly one catalogued scope (``ROUTE_SCOPES``); state-chang
 
 from __future__ import annotations
 
+import re
 from typing import Annotated, Any, NoReturn
 
 from fastapi import APIRouter, Body, Depends, Header, HTTPException
@@ -128,7 +129,7 @@ from app.api.schemas.wms import (
     WaveReleaseSchedulePage,
     WaveReleaseScheduleUpdate,
 )
-from app.modules.wms.errors import WmsError
+from app.modules.wms.errors import PreconditionInvalid, WmsError
 from app.modules.wms.service import WmsService
 
 router = APIRouter(prefix="/api/v1", responses=PROBLEM_RESPONSES, tags=["wms"], route_class=SCMAPIRoute)
@@ -153,6 +154,48 @@ def _route(method: str, path: str, scope: str) -> None:
 
 
 IdempotencyHeader = Annotated[str | None, Header(alias="Idempotency-Key")]
+IfMatch = Annotated[str | None, Header(alias="If-Match")]
+_IF_MATCH_RE = re.compile(r'^(?:W/)?(?:"([1-9][0-9]*)"|([1-9][0-9]*))$')
+
+
+def _parse_if_match(value: str | None) -> int | None:
+    """Parse an optional ``If-Match`` header (bare integer, ``"3"`` or ``W/"3"``)."""
+    if value is None:
+        return None
+    match = _IF_MATCH_RE.fullmatch(value.strip())
+    if match is None:
+        raise PreconditionInvalid(
+            'If-Match must be a positive integer version or quoted ETag (e.g. 3, "3", W/"3")'
+        )
+    return int(match.group(1) or match.group(2))
+
+
+def _body_version(value: Any) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        raise PreconditionInvalid("body version must be a positive integer")
+    if isinstance(value, int):
+        parsed = value
+    elif isinstance(value, str) and re.fullmatch(r"[1-9][0-9]*", value.strip()):
+        parsed = int(value.strip())
+    else:
+        raise PreconditionInvalid("body version must be a positive integer")
+    if parsed < 1:
+        raise PreconditionInvalid("body version must be a positive integer")
+    return parsed
+
+
+def _expected_version(if_match: str | None, body_version: Any = None) -> int | None:
+    """Merge ``If-Match`` and optional body ``version``; mismatches are a 422 precondition error."""
+    header = _parse_if_match(if_match)
+    body = _body_version(body_version)
+    if header is not None and body is not None and header != body:
+        raise PreconditionInvalid(
+            "If-Match version does not match body version",
+            details={"if_match": header, "body_version": body},
+        )
+    return header if header is not None else body
 
 
 def _raise(exc: Exception) -> NoReturn:
@@ -214,12 +257,14 @@ async def get_warehouse(id: str, db: DbDep, principal: PrincipalDep) -> dict[str
 
 @router.patch("/warehouses/{id}", response_model=WarehouseOut, dependencies=[Depends(require_scope(WMS_SETUP))])
 async def update_warehouse(
-    id: str, db: DbDep, principal: PrincipalDep, body: WarehouseUpdate = Body(...)
+    id: str, db: DbDep, principal: PrincipalDep, body: WarehouseUpdate = Body(...),
+    if_match: IfMatch = None,
 ) -> dict[str, Any]:
     payload = body.model_dump(exclude_unset=True)
     try:
+        expected = _expected_version(if_match, payload.get("version"))
         return await _service(db, principal).update_warehouse(
-            id, payload, actor_id=principal.app_user_id, expected_version=payload.get("version")
+            id, payload, actor_id=principal.app_user_id, expected_version=expected
         )
     except Exception as exc:  # noqa: BLE001
         _raise(exc)
@@ -334,16 +379,18 @@ async def create_stock_location(
 
 @router.patch("/item-stock-locations", response_model=ItemStockLocationOut, dependencies=[Depends(require_scope(WMS_SETUP))])
 async def update_stock_location(
-    db: DbDep, principal: PrincipalDep, body: ItemStockLocationUpdate = Body(...)
+    db: DbDep, principal: PrincipalDep, body: ItemStockLocationUpdate = Body(...),
+    if_match: IfMatch = None,
 ) -> dict[str, Any]:
     payload = body.model_dump(exclude_unset=True)
     stock_id = payload.get("id")
     if not stock_id:
         raise HTTPException(status_code=422, detail={"code": "VALIDATION_FAILED", "message": "id is required"})
     try:
+        expected = _expected_version(if_match, payload.get("version"))
         return await _service(db, principal).update_setup(
             "stock-locations", stock_id, payload, actor_id=principal.app_user_id,
-            expected_version=payload.get("version"),
+            expected_version=expected,
         )
     except Exception as exc:  # noqa: BLE001
         _raise(exc)
@@ -430,15 +477,19 @@ async def create_pick_strategy(
 
 
 @router.patch("/pick-strategies", response_model=PickStrategyOut, dependencies=[Depends(require_scope(WMS_SETUP))])
-async def update_pick_strategy(db: DbDep, principal: PrincipalDep, body: PickStrategyUpdate = Body(...)) -> dict[str, Any]:
+async def update_pick_strategy(
+    db: DbDep, principal: PrincipalDep, body: PickStrategyUpdate = Body(...),
+    if_match: IfMatch = None,
+) -> dict[str, Any]:
     payload = body.model_dump(exclude_unset=True)
     strategy_id = payload.get("id")
     if not strategy_id:
         raise HTTPException(status_code=422, detail={"code": "VALIDATION_FAILED", "message": "id is required"})
     try:
+        expected = _expected_version(if_match, payload.get("version"))
         return await _service(db, principal).update_strategy(
             "pick-strategies", strategy_id, payload, actor_id=principal.app_user_id,
-            expected_version=payload.get("version"),
+            expected_version=expected,
         )
     except Exception as exc:  # noqa: BLE001
         _raise(exc)
@@ -469,16 +520,18 @@ async def create_putaway_strategy(
 
 @router.patch("/putaway-strategies", response_model=PutawayStrategyOut, dependencies=[Depends(require_scope(WMS_SETUP))])
 async def update_putaway_strategy(
-    db: DbDep, principal: PrincipalDep, body: PutawayStrategyUpdate = Body(...)
+    db: DbDep, principal: PrincipalDep, body: PutawayStrategyUpdate = Body(...),
+    if_match: IfMatch = None,
 ) -> dict[str, Any]:
     payload = body.model_dump(exclude_unset=True)
     strategy_id = payload.get("id")
     if not strategy_id:
         raise HTTPException(status_code=422, detail={"code": "VALIDATION_FAILED", "message": "id is required"})
     try:
+        expected = _expected_version(if_match, payload.get("version"))
         return await _service(db, principal).update_strategy(
             "putaway-strategies", strategy_id, payload, actor_id=principal.app_user_id,
-            expected_version=payload.get("version"),
+            expected_version=expected,
         )
     except Exception as exc:  # noqa: BLE001
         _raise(exc)
@@ -1007,15 +1060,17 @@ async def create_wave_release_schedule(
 
 @router.patch("/wave-release-schedules", response_model=WaveReleaseScheduleOut, dependencies=[Depends(require_scope(WMS_SETUP))])
 async def update_wave_release_schedule(
-    db: DbDep, principal: PrincipalDep, body: WaveReleaseScheduleUpdate = Body(...)
+    db: DbDep, principal: PrincipalDep, body: WaveReleaseScheduleUpdate = Body(...),
+    if_match: IfMatch = None,
 ) -> dict[str, Any]:
     payload = body.model_dump(exclude_unset=True)
     schedule_id = payload.get("id")
     if not schedule_id:
         raise HTTPException(status_code=422, detail={"code": "VALIDATION_FAILED", "message": "id is required"})
     try:
+        expected = _expected_version(if_match, payload.get("version"))
         return await _service(db, principal).update_wave_release_schedule(
-            schedule_id, payload, actor_id=principal.app_user_id, expected_version=payload.get("version")
+            schedule_id, payload, actor_id=principal.app_user_id, expected_version=expected
         )
     except Exception as exc:  # noqa: BLE001
         _raise(exc)
@@ -1412,12 +1467,14 @@ async def create_cart(
 @router.patch("/wms/carts/{id}", response_model=CartOut, dependencies=[Depends(require_scope(WMS_ADMIN))])
 async def update_cart(
     id: str, db: DbDep, principal: PrincipalDep, body: CartUpdate = Body(...),
-    idempotency_key: IdempotencyHeader = None,
+    idempotency_key: IdempotencyHeader = None, if_match: IfMatch = None,
 ) -> dict[str, Any]:
     payload = body.model_dump(exclude_unset=True)
     try:
+        expected = _expected_version(if_match, payload.get("version"))
         return await _service(db, principal).update_cart(
-            id, payload, actor_id=principal.app_user_id, idempotency_key=idempotency_key
+            id, payload, actor_id=principal.app_user_id, idempotency_key=idempotency_key,
+            expected_version=expected,
         )
     except Exception as exc:  # noqa: BLE001
         _raise(exc)
@@ -1440,9 +1497,13 @@ async def create_device_session(
 @router.patch(
     "/wms/device-sessions/{id}/heartbeat", response_model=DeviceSessionOut, dependencies=[Depends(require_scope(WMS_ADMIN))]
 )
-async def heartbeat_device_session(id: str, db: DbDep, principal: PrincipalDep) -> dict[str, Any]:
+async def heartbeat_device_session(
+    id: str, db: DbDep, principal: PrincipalDep, if_match: IfMatch = None
+) -> dict[str, Any]:
     try:
-        return await _service(db, principal).heartbeat_device_session(id, actor_id=principal.app_user_id)
+        return await _service(db, principal).heartbeat_device_session(
+            id, actor_id=principal.app_user_id, expected_version=_parse_if_match(if_match)
+        )
     except Exception as exc:  # noqa: BLE001
         _raise(exc)
 

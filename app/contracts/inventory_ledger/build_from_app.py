@@ -129,7 +129,6 @@ def build_fragment() -> dict[str, Any]:
             if not scopes:
                 raise SystemExit(f"route {method.upper()} {path} has no catalogued scope dependency")
             resolved = _resolve_ref(operation, components)
-            resolved.pop("deprecated", None)
             resolved["operationId"] = (
                 f"fs04_{method}_{path.strip('/').replace('/', '_').replace('{', '').replace('}', '')}"
             )

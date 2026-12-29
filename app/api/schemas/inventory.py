@@ -6,7 +6,8 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
-from pydantic import Field
+from pydantic import ConfigDict, Field
+from pydantic.json_schema import SkipJsonSchema
 
 from app.api.schemas.common import APIModel, Page
 
@@ -47,6 +48,9 @@ class AdjustmentOut(APIModel):
     reason_code_id: UUID | None = None
     adjustment_account_ref: str | None = None
     adjustment_source: str | None = None
+    # M-21 import identity: set only on adjustment_source='IMPORT' rows (one adjustment per import row).
+    import_batch_id: UUID | None = None
+    import_batch_row_id: UUID | None = None
     created_at: datetime | None = None
     updated_at: datetime | None = None
     created_by: UUID | None = None
@@ -63,6 +67,8 @@ class AdjustmentSummaryOut(APIModel):
     memo: str | None = None
     posted_transaction_id: UUID | None = None
     adjustment_source: str | None = None
+    import_batch_id: UUID | None = None
+    import_batch_row_id: UUID | None = None
     created_at: datetime | None = None
     updated_at: datetime | None = None
     version: int | None = None
@@ -390,12 +396,35 @@ class WorksheetLineOut(APIModel):
     item_id: UUID | None = None
     location_id: UUID | None = None
     inventory_status_id: UUID | None = None
+    ownership: str | None = Field(
+        default=None,
+        description="Always OWNED on worksheets (consigned/non-OWNED lines are rejected with 422 PROHIBITED_WORKSHEET_ITEM).",
+    )
     bin_id: UUID | None = None
-    lot_id: UUID | None = None
-    serial_id: UUID | None = None
-    system_qty: Decimal | None = None
-    new_qty: Decimal | None = None
-    variance_qty: Decimal | None = None
+    uom_id: UUID | None = Field(
+        default=None,
+        description="Base unit of measure of the line item, populated on create/refresh from the item's base_uom_id (or an explicit hidden line uom_id); null only for legacy rows created before it was populated.",
+    )
+    lot_id: UUID | None = Field(
+        default=None,
+        description="Always null on worksheets: lot/serial lines are prohibited (422 PROHIBITED_WORKSHEET_ITEM); use inventory adjustments or counts.",
+    )
+    serial_id: UUID | None = Field(
+        default=None,
+        description="Always null on worksheets: lot/serial lines are prohibited (422 PROHIBITED_WORKSHEET_ITEM); use inventory adjustments or counts.",
+    )
+    system_qty: Decimal | None = Field(
+        default=None,
+        description="Owned on-hand aggregate snapshot captured when the line was created; the post re-reads live on-hand and rejects drift beyond the tolerance (409 WORKSHEET_SNAPSHOT_DRIFT).",
+    )
+    new_qty: Decimal | None = Field(
+        default=None,
+        description="Absolute target on-hand quantity (>= 0); a worksheet resets stock to this quantity rather than adding to it.",
+    )
+    variance_qty: Decimal | None = Field(
+        default=None,
+        description="Application-computed new_qty - system_qty snapshot display value; the T-08 movement posts new_qty - live on-hand at post.",
+    )
     unit_cost: Decimal | None = None
     reason_code_id: UUID | None = None
     created_at: datetime | None = None
@@ -407,11 +436,24 @@ class WorksheetOut(APIModel):
     id: UUID
     tenant_id: UUID | None = None
     document_number: str | None = None
-    status: str | None = None
+    status: str | None = Field(
+        default=None,
+        description="Worksheet lifecycle: DRAFT, PENDING_APPROVAL, APPROVED, POSTED, REVERSED or VOID. With inventory.worksheet.require_approval enabled (default true): DRAFT→PENDING_APPROVAL (submit), PENDING_APPROVAL→APPROVED (approve), only APPROVED may post, and reject returns to DRAFT; with the setting false direct post remains allowed from DRAFT/PENDING_APPROVAL/APPROVED.",
+    )
     transaction_date: date | None = None
     memo: str | None = None
-    posted_transaction_id: UUID | None = None
-    worksheet_type: str | None = None
+    posted_transaction_id: UUID | None = Field(
+        default=None,
+        description="T-08 WORKSHEET transaction posted by this document; repeated post calls replay the same transaction.",
+    )
+    approval_request_id: UUID | None = Field(
+        default=None,
+        description="Linked FS-00 approval request (document_type INVENTORY_WORKSHEET, document_link link_type WORKSHEET_APPROVAL_REQUEST); null when no approval request exists (approval policy disabled or not yet submitted).",
+    )
+    worksheet_type: str | None = Field(
+        default=None,
+        description="Always ABSOLUTE: the only supported worksheet type (absolute quantity reset; T-08).",
+    )
     default_account_ref: str | None = None
     count_date: date | None = None
     created_at: datetime | None = None
@@ -419,7 +461,10 @@ class WorksheetOut(APIModel):
     created_by: UUID | None = None
     updated_by: UUID | None = None
     version: int | None = None
-    lines: list[WorksheetLineOut] = Field(default_factory=list)
+    lines: list[WorksheetLineOut] = Field(
+        default_factory=list,
+        description="Worksheet lines (at most 1,000; owned, active and non-numbered only).",
+    )
 
 
 class WorksheetSummaryOut(APIModel):
@@ -430,7 +475,10 @@ class WorksheetSummaryOut(APIModel):
     transaction_date: date | None = None
     memo: str | None = None
     posted_transaction_id: UUID | None = None
-    worksheet_type: str | None = None
+    worksheet_type: str | None = Field(
+        default=None,
+        description="Always ABSOLUTE: the only supported worksheet type (absolute quantity reset; T-08).",
+    )
     count_date: date | None = None
     created_at: datetime | None = None
     updated_at: datetime | None = None
@@ -441,16 +489,66 @@ class WorksheetPage(Page[WorksheetSummaryOut]):
     pass
 
 
+class WorksheetApproveRequest(APIModel):
+    model_config = ConfigDict(extra="forbid")
+
+    comment: str | None = Field(default=None, description="Optional approval comment recorded on the FS-00 approval action.")
+    auto_post: bool = Field(
+        default=False,
+        description="When true, post the T-08 in the same request after the approval request reaches APPROVED.",
+    )
+
+
+class WorksheetRejectRequest(APIModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str = Field(
+        min_length=1,
+        max_length=500,
+        description="Required rejection reason; recorded on the approval action and audit/event payload.",
+    )
+
+
+class WorksheetActionOut(APIModel):
+    id: UUID | None = None
+    status: str | None = None
+    approval_request_id: UUID | None = None
+    approval_status: str | None = None
+    approval_pending: bool | None = None
+    approval_mode: str | None = None
+    auto_posted: bool | None = None
+    transaction_id: UUID | None = None
+    posted_transaction_id: UUID | None = None
+    ledger_sequence: int | None = None
+    warnings: list[str] = Field(default_factory=list)
+    reason: str | None = None
+
+
 class WorksheetLineIn(APIModel):
-    item_id: UUID
-    location_id: UUID
+    item_id: UUID = Field(
+        description="Item id; must be active and not lot/serial-numbered (prohibited items are rejected with 422 PROHIBITED_WORKSHEET_ITEM).",
+    )
+    location_id: UUID = Field(description="Location id of the owned on-hand aggregate position.")
     inventory_status_id: UUID | None = None
     bin_id: UUID | None = None
-    lot_id: UUID | None = None
-    serial_id: UUID | None = None
-    new_qty: Decimal
+    lot_id: UUID | None = Field(
+        default=None,
+        description="Must be null: lot/serial lines are prohibited on worksheets (422 PROHIBITED_WORKSHEET_ITEM).",
+    )
+    serial_id: UUID | None = Field(
+        default=None,
+        description="Must be null: lot/serial lines are prohibited on worksheets (422 PROHIBITED_WORKSHEET_ITEM).",
+    )
+    new_qty: Decimal = Field(description="Absolute target on-hand quantity (>= 0).")
     unit_cost: Decimal | None = None
     reason_code_id: UUID | None = None
+    # P4-5a: hidden from OpenAPI to keep the v1 request contract unchanged. Present only so an
+    # explicitly supplied ownership is validated (only OWNED is accepted; omitted/null = OWNED);
+    # CONSIGNED / other values are rejected by the service with 422 PROHIBITED_WORKSHEET_ITEM.
+    ownership: SkipJsonSchema[str | None] = None
+    # Hidden from OpenAPI like ownership: optional explicit UoM; when omitted the line is populated
+    # from the item's base UoM. Worksheet quantities are base-UoM absolute targets.
+    uom_id: SkipJsonSchema[UUID | None] = None
 
 
 class WorksheetCreate(APIModel):
@@ -458,16 +556,27 @@ class WorksheetCreate(APIModel):
     memo: str | None = None
     document_number: str | None = None
     count_date: date | None = None
-    lines: list[WorksheetLineIn]
+    lines: list[WorksheetLineIn] = Field(
+        description="1 to 1,000 absolute target lines. Items must be active and non-numbered; lines must be owned (no consigned ownership, no lot/serial).",
+    )
+    # P4-5a: hidden from OpenAPI; accepted only so an invalid type is rejected instead of being
+    # silently ignored. Omitted/null defaults to the single supported type ABSOLUTE.
+    worksheet_type: SkipJsonSchema[str | None] = None
 
 
 class WorksheetUpdate(APIModel):
     transaction_date: date | None = None
     memo: str | None = None
-    worksheet_type: str | None = None
+    worksheet_type: str | None = Field(
+        default=None,
+        description="Only ABSOLUTE is accepted; any other value is rejected with 422 INVALID_WORKSHEET_TYPE.",
+    )
     count_date: date | None = None
     default_account_ref: str | None = None
-    lines: list[WorksheetLineIn] | None = None
+    lines: list[WorksheetLineIn] | None = Field(
+        default=None,
+        description="Replacement lines while DRAFT (1 to 1,000; same prohibitions as create); re-snapshots system_qty from current on-hand.",
+    )
 
 
 class TransferOrderLineOut(APIModel):
@@ -478,7 +587,6 @@ class TransferOrderLineOut(APIModel):
     item_id: UUID | None = None
     uom_id: UUID | None = None
     qty_requested: Decimal | None = None
-    qty_committed: Decimal | None = None
     qty_fulfilled: Decimal | None = None
     qty_in_transit: Decimal | None = None
     qty_received: Decimal | None = None
@@ -501,7 +609,6 @@ class TransferOrderOut(APIModel):
     status: str | None = None
     transaction_date: date | None = None
     memo: str | None = None
-    posted_transaction_id: UUID | None = None
     from_location_id: UUID | None = None
     to_location_id: UUID | None = None
     fulfilment_status: str | None = None
@@ -516,6 +623,8 @@ class TransferOrderOut(APIModel):
     updated_by: UUID | None = None
     version: int | None = None
     lines: list[TransferOrderLineOut] = Field(default_factory=list)
+    # M-14: FULFILL/RECEIPT stage links are the T-10/T-11 provenance authority.
+    stage_links: list[TransferOrderStageLinkOut] = Field(default_factory=list)
 
 
 class TransferOrderSummaryOut(APIModel):
@@ -578,12 +687,38 @@ class TransferOrderUpdate(APIModel):
 
 
 class TransferOrderStageLine(APIModel):
+    """A line to process in a fulfil/receive stage. D-04 whole-line: ``qty`` defaults to (and must
+    equal) the line's full ``qty_requested``; omit it or repeat the full quantity."""
+
     line_number: int
-    qty: Decimal
+    qty: Decimal | None = None
 
 
 class TransferOrderStageRequest(APIModel):
     lines: list[TransferOrderStageLine] = Field(default_factory=list)
+
+
+class TransferOrderStageLinkOut(APIModel):
+    """M-14 stage provenance: one row per T-10 (FULFILL) / T-11 (RECEIPT) stage per TO line."""
+
+    id: UUID
+    tenant_id: UUID | None = None
+    transfer_order_id: UUID | None = None
+    transfer_order_line_id: UUID | None = None
+    line_number: int | None = None
+    role: str | None = None
+    inventory_transaction_id: UUID | None = None
+    qty: Decimal | None = None
+    source_doc_type: str | None = None
+    source_doc_id: UUID | None = None
+    source_line_ref: str | None = None
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+    version: int | None = None
+
+
+class TransferOrderStageLinkPage(Page[TransferOrderStageLinkOut]):
+    pass
 
 
 class CloseRequest(APIModel):
@@ -593,6 +728,22 @@ class CloseRequest(APIModel):
 # =====================================================================================
 # Commitments / fulfilments / returns
 # =====================================================================================
+class CommitmentAllocationOut(APIModel):
+    """G-09 allocation writer row (bin is a hint only; lot/serial carry the physical position)."""
+
+    tenant_id: UUID | None = None
+    commitment_id: UUID | None = None
+    bin_id: UUID | None = None
+    lot_id: UUID | None = None
+    serial_id: UUID | None = None
+    qty: Decimal | None = None
+    allocation_seq: int | None = None
+    released_at: datetime | None = None
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+    version: int | None = None
+
+
 class CommitmentOut(APIModel):
     id: UUID
     tenant_id: UUID | None = None
@@ -615,6 +766,7 @@ class CommitmentOut(APIModel):
     created_at: datetime | None = None
     updated_at: datetime | None = None
     version: int | None = None
+    allocations: list[CommitmentAllocationOut] = Field(default_factory=list)
 
 
 class CommitmentPage(Page[CommitmentOut]):
@@ -625,14 +777,16 @@ class CommitmentCreate(APIModel):
     item_id: UUID
     location_id: UUID
     inventory_status_id: UUID | None = None
+    ownership: str | None = None
     qty: Decimal
     source_type: str | None = None
-    source_ref: str | None = None
     source_line_ref: str
     external_ref: str | None = None
-    expires_at: datetime | None = None
     priority: int | None = None
     required_by_date: date | None = None
+    # D-03 / NetSuite commit choices: AVAILABLE (default, requires stock) or COMPLETE (backorders the
+    # uncovered part); NONE creates no reservation row.
+    commit_mode: str | None = None
 
 
 class CommitmentReleaseRequest(APIModel):
@@ -643,11 +797,15 @@ class CommitmentReleaseRequest(APIModel):
 class CommitmentReallocateRequest(APIModel):
     item_id: UUID
     location_id: UUID
+    inventory_status_id: UUID | None = None
+    ownership: str | None = None
 
 
 class ReallocateOut(APIModel):
     moved: list[str] = Field(default_factory=list)
     status: str | None = None
+    allocated_qty: Decimal | None = None
+    backordered_qty: Decimal | None = None
 
 
 class FulfilmentLineIn(APIModel):
@@ -708,6 +866,8 @@ class ReturnResultOut(APIModel):
 class BalanceOut(APIModel):
     id: UUID
     tenant_id: UUID | None = None
+    base_uom_id: UUID | None = None
+    value_currency: str | None = None
     item_id: UUID | None = None
     location_id: UUID | None = None
     inventory_status_id: UUID | None = None
@@ -735,6 +895,8 @@ class BalancePage(Page[BalanceOut]):
 class BalanceBinOut(APIModel):
     id: UUID
     tenant_id: UUID | None = None
+    base_uom_id: UUID | None = None
+    value_currency: str | None = None
     item_id: UUID | None = None
     location_id: UUID | None = None
     bin_id: UUID | None = None
@@ -756,13 +918,14 @@ class BalanceBinPage(Page[BalanceBinOut]):
 class BalanceLotOut(APIModel):
     id: UUID
     tenant_id: UUID | None = None
+    base_uom_id: UUID | None = None
+    value_currency: str | None = None
     item_id: UUID | None = None
     location_id: UUID | None = None
     lot_id: UUID | None = None
     inventory_status_id: UUID | None = None
     ownership: str | None = None
     qty_on_hand: Decimal | None = None
-    qty_committed: Decimal | None = None
     expiry_date: date | None = None
     created_at: datetime | None = None
     updated_at: datetime | None = None
@@ -776,6 +939,8 @@ class BalanceLotPage(Page[BalanceLotOut]):
 class AvailabilityOut(APIModel):
     item_id: str | None = None
     location_id: str | None = None
+    base_uom_id: UUID | None = None
+    value_currency: str | None = None
     on_hand: Decimal | None = None
     committed: Decimal | None = None
     available: Decimal | None = None
@@ -787,6 +952,8 @@ class AvailabilityOut(APIModel):
 class InTransitOut(APIModel):
     id: UUID
     tenant_id: UUID | None = None
+    base_uom_id: UUID | None = None
+    value_currency: str | None = None
     transfer_order_line_id: UUID | None = None
     item_id: UUID | None = None
     from_location_id: UUID | None = None
@@ -796,6 +963,8 @@ class InTransitOut(APIModel):
     fulfilled_at: datetime | None = None
     expected_receipt_date: date | None = None
     status: str | None = None
+    in_transit_ownership: str | None = None
+    holder_location_id: UUID | None = None
     created_at: datetime | None = None
     updated_at: datetime | None = None
     version: int | None = None
@@ -902,6 +1071,7 @@ class ImportBatchOut(APIModel):
     created_at: datetime | None = None
     updated_at: datetime | None = None
     version: int | None = None
+    replayed: bool | None = None
 
 
 class ImportBatchPage(Page[ImportBatchOut]):
@@ -943,12 +1113,21 @@ class ImportValidationOut(APIModel):
     status: str | None = None
     valid_count: int | None = None
     error_count: int | None = None
+    invalid_count: int | None = None
+    posted_count: int | None = None
+    row_count: int | None = None
+    reset_unlinked_rows: int | None = None
 
 
 class ImportPostResultOut(APIModel):
     status: str | None = None
     posted_count: int | None = None
     failed_count: int | None = None
+    success_count: int | None = None
+    error_count: int | None = None
+    row_count: int | None = None
+    replayed: bool | None = None
+    reset_unlinked_rows: int | None = None
 
 
 class ReasonCodeOut(APIModel):

@@ -55,6 +55,7 @@ def test_endpoints_declare_exactly_one_catalogued_scope() -> None:
         "platform.attachment.manage",
         "platform.documentlink.read",
         "platform.finance.read",
+        "platform.reference.read",
     }
     for scope in ROUTE_SCOPES.values():
         assert catalogue.canonical(scope) == scope

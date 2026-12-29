@@ -41,8 +41,10 @@ async def test_canonical_api_key_revoke_alias(extras_client, db_session, princip
     assert response.json()["key"]["revoked"] is True
     replay = await extras_client.post(path, json={"reason": "compromised"}, headers=headers)
     assert replay.status_code == 200 and replay.json() == response.json()
-    missing_key = await extras_client.post(path, json={"reason": "compromised"})
-    assert missing_key.status_code == 422
+    missing_key = await extras_client.post(
+        path, json={"reason": "compromised"}, headers={"X-Test-Omit-Idempotency-Key": "1"}
+    )
+    assert missing_key.status_code == 400
     assert missing_key.json()["code"] == "IDEMPOTENCY_KEY_REQUIRED"
     short_reason = await extras_client.post(path, json={"reason": "x"}, headers={"Idempotency-Key": "revoke-short"})
     assert short_reason.status_code == 422
@@ -132,7 +134,9 @@ def test_route_scope_contract_matches_spec() -> None:
         ("GET", "/api/v1/custom-field-values"),
         ("PUT", "/api/v1/admin/custom-field-values"),
         ("PUT", "/api/v1/admin/users/{user_id}/data-scopes"),
+        ("GET", "/api/v1/admin/approval-definitions/{definition_id}"),
         ("PATCH", "/api/v1/admin/approval-definitions/{definition_id}"),
+        ("GET", "/api/v1/admin/number-sequences/{sequence_id}"),
         ("PATCH", "/api/v1/admin/number-sequences/{sequence_id}"),
         ("GET", "/api/v1/audit-events"),
     }

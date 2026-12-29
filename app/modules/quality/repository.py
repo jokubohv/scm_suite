@@ -12,9 +12,15 @@ from uuid import UUID
 from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.document_links import (
+    QUALITY_HOLD_LINK_TYPE_PREFIX,
+    create_document_link,
+    require_source_document_type,
+)
 from app.core.models import platform as platform_models
 from app.core.outbox import emit as emit_outbox
 from app.modules.quality import tables as q
+from app.modules.quality.errors import StaleVersion
 
 __all__ = ["QualityRepository", "utc_now"]
 
@@ -123,6 +129,99 @@ class QualityRepository:
                 .values(value=value, value_type=value_type, updated_at=utc_now())
             )
 
+    # ---------------------------------------------------------- quality settings version --------
+    # Quality settings live as one ``platform.tenant_setting`` row per key (namespace ``inventory``,
+    # key ``quality.<name>``), each carrying the standard ``version``/``updated_at`` audit columns.
+    # There is no separate settings header row, so the aggregate version exposed by the API is the
+    # maximum per-row ``version`` across the tenant's quality setting rows (an unseeded tenant starts
+    # at 1). Every accepted settings PATCH advances ALL existing rows in lockstep and inserts any
+    # missing patched keys at the new version, so the aggregate increments by exactly one per PATCH.
+    # Writes lock the rows and apply per-row ``WHERE tenant_id = ... AND id = ... AND version = ...``
+    # updates, so a concurrent change cannot be lost; a stale aggregate fails before any row write.
+    async def quality_settings_version(self, tenant_id: UUID | str) -> int:
+        table = platform_models.metadata.tables["platform.tenant_setting"]
+        current = await self.session.scalar(
+            select(func.max(table.c.version)).where(
+                table.c.tenant_id == tenant_id,
+                table.c.namespace == "inventory",
+                table.c.key.like("quality.%"),
+            )
+        )
+        return int(current or 0) or 1
+
+    async def update_quality_settings(
+        self,
+        tenant_id: UUID | str,
+        values: Mapping[str, Any],
+        *,
+        expected_version: int | None = None,
+    ) -> int:
+        table = platform_models.metadata.tables["platform.tenant_setting"]
+        rows = (
+            (
+                await self.session.execute(
+                    select(table.c.id, table.c.key, table.c.version)
+                    .where(
+                        table.c.tenant_id == tenant_id,
+                        table.c.namespace == "inventory",
+                        table.c.key.like("quality.%"),
+                    )
+                    .order_by(table.c.key)
+                    .with_for_update()
+                )
+            )
+            .mappings()
+            .all()
+        )
+        current = max((int(row["version"]) for row in rows), default=0) or 1
+        if expected_version is not None and int(expected_version) != current:
+            raise StaleVersion(
+                "quality settings version does not match If-Match",
+                details={"expected_version": int(expected_version), "current_version": current},
+            )
+        existing_by_key = {str(row["key"]): row for row in rows}
+        new_version = current + 1
+        # Advance every quality setting row in lockstep (and apply the requested values) so the
+        # aggregate token strictly increases by one per accepted PATCH.
+        for row in rows:
+            setting_key = str(row["key"])
+            name = setting_key[len("quality.") :] if setting_key.startswith("quality.") else None
+            payload: dict[str, Any] = {"updated_at": utc_now(), "version": table.c.version + 1}
+            if name is not None and name in values:
+                payload["value"] = values[name]
+                payload["value_type"] = "json"
+            result = await self.session.execute(
+                update(table)
+                .where(
+                    table.c.tenant_id == tenant_id,
+                    table.c.id == row["id"],
+                    table.c.version == row["version"],
+                )
+                .values(**payload)
+            )
+            if int(getattr(result, "rowcount", 0) or 0) != 1:
+                raise StaleVersion(
+                    "quality settings version does not match If-Match",
+                    details={"key": setting_key},
+                )
+        for key, value in values.items():
+            setting_key = f"quality.{key}"
+            if setting_key in existing_by_key:
+                continue
+            await self.session.execute(
+                table.insert().values(
+                    id=uuid.uuid4(),
+                    tenant_id=tenant_id,
+                    namespace="inventory",
+                    key=setting_key,
+                    value=value,
+                    value_type="json",
+                    is_default=False,
+                    version=new_version,
+                )
+            )
+        return await self.quality_settings_version(tenant_id)
+
     async def next_number(self, tenant_id: UUID | str, doc_type: str) -> str:
         table = platform_models.metadata.tables["platform.number_sequence"]
         row = (
@@ -166,18 +265,36 @@ class QualityRepository:
         to_id: UUID | str,
         qty: Decimal | None = None,
     ) -> None:
-        table = platform_models.metadata.tables["platform.document_link"]
-        await self.session.execute(
-            table.insert().values(
-                id=uuid.uuid4(),
-                tenant_id=tenant_id,
-                link_type=link_type,
-                from_type=from_type,
-                from_id=from_id,
-                to_type=to_type,
-                to_id=to_id,
-                qty=qty,
+        # P4-3b: validate the quality source-document end against the registry. QUALITY_RELEASE /
+        # QUALITY_IMAGE use the shared helper (API-equivalent validation + idempotent insert);
+        # the legacy parameterised ``QUALITY_HOLD:<status id>`` link_type (lower-case/colon, not a
+        # valid public link_type) and its historical ``inventory.transaction`` target are retained
+        # verbatim for existing rows/read paths and the quality-hold tests.
+        await require_source_document_type(self.session, from_type)
+        if link_type.startswith(QUALITY_HOLD_LINK_TYPE_PREFIX):
+            table = platform_models.metadata.tables["platform.document_link"]
+            await self.session.execute(
+                table.insert().values(
+                    id=uuid.uuid4(),
+                    tenant_id=tenant_id,
+                    link_type=link_type,
+                    from_type=from_type,
+                    from_id=from_id,
+                    to_type=to_type,
+                    to_id=to_id,
+                    qty=qty,
+                )
             )
+            return
+        await create_document_link(
+            self.session,
+            tenant_id=tenant_id,
+            link_type=link_type,
+            from_type=from_type,
+            from_id=from_id,
+            to_type=to_type,
+            to_id=to_id,
+            qty=qty,
         )
 
     async def links(self, tenant_id: UUID | str, *, from_type: str, from_id: UUID | str) -> list[dict[str, Any]]:
@@ -350,12 +467,20 @@ class QualityRepository:
         return [_row(row) for row in rows]
 
     async def update_plan(
-        self, tenant_id: UUID | str, plan_id: UUID | str, values: Mapping[str, Any]
+        self,
+        tenant_id: UUID | str,
+        plan_id: UUID | str,
+        values: Mapping[str, Any],
+        *,
+        expected_version: int | None = None,
     ) -> dict[str, Any] | None:
+        statement = update(q.inspection_plan).where(
+            q.inspection_plan.c.tenant_id == tenant_id, q.inspection_plan.c.id == plan_id
+        )
+        if expected_version is not None:
+            statement = statement.where(q.inspection_plan.c.version == int(expected_version))
         result = await self.session.execute(
-            update(q.inspection_plan)
-            .where(q.inspection_plan.c.tenant_id == tenant_id, q.inspection_plan.c.id == plan_id)
-            .values(**dict(values), updated_at=utc_now(), version=q.inspection_plan.c.version + 1)
+            statement.values(**dict(values), updated_at=utc_now(), version=q.inspection_plan.c.version + 1)
             .returning(*q.inspection_plan.c)
         )
         row = result.mappings().first()
@@ -369,12 +494,20 @@ class QualityRepository:
         return _row(result.mappings().one())
 
     async def update_queue(
-        self, tenant_id: UUID | str, queue_id: UUID | str, values: Mapping[str, Any]
+        self,
+        tenant_id: UUID | str,
+        queue_id: UUID | str,
+        values: Mapping[str, Any],
+        *,
+        expected_version: int | None = None,
     ) -> dict[str, Any] | None:
+        statement = update(q.inspection_queue).where(
+            q.inspection_queue.c.tenant_id == tenant_id, q.inspection_queue.c.id == queue_id
+        )
+        if expected_version is not None:
+            statement = statement.where(q.inspection_queue.c.version == int(expected_version))
         result = await self.session.execute(
-            update(q.inspection_queue)
-            .where(q.inspection_queue.c.tenant_id == tenant_id, q.inspection_queue.c.id == queue_id)
-            .values(**dict(values), updated_at=utc_now(), version=q.inspection_queue.c.version + 1)
+            statement.values(**dict(values), updated_at=utc_now(), version=q.inspection_queue.c.version + 1)
             .returning(*q.inspection_queue.c)
         )
         row = result.mappings().first()
@@ -473,12 +606,20 @@ class QualityRepository:
         return [_row(row) for row in rows]
 
     async def update_trigger(
-        self, tenant_id: UUID | str, trigger_id: UUID | str, values: Mapping[str, Any]
+        self,
+        tenant_id: UUID | str,
+        trigger_id: UUID | str,
+        values: Mapping[str, Any],
+        *,
+        expected_version: int | None = None,
     ) -> dict[str, Any] | None:
+        statement = update(q.inspection_trigger).where(
+            q.inspection_trigger.c.tenant_id == tenant_id, q.inspection_trigger.c.id == trigger_id
+        )
+        if expected_version is not None:
+            statement = statement.where(q.inspection_trigger.c.version == int(expected_version))
         result = await self.session.execute(
-            update(q.inspection_trigger)
-            .where(q.inspection_trigger.c.tenant_id == tenant_id, q.inspection_trigger.c.id == trigger_id)
-            .values(**dict(values), updated_at=utc_now(), version=q.inspection_trigger.c.version + 1)
+            statement.values(**dict(values), updated_at=utc_now(), version=q.inspection_trigger.c.version + 1)
             .returning(*q.inspection_trigger.c)
         )
         row = result.mappings().first()

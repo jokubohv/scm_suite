@@ -53,7 +53,28 @@ def test_fifo_and_lifo_are_deterministic_and_order_sensitive() -> None:
     assert fifo_first == fifo_second  # RULE-05-02 determinism
     assert fifo_first[1] == Decimal("-64.000000000000")  # 10*5 + 2*7
     assert lifo[1] == Decimal("-70.000000000000")  # 5*7 + 7*5
+    # FS-05 multi-layer fix: unit_cost is the weighted average consumed value / qty (64/12, 70/12).
+    assert fifo_first[0] == Decimal("5.333333333333")
+    assert lifo[0] == Decimal("5.833333333333")
     assert fifo_first != lifo
+
+
+def test_layered_outbound_emits_one_aggregate_cost_entry() -> None:
+    """INV-17: a multi-layer FIFO issue is ONE OUT entry; per-layer detail is not in the ledger."""
+    engine = CostingEngine()
+    ctx = _ctx("FIFO")
+    r1 = _receipt(engine, ctx, ItemCostState(), [], "10", "5", 2)
+    r2 = _receipt(engine, ctx, r1.new_state, list(r1.new_layers), "5", "7", 4)
+    issue = _issue(engine, ctx, r2.new_state, list(r2.new_layers), "-12", 5)
+    assert len(issue.cost_entries) == 1
+    entry = issue.cost_entries[0]
+    assert entry.movement_type == "OUT"
+    assert entry.qty_delta == Decimal("-12")
+    assert entry.value_delta == Decimal("-64")
+    assert entry.unit_cost == Decimal("5.333333333333")
+    assert entry.layer_id is None  # two consumed layers
+    assert entry.estimated is False
+    assert issue.unit_cost == Decimal("5.333333333333")
 
 
 def test_average_golden_values() -> None:
@@ -114,3 +135,59 @@ def test_group_average_recompute() -> None:
         ]
     )
     assert (qty, value, avg) == (Decimal("30.000000000000"), Decimal("190.000000000000"), Decimal("6.333333333333"))
+
+
+def test_worksheet_lifo_fifo_averaging_golden() -> None:
+    """NetSuite parity: a FIFO/LIFO worksheet averages cost and loses layer history identically."""
+    outcomes: dict[str, tuple[Decimal, Decimal, Decimal, Decimal]] = {}
+    for method in ("FIFO", "LIFO"):
+        engine = CostingEngine()
+        ctx = _ctx(method)
+        r1 = _receipt(engine, ctx, ItemCostState(), [], "10", "4", 2)
+        r2 = _receipt(engine, ctx, r1.new_state, list(r1.new_layers), "10", "6", 4)
+        result = engine.value_movement(
+            ValueMovement(
+                item_id="item-1", qty_delta=Decimal("-15"), movement_type="ADJUST",
+                transaction_date=date(2026, 1, 5), worksheet_average_layers=True,
+            ),
+            ctx, r2.new_state, list(r2.new_layers), CostingSettings(),
+        )
+        open_layers = [layer for layer in result.new_layers if layer.status == "OPEN"]
+        assert len(open_layers) == 1
+        assert sum(1 for layer in result.new_layers if layer.status == "EXHAUSTED") == 2
+        outcomes[method] = (
+            result.unit_cost,
+            result.value_delta,
+            result.new_state.value_base,
+            open_layers[0].value_remaining,
+        )
+    assert outcomes["FIFO"] == outcomes["LIFO"] == (
+        Decimal("5"),
+        Decimal("-75"),
+        Decimal("25"),
+        Decimal("25"),
+    )
+
+
+def test_exact_inbound_value_carry_golden() -> None:
+    """Review 19 M1: paired/reversed inbound value is carried exactly (no 5e-12 re-derivation)."""
+    engine = CostingEngine()
+    ctx = _ctx("FIFO")
+    r1 = _receipt(engine, ctx, ItemCostState(), [], "10", "4", 2)
+    r2 = _receipt(engine, ctx, r1.new_state, list(r1.new_layers), "10", "6", 4)
+    issue = _issue(engine, ctx, r2.new_state, list(r2.new_layers), "-15", 5)
+    assert issue.value_delta == Decimal("-70")
+    inbound = engine.value_movement(
+        ValueMovement(
+            item_id="item-1", qty_delta=Decimal("15"), movement_type="ADJUST",
+            transaction_date=date(2026, 1, 6), unit_cost=issue.unit_cost,
+            exact_inbound_value=Decimal("70"),
+        ),
+        ctx, issue.new_state, list(issue.new_layers), CostingSettings(),
+    )
+    assert inbound.unit_cost == Decimal("4.666666666667")
+    assert inbound.value_delta == Decimal("70")
+    assert inbound.new_state.qty_on_hand == Decimal("20")
+    assert inbound.new_state.value_base == Decimal("100")
+    assert inbound.new_state.avg_cost == Decimal("5")
+    assert inbound.new_layers[-1].value_remaining == Decimal("70")

@@ -8984,6 +8984,7 @@
     },
     "/api/v1/quality/coas/{id}": {
       "get": {
+        "deprecated": true,
         "operationId": "fs12_get_api_v1_quality_coas_id",
         "parameters": [
           {
@@ -10665,6 +10666,7 @@
     },
     "/api/v1/quality/coas/{id}/issue": {
       "post": {
+        "deprecated": true,
         "operationId": "fs12_post_api_v1_quality_coas_id_issue",
         "parameters": [
           {
@@ -12524,6 +12526,7 @@
     },
     "/api/v1/quality/coas/{id}/revoke": {
       "post": {
+        "deprecated": true,
         "operationId": "fs12_post_api_v1_quality_coas_id_revoke",
         "parameters": [
           {
@@ -16093,6 +16096,33 @@
       },
       "patch": {
         "operationId": "fs12_patch_api_v1_quality_inspection-plans",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -21467,6 +21497,31 @@
               "title": "Plan Id",
               "type": "string"
             }
+          },
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -24999,6 +25054,33 @@
       },
       "patch": {
         "operationId": "fs12_patch_api_v1_quality_inspection-queues",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -28683,6 +28765,7 @@
     },
     "/api/v1/quality/inspection-queues/{id}/items": {
       "get": {
+        "deprecated": true,
         "operationId": "fs12_get_api_v1_quality_inspection-queues_id_items",
         "parameters": [
           {
@@ -33800,6 +33883,33 @@
       },
       "patch": {
         "operationId": "fs12_patch_api_v1_quality_inspection-triggers",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -37484,6 +37594,7 @@
     },
     "/api/v1/quality/inspection-triggers/{id}/reset-counter": {
       "post": {
+        "deprecated": true,
         "operationId": "fs12_post_api_v1_quality_inspection-triggers_id_reset-counter",
         "parameters": [
           {
@@ -39352,6 +39463,31 @@
             "schema": {
               "format": "uuid",
               "title": "Trigger Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -48501,6 +48637,7 @@
     },
     "/api/v1/quality/inspections/{id}": {
       "get": {
+        "deprecated": true,
         "operationId": "fs12_get_api_v1_quality_inspections_id",
         "parameters": [
           {
@@ -50182,6 +50319,7 @@
     },
     "/api/v1/quality/inspections/{id}/cancel": {
       "post": {
+        "deprecated": true,
         "operationId": "fs12_post_api_v1_quality_inspections_id_cancel",
         "parameters": [
           {
@@ -52041,6 +52179,7 @@
     },
     "/api/v1/quality/inspections/{id}/complete": {
       "post": {
+        "deprecated": true,
         "operationId": "fs12_post_api_v1_quality_inspections_id_complete",
         "parameters": [
           {
@@ -53900,6 +54039,7 @@
     },
     "/api/v1/quality/inspections/{id}/hold": {
       "post": {
+        "deprecated": true,
         "operationId": "fs12_post_api_v1_quality_inspections_id_hold",
         "parameters": [
           {
@@ -55759,6 +55899,7 @@
     },
     "/api/v1/quality/inspections/{id}/images": {
       "post": {
+        "deprecated": true,
         "operationId": "fs12_post_api_v1_quality_inspections_id_images",
         "parameters": [
           {
@@ -57618,6 +57759,7 @@
     },
     "/api/v1/quality/inspections/{id}/release-hold": {
       "post": {
+        "deprecated": true,
         "operationId": "fs12_post_api_v1_quality_inspections_id_release-hold",
         "parameters": [
           {
@@ -59477,6 +59619,7 @@
     },
     "/api/v1/quality/inspections/{id}/results": {
       "post": {
+        "deprecated": true,
         "operationId": "fs12_post_api_v1_quality_inspections_id_results",
         "parameters": [
           {
@@ -59486,6 +59629,15 @@
             "schema": {
               "format": "uuid",
               "title": "Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -61327,6 +61479,7 @@
     },
     "/api/v1/quality/inspections/{id}/start": {
       "post": {
+        "deprecated": true,
         "operationId": "fs12_post_api_v1_quality_inspections_id_start",
         "parameters": [
           {
@@ -61336,6 +61489,15 @@
             "schema": {
               "format": "uuid",
               "title": "Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -63177,6 +63339,7 @@
     },
     "/api/v1/quality/inspections/{id}/waive": {
       "post": {
+        "deprecated": true,
         "operationId": "fs12_post_api_v1_quality_inspections_id_waive",
         "parameters": [
           {
@@ -76023,6 +76186,15 @@
               "title": "Inspection Id",
               "type": "string"
             }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -77871,6 +78043,15 @@
             "schema": {
               "format": "uuid",
               "title": "Inspection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -83239,6 +83420,33 @@
       },
       "patch": {
         "operationId": "fs12_patch_api_v1_quality_settings",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -88650,6 +88858,7 @@
     },
     "/api/v1/quality/specs/{id}": {
       "get": {
+        "deprecated": true,
         "operationId": "fs12_get_api_v1_quality_specs_id",
         "parameters": [
           {
@@ -90331,6 +90540,7 @@
     },
     "/api/v1/quality/specs/{id}/activate": {
       "post": {
+        "deprecated": true,
         "operationId": "fs12_post_api_v1_quality_specs_id_activate",
         "parameters": [
           {
@@ -92021,6 +92231,7 @@
     },
     "/api/v1/quality/specs/{id}/retire": {
       "post": {
+        "deprecated": true,
         "operationId": "fs12_post_api_v1_quality_specs_id_retire",
         "parameters": [
           {
@@ -93880,6 +94091,7 @@
     },
     "/api/v1/quality/specs/{id}/versions": {
       "post": {
+        "deprecated": true,
         "operationId": "fs12_post_api_v1_quality_specs_id_versions",
         "parameters": [
           {

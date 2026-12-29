@@ -35,6 +35,18 @@ class AgreementNotActive(ConsignedError):
     http_status = 409
 
 
+class StaleVersion(ConsignedError):
+    code = "STALE_VERSION"
+    http_status = 412
+
+
+class PreconditionInvalid(ConsignedError):
+    """Malformed ``If-Match`` / body version precondition (HTTP 422)."""
+
+    code = "PRECONDITION_INVALID"
+    http_status = 422
+
+
 class ItemNotConsignable(ConsignedError):
     code = "ITEM_NOT_CONSIGNABLE"
     http_status = 422
@@ -81,7 +93,9 @@ __all__ = [
     "InvalidStateTransition",
     "ItemNotConsignable",
     "NotFound",
+    "PreconditionInvalid",
     "ProhibitedOperation",
+    "StaleVersion",
     "StockRemains",
     "ValidationFailed",
 ]

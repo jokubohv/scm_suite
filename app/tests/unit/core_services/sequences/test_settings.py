@@ -24,7 +24,8 @@ pytestmark = pytest.mark.integration
 
 def test_declared_settings_filter_db_namespaces() -> None:
     definitions = declared_settings()
-    assert len(definitions) == 8
+    # 8 seed records + the 2 built-in reporting export settings (D-13/0044).
+    assert len(definitions) == 10
     assert ("inventory", "negative_inventory_policy") in definitions
     assert ("rbac", "sod_enforcement") in definitions
     assert ("auth", "local_login_enabled") in definitions
@@ -32,7 +33,14 @@ def test_declared_settings_filter_db_namespaces() -> None:
     assert ("policy", "approval_definitions_required") not in definitions
     assert definitions[("inventory", "retention_ledger_years")].value_type is SettingType.NUMBER
     assert definitions[("inventory", "multi_location_enabled")].value_type is SettingType.BOOL
+    assert definitions[("reporting", "export_max_rows")].default == 100000
+    assert definitions[("reporting", "export_page_size")].default == 10000
+    assert definitions[("reporting", "export_max_rows")].value_type is SettingType.NUMBER
+    assert definitions[("reporting", "export_max_rows")].validate(1) == 1
+    with pytest.raises(InvalidSettingValue):
+        definitions[("reporting", "export_max_rows")].validate(0)
     assert "inventory" in ALLOWED_NAMESPACES and "policy" not in ALLOWED_NAMESPACES
+    assert "reporting" in ALLOWED_NAMESPACES
 
 
 def test_definition_validation_rules() -> None:

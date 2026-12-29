@@ -132,6 +132,11 @@ def build_platform_fragment() -> dict[str, Any]:
         for endpoint in feature_set.endpoints
     }
     routes = _leaf_routes(app.routes)
+    # MCP is a first-class runtime surface (API-key-only JSON-RPC gateway). It has no catalogue
+    # capability scope because tenant API-key scopes are enforced per proxied REST call; the
+    # contract therefore carries an explicit non-scope allowlist class rather than omitting the
+    # operations or inventing a scope. See contracts/README.md "Allowlist classes".
+    api_key_allowlist_paths = frozenset({"/api/v1/mcp"})
     route_meta: dict[tuple[str, str], dict[str, Any]] = {}
     for route in routes:
         for method in sorted(route.methods or ()):
@@ -169,7 +174,10 @@ def build_platform_fragment() -> dict[str, Any]:
                 "x-implemented": True,
                 "x-skeleton": False,
                 "x-source": "app.openapi()",
-                "x-route-class": "public" if meta["public"] else ("self-service" if meta["self_service"] else "scoped"),
+                "x-route-class": (
+                    "api-key" if raw_path in api_key_allowlist_paths
+                    else "public" if meta["public"] else ("self-service" if meta["self_service"] else "scoped")
+                ),
                 "responses": resolved.get("responses") or {"200": {"description": "OK"}},
             }
             if operation.get("description"):
@@ -185,19 +193,23 @@ def build_platform_fragment() -> dict[str, Any]:
                 new_operation["parameters"] = parameters
             if operation.get("requestBody"):
                 new_operation["requestBody"] = resolved.get("requestBody")
-            if operation.get("security"):
+            if "security" in operation:
+                # Preserve explicit ``security: []`` on public/allowlisted operations so the
+                # aggregate's default top-level security does not accidentally authenticate them.
                 new_operation["security"] = operation["security"]
             if operation.get("deprecated"):
                 new_operation["deprecated"] = True
             if meta["scopes"]:
                 new_operation["x-required-scopes"] = meta["scopes"]
-            if meta["public"]:
+            if raw_path in api_key_allowlist_paths:
+                new_operation["x-allowlist"] = "api-key"
+            elif meta["public"]:
                 new_operation["x-allowlist"] = "public"
             elif meta["self_service"]:
                 new_operation["x-allowlist"] = "self-service"
             if raw_path in OPERATIONAL_EXEMPT_PATHS:
                 new_operation["x-operational"] = True
-            if not (meta["scopes"] or meta["public"] or meta["self_service"]):
+            if not (meta["scopes"] or meta["public"] or meta["self_service"] or raw_path in api_key_allowlist_paths):
                 # No catalogue scope and not on an allowlist: an app route (out of contract until the
                 # owner adds a scope/allowlist entry or the route is removed). Excluded here so the
                 # committed contract stays lint-clean; listed in evidence/C0 as a residual gap.

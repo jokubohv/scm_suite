@@ -179,7 +179,8 @@ async def test_attachment_validation_errors_are_problem_json(artifacts_client, d
             "content_type": "application/pdf",
             "size_bytes": 10,
         },
-        headers=tenant["headers"],
+        headers={**tenant["headers"], "X-Test-Omit-Idempotency-Key": "1"},
     )
-    assert missing_key.status_code == 422
-    assert missing_key.json()["code"] == "VALIDATION_ERROR"
+    assert missing_key.status_code == 400
+    assert missing_key.headers["content-type"].startswith("application/problem+json")
+    assert missing_key.json()["code"] == "IDEMPOTENCY_KEY_REQUIRED"

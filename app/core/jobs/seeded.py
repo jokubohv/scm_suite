@@ -1,4 +1,4 @@
-"""Authoritative names of ``platform.job_definition`` rows seeded by migrations 0003–0030.
+"""Authoritative names of ``platform.job_definition`` rows seeded by migrations 0003–0043.
 
 The worker resolves handlers by name; tests cross-check this static set against the live
 ``platform.job_definition`` table so seed drift fails fast. FS-09 (manufacturing) and FS-11 (WMS)
@@ -14,6 +14,7 @@ SEEDED_JOB_NAMES: frozenset[str] = frozenset(
         "platform.outbox.relay",
         "platform.retention.purge",
         "platform.sso.health.monitor",
+        "platform.partition.maintenance",
         # FS-01 item master
         "item.inventory.defaults.repair",
         "item.reference.validate",
@@ -58,6 +59,7 @@ SEEDED_JOB_NAMES: frozenset[str] = frozenset(
         "planning.supply.run",
         "replenishment.aim",
         "replenishment.ordering",
+        "replenishment.partition.maintenance",
         # FS-12 quality management
         "quality.coa.auto_issue",
         "quality.derived_field.recalc",

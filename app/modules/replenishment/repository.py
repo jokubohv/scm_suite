@@ -86,18 +86,37 @@ class PlanningRepository:
             raise PlanningError("inserted row could not be read back")
         return row
 
-    async def _update(self, table: Any, row_id: str | UUID, values: Mapping[str, Any]) -> dict[str, Any]:
+    async def _update(
+        self,
+        table: Any,
+        row_id: str | UUID,
+        values: Mapping[str, Any],
+        *,
+        expected_version: int | None = None,
+    ) -> dict[str, Any]:
         payload = dict(values)
         if "version" in table.c and "version" not in payload:
             payload["version"] = table.c.version + 1
+        conditions = [table.c.tenant_id == self.tenant_id, table.c.id == _uuid(row_id)]
+        if expected_version is not None:
+            conditions.append(table.c.version == expected_version)
         result = await self.session.execute(
             update(table)
-            .where(table.c.tenant_id == self.tenant_id, table.c.id == _uuid(row_id))
+            .where(*conditions)
             .values(**payload)
             .returning(table)
         )
         row = result.mappings().first()
         if row is None:
+            if expected_version is not None:
+                current = await self._get(table, row_id)
+                if current is not None:
+                    raise PlanningError(
+                        f"{table.name} version does not match If-Match",
+                        code="STALE_VERSION",
+                        status_code=412,
+                        details={"expected_version": expected_version, "current_version": current.get("version")},
+                    )
             raise PlanningError(f"{table.name} row not found", code="NOT_FOUND", status_code=404)
         return _row(dict(row))
 
@@ -181,8 +200,8 @@ class PlanningRepository:
             await self._insert(t.planning_rule_scope, {"planning_rule_id": rule["id"], **dict(scope)})
         return await self.get_rule(rule["id"]) or rule
 
-    async def update_rule(self, rule_id: str, values: Mapping[str, Any]) -> dict[str, Any]:
-        return await self._update(t.planning_rule, rule_id, values)
+    async def update_rule(self, rule_id: str, values: Mapping[str, Any], *, expected_version: int | None = None) -> dict[str, Any]:
+        return await self._update(t.planning_rule, rule_id, values, expected_version=expected_version)
 
     async def list_rule_scopes(self, rule_id: str) -> list[dict[str, Any]]:
         return await self._select(t.planning_rule_scope, t.planning_rule_scope.c.planning_rule_id == _uuid(rule_id))
@@ -275,8 +294,8 @@ class PlanningRepository:
     async def create_demand_plan(self, values: Mapping[str, Any]) -> dict[str, Any]:
         return await self._insert(t.demand_plan, values)
 
-    async def update_demand_plan(self, plan_id: str, values: Mapping[str, Any]) -> dict[str, Any]:
-        return await self._update(t.demand_plan, plan_id, values)
+    async def update_demand_plan(self, plan_id: str, values: Mapping[str, Any], *, expected_version: int | None = None) -> dict[str, Any]:
+        return await self._update(t.demand_plan, plan_id, values, expected_version=expected_version)
 
     async def list_demand_plan_lines(self, plan_id: str, *, item_id: str | None = None, location_id: str | None = None, limit: int = 2000) -> list[dict[str, Any]]:
         conditions = [t.demand_plan_line.c.demand_plan_id == _uuid(plan_id)]
@@ -294,8 +313,8 @@ class PlanningRepository:
         created = [await self._insert(t.demand_plan_line, {"demand_plan_id": plan_id, **dict(row)}) for row in rows]
         return created
 
-    async def update_demand_plan_line(self, line_id: str, values: Mapping[str, Any]) -> dict[str, Any]:
-        return await self._update(t.demand_plan_line, line_id, values)
+    async def update_demand_plan_line(self, line_id: str, values: Mapping[str, Any], *, expected_version: int | None = None) -> dict[str, Any]:
+        return await self._update(t.demand_plan_line, line_id, values, expected_version=expected_version)
 
     # ------------------------------------------------------------------ supply plans ------
     async def list_supply_plans(self, *, status: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
@@ -394,8 +413,8 @@ class PlanningRepository:
             await self.replace_network_members(network["id"], members)
         return await self.get_network(network["id"]) or network
 
-    async def update_network(self, network_id: str, values: Mapping[str, Any]) -> dict[str, Any]:
-        return await self._update(t.drp_network, network_id, values)
+    async def update_network(self, network_id: str, values: Mapping[str, Any], *, expected_version: int | None = None) -> dict[str, Any]:
+        return await self._update(t.drp_network, network_id, values, expected_version=expected_version)
 
     async def list_network_members(self, network_id: str) -> list[dict[str, Any]]:
         return await self._select(t.drp_network_member, t.drp_network_member.c.drp_network_id == _uuid(network_id))
@@ -485,8 +504,8 @@ class PlanningRepository:
             await self.replace_strategy_rules(strategy["id"], rules)
         return await self.get_strategy(strategy["id"]) or strategy
 
-    async def update_strategy(self, strategy_id: str, values: Mapping[str, Any]) -> dict[str, Any]:
-        return await self._update(t.allocation_strategy, strategy_id, values)
+    async def update_strategy(self, strategy_id: str, values: Mapping[str, Any], *, expected_version: int | None = None) -> dict[str, Any]:
+        return await self._update(t.allocation_strategy, strategy_id, values, expected_version=expected_version)
 
     async def list_strategy_rules(self, strategy_id: str) -> list[dict[str, Any]]:
         return await self._select(t.allocation_strategy_rule, t.allocation_strategy_rule.c.allocation_strategy_id == _uuid(strategy_id), order_by=t.allocation_strategy_rule.c.sequence)

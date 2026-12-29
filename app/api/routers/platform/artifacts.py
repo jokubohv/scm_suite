@@ -40,10 +40,17 @@ from app.api.deps import DbDep, PrincipalDep, require_scope
 from app.api.routing import SCMAPIRoute
 from app.api.schemas.common import PROBLEM_RESPONSES
 from app.api.schemas.platform import PlatformObject
+from app.core.document_links import (
+    SOURCE_DOCUMENT_TYPE_DOMAINS,
+    SourceDocumentType,
+    get_source_document_type,
+    list_source_document_types,
+)
 from app.core.repositories.artifacts import (
     DEFAULT_PAGE_LIMIT,
     ArtifactsError,
     ArtifactsRepository,
+    ArtifactsValidation,
     NullUploadSigner,
     UploadSignerPort,
     clamp_limit,
@@ -58,6 +65,7 @@ router = APIRouter(prefix="/api/v1", responses=PROBLEM_RESPONSES, tags=["platfor
 ATTACHMENT_MANAGE = "platform.attachment.manage"
 DOCUMENTLINK_READ = "platform.documentlink.read"
 FINANCE_READ = "platform.finance.read"
+REFERENCE_READ = "platform.reference.read"
 
 #: (method, full path) -> exactly one catalogued scope; asserted by the router contract test.
 ROUTE_SCOPES: dict[tuple[str, str], str] = {
@@ -78,6 +86,8 @@ ROUTE_SCOPES: dict[tuple[str, str], str] = {
     ("GET", "/api/v1/finance/journal-intents"): FINANCE_READ,
     ("GET", "/api/v1/finance/journal-intents/{intent_id}"): FINANCE_READ,
     ("GET", "/api/v1/finance/journal-intents/{id}"): FINANCE_READ,
+    ("GET", "/api/v1/source-document-types"): REFERENCE_READ,
+    ("GET", "/api/v1/source-document-types/{code}"): REFERENCE_READ,
 }
 
 #: Storage port provider (dependency-injectable in tests / production adapters).
@@ -99,6 +109,7 @@ RepoDep = Annotated[ArtifactsRepository, Depends(_repo)]
 AttachmentManager = Annotated[object, Depends(require_scope(ATTACHMENT_MANAGE))]
 DocumentLinkReader = Annotated[object, Depends(require_scope(DOCUMENTLINK_READ))]
 FinanceReader = Annotated[object, Depends(require_scope(FINANCE_READ))]
+ReferenceReader = Annotated[object, Depends(require_scope(REFERENCE_READ))]
 
 
 # --------------------------------------------------------------------------------- errors -----
@@ -449,6 +460,69 @@ async def get_finance_journal_intent_canonical(
 ) -> dict[str, Any]:
     """Canonical ``{id}`` spelling of the frozen FS-00 contract operation."""
     return await get_finance_journal_intent(id, repo, principal, _)
+
+
+# ------------------------------------------------------------- source-document registry ----
+def _serialize_source_document_type(row: SourceDocumentType) -> dict[str, Any]:
+    return {
+        "code": row.code,
+        "label": row.label,
+        "domain": row.domain,
+        "description": row.description,
+        "is_active": row.is_active,
+    }
+
+
+@router.get(
+    "/source-document-types",
+    response_model=PlatformObject,
+    dependencies=[Depends(require_scope(REFERENCE_READ))],
+)
+async def list_source_document_type_codes(
+    db: DbDep,
+    _: ReferenceReader,
+    domain: Annotated[str | None, Query(max_length=32)] = None,
+    include_inactive: bool = False,
+) -> dict[str, Any]:
+    """Read-only global source-document registry (D-09): 35 system codes, tenant-independent.
+
+    Active codes are returned by default, ordered by ``(domain, code)``. ``domain`` must be one of
+    the registry CHECK values; invalid values are rejected 422 (no silent empty list).
+    """
+    if domain is not None and domain not in SOURCE_DOCUMENT_TYPE_DOMAINS:
+        raise _http_error(
+            ArtifactsValidation(
+                "domain filter is invalid",
+                details={"field": "domain", "allowed": list(SOURCE_DOCUMENT_TYPE_DOMAINS)},
+            )
+        )
+    rows = await list_source_document_types(db, domain=domain, include_inactive=include_inactive)
+    items = [_serialize_source_document_type(row) for row in rows]
+    return {"items": items, "count": len(items)}
+
+
+@router.get(
+    "/source-document-types/{code}",
+    response_model=PlatformObject,
+    dependencies=[Depends(require_scope(REFERENCE_READ))],
+)
+async def get_source_document_type_code(
+    code: str,
+    db: DbDep,
+    _: ReferenceReader,
+) -> dict[str, Any]:
+    """Read one registered source-document type (active or retired); 404 if unknown."""
+    row = await get_source_document_type(db, code)
+    if row is None:
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "code": "SOURCE_DOCUMENT_TYPE_NOT_FOUND",
+                "message": f"source_document_type {code!r} is not registered",
+                "details": {"code": code},
+            },
+        )
+    return _serialize_source_document_type(row)
 
 
 __all__ = ["ROUTE_SCOPES", "get_upload_signer", "router"]

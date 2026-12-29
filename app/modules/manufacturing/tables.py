@@ -770,6 +770,14 @@ assembly_build = mk(
         UniqueConstraint("tenant_id", "document_number", name="uq_assembly_build_number"),
         CheckConstraint("qty_built > 0", name="ck_assembly_build_qty"),
         CheckConstraint(f"status IN {BUILD_STATUSES!r}", name="ck_assembly_build_status"),
+        # One T-15 build transaction per build header; unposted (NULL) builds stay unconstrained (0034).
+        Index(
+            "uq_assembly_build_posted_txn",
+            "tenant_id",
+            "posted_transaction_id",
+            unique=True,
+            postgresql_where=text("posted_transaction_id IS NOT NULL"),
+        ),
         _fk("assembly_item_id", "manufacturing", "assembly_item"),
         _fk("work_order_id", "manufacturing", "work_order"),
         _fk("uom_id", "item_master", "uom"),
@@ -828,6 +836,14 @@ assembly_unbuild = mk(
         UniqueConstraint("tenant_id", "document_number", name="uq_assembly_unbuild_number"),
         CheckConstraint("qty_unbuilt > 0", name="ck_assembly_unbuild_qty"),
         CheckConstraint(f"status IN {BUILD_STATUSES!r}", name="ck_assembly_unbuild_status"),
+        # One T-16 unbuild transaction per unbuild header; unposted (NULL) rows stay unconstrained (0034).
+        Index(
+            "uq_assembly_unbuild_posted_txn",
+            "tenant_id",
+            "posted_transaction_id",
+            unique=True,
+            postgresql_where=text("posted_transaction_id IS NOT NULL"),
+        ),
         _fk("assembly_item_id", "manufacturing", "assembly_item"),
         _fk("original_assembly_build_id", "manufacturing", "assembly_build"),
         _fk("uom_id", "item_master", "uom"),
@@ -861,6 +877,8 @@ assembly_unbuild_component = mk(
         Column("value_policy", Text, nullable=False, server_default=text("'ORIGINAL_COST'")),
         Column("unit_value", MONEY, nullable=True),
         Column("reason_code_id", UUID_T, nullable=True),
+        # Child component row, never written today; multiple rows may share the parent T-16 txn -> no
+        # partial unique here (0034 excludes it; the assembly_unbuild header is guarded instead).
         Column("posted_transaction_id", UUID_T, nullable=True),
     ],
     extra=[

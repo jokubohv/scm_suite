@@ -124,6 +124,9 @@ async def test_actual_higher_posts_positive_t06_variance(client, world, db_sessi
     txn = await _txn(db_session, world["tenant_id"], row["inventory_transaction_id"])
     assert txn["transaction_type"] == "T-06"
     assert Decimal(str(txn["total_value_base"])) == Decimal("5")
+    # W1-f / M2: the variance carries the fiscal period of the T-06 variance posting.
+    assert row["fiscal_period_id"] is not None
+    assert row["fiscal_period_id"] == txn["fiscal_period_id"]
     lines = await db_session.execute(
         text("SELECT qty_base, value_base FROM inventory_ledger.inventory_transaction_line WHERE tenant_id=:t AND inventory_transaction_id=:id"),
         {"t": world["tenant_id"], "id": row["inventory_transaction_id"]},

@@ -108,9 +108,19 @@ async def test_ledger_and_quality_reconcile_sweeps_are_read_only(db_session) -> 
     worker = JobWorker(session_factory=_factory(db_session))
     ledger = await worker.run_job("ledger.reconcile_balances", tenant_id=str(tenant_id))
     assert ledger["status"] == "succeeded", ledger
-    assert {"balances", "negative_balances", "availability_mismatch", "detail_balance_mismatch"} <= set(
-        ledger["result"]
-    )
+    assert {
+        "balances",
+        "negative_balances",
+        "availability_mismatch",
+        "over_committed_balances",
+        "detail_balance_mismatch",
+        "missing_balances",
+        "mismatched_balances",
+    } <= set(ledger["result"])
+    # Empty tenant: detail-grain C-03 check is clean and reports both mismatch arms explicitly.
+    assert ledger["result"]["detail_balance_mismatch"] == 0
+    assert ledger["result"]["missing_balances"] == 0
+    assert ledger["result"]["mismatched_balances"] == 0
     quality = await worker.run_job("quality.hold.reconcile", tenant_id=str(tenant_id))
     assert quality["status"] == "succeeded", quality
     assert quality["result"]["hold_links"] == 0
@@ -146,7 +156,7 @@ async def test_worker_result_is_json_serializable_and_definition_aware(db_sessio
 
 def test_list_jobs_has_seeded_definition_shape() -> None:
     rows = JobWorker.list_jobs()
-    assert len(rows) == 57
+    assert len(rows) == 59
     assert all({"name", "kind", "feature_set", "implemented"} <= set(row) for row in rows)
 
 
@@ -180,7 +190,6 @@ async def test_noop_remainders_are_only_external_or_payload_driven() -> None:
         "platform.retention.purge",
         "platform.sso.health.monitor",
         "ledger.commit_orders.schedule",
-        "ledger.partition.maintenance",
         "procurement.partition.maintenance",
         "costing.rollup.run",
         "pricing.level_swap",

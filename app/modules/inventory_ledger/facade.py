@@ -158,8 +158,37 @@ class PostingPort:
     async def release_commitment(self, commitment_id: str, *, qty: Any = None, reason: str | None = None) -> dict[str, Any]:
         return await self.documents.release_commitment(commitment_id, qty=qty, reason=reason)
 
+    async def consume_commitment(
+        self,
+        commitment_id: str,
+        qty: Any,
+        *,
+        transaction_id: str | None = None,
+        serial_ids: Sequence[Any] | None = None,
+        reason: str | None = None,
+    ) -> dict[str, Any]:
+        """Consume a commitment after the caller posted its stock movement (e.g. WO issue/backflush).
+
+        Validates ``qty`` against the outstanding commitment, increments ``qty_fulfilled``, retires
+        or reduces its active allocations and re-derives ``inventory_balance.qty_committed``. It does
+        not create a ledger transaction; call it in the same session/transaction after the posting.
+        """
+        return await self.documents.fulfill_commitment(
+            commitment_id,
+            qty,
+            transaction_id=transaction_id,
+            serial_ids=serial_ids,
+            reason=reason,
+        )
+
+    async def reallocate(self, payload: Mapping[str, Any], *, idempotency_key: str = "") -> dict[str, Any]:
+        return await self.documents.reallocate(payload, idempotency_key=idempotency_key)
+
     async def get_commitment(self, commitment_id: str) -> dict[str, Any]:
         return await self.documents.get_commitment(commitment_id)
+
+    async def list_commitments(self, **filters: Any) -> dict[str, Any]:
+        return await self.documents.list_commitments(**filters)
 
     async def list_availability(self, *, item_id: str, location_id: str, inventory_status_id: str | None = None) -> dict[str, Any]:
         return await self.ledger.availability_summary(item_id=item_id, location_id=location_id, inventory_status_id=inventory_status_id)

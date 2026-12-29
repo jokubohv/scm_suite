@@ -82,7 +82,6 @@ def build_fragment() -> dict[str, Any]:
             if scope is None:
                 raise SystemExit(f"route {full} has no declared contract scope")
             resolved = _resolve_ref(operation, components)
-            resolved.pop("deprecated", None)
             resolved["operationId"] = (
                 f"fs05_{method}_{path.strip('/').replace('/', '_').replace('{', '').replace('}', '')}"
             )
@@ -92,15 +91,9 @@ def build_fragment() -> dict[str, Any]:
             resolved["x-implemented"] = True
             resolved["x-skeleton"] = False
             resolved["x-required-scopes"] = [scope]
-            if method in {"post", "patch", "put", "delete"}:
-                resolved.setdefault("parameters", []).append(
-                    {
-                        "name": "Idempotency-Key",
-                        "in": "header",
-                        "required": True,
-                        "schema": {"type": "string", "minLength": 1, "maxLength": 255},
-                    }
-                )
+            # Parameters (including Idempotency-Key) are copied verbatim from the mounted runtime
+            # operation. Never fabricate a header the router does not declare: that produced duplicate
+            # parameters and contract/runtime drift (Phase 4 residual sweep).
             resolved["responses"].setdefault(
                 "422",
                 {

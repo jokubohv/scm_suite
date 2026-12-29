@@ -30,6 +30,13 @@ class StaleVersion(WmsError):
     http_status = 412
 
 
+class PreconditionInvalid(WmsError):
+    """Malformed ``If-Match`` / body version precondition (HTTP 422)."""
+
+    code = "PRECONDITION_INVALID"
+    http_status = 422
+
+
 class DomainDisabled(WmsError):
     code = "DOMAIN_DISABLED"
     http_status = 409
@@ -93,6 +100,7 @@ __all__ = [
     "InsufficientStock",
     "InvalidStateTransition",
     "NotFound",
+    "PreconditionInvalid",
     "StaleVersion",
     "TaskConflict",
     "ValidationFailed",

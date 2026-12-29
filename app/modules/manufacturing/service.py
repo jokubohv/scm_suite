@@ -29,6 +29,7 @@ from app.modules.manufacturing.errors import (
     InvalidStateTransition,
     NotFoundError,
     PolicyViolation,
+    StaleVersion,
     UnbuildDispositionInvalid,
     UnbuildNotReversible,
     ValidationFailed,
@@ -115,6 +116,46 @@ def _row(result: Any) -> dict[str, Any] | None:
 
 
 YIELD_EPSILON = Decimal("0.000000000001")
+
+#: Commitment statuses that still carry an outstanding quantity (D-03).
+OPEN_COMMITMENT_STATUSES = frozenset({"ACTIVE", "PARTIALLY_FULFILLED"})
+
+
+def commitment_outstanding(row: Mapping[str, Any]) -> Decimal:
+    """D-03 outstanding quantity for one commitment: ``qty_committed - qty_fulfilled - released_qty``.
+
+    ``inventory_commitment.qty_committed`` is the promised snapshot and is never decremented; the
+    forecastable/available position is the remaining outstanding quantity. Terminal rows contribute 0.
+    """
+    committed = dec(row.get("qty_committed"))
+    fulfilled = dec(row.get("qty_fulfilled") or 0)
+    released = dec(row.get("released_qty") or 0)
+    return max(committed - fulfilled - released, ZERO)
+
+
+def wip_close_movement(
+    *,
+    item_id: Any,
+    location_id: Any,
+    inventory_status_id: Any,
+    residual: Any,
+    source_line_ref: str = "1",
+) -> dict[str, Any]:
+    """Build the T-19 value-only movement: qty 0 plus the signed residual WIP value.
+
+    ``T-19`` is in the ledger's value-only posting set, so the movement carries no quantity at all and
+    the ledger normalises the movement class to ``COST_ONLY`` (Phase 2 value-only line check). There is
+    deliberately no ``1e-12`` quantity placeholder here (M-22).
+    """
+    return {
+        "item_id": str(item_id),
+        "location_id": str(location_id),
+        "inventory_status_id": str(inventory_status_id),
+        "qty": "0",
+        "value_base": str(dec(residual)),
+        "movement_type": "COST_ONLY",
+        "source_line_ref": source_line_ref,
+    }
 
 
 def component_requirement(
@@ -317,7 +358,14 @@ class ManufacturingService:
         *,
         allowed: Iterable[str] | None = None,
         status_from: str | None = None,
+        expected_version: int | None = None,
     ) -> dict[str, Any]:
+        """Update one tenant-scoped row, optionally guarded by an atomic ``If-Match`` version.
+
+        With ``expected_version`` the version predicate is part of the SQL ``UPDATE ... WHERE`` so a
+        concurrent writer makes the statement match zero rows (the failed attempt never mutates,
+        audits or emits); the current row is then inspected to distinguish 404/412/409.
+        """
         from sqlalchemy import update
 
         table = self._table(name)
@@ -331,21 +379,48 @@ class ManufacturingService:
             existing = await self._fetch(name, row_id)
             if existing is None:
                 raise NotFoundError(f"{name} {row_id} not found")
+            self._check_expected_version(name, row_id, existing, expected_version)
             return existing
         payload.update(updated_at=utc_now(), updated_by=self.actor_id, version=table.c.version + 1)
         clause = [table.c.tenant_id == self.tenant_id, table.c.id == _uuid(row_id, field="id")]
         if status_from is not None:
             clause.append(table.c.status == status_from)
+        if expected_version is not None:
+            clause.append(table.c.version == expected_version)
         row = _row(await self.session.execute(update(table).where(*clause).values(**payload).returning(table)))
         if row is None:
             current = await self._fetch(name, row_id)
             if current is None:
                 raise NotFoundError(f"{name} {row_id} not found")
+            self._check_expected_version(name, row_id, current, expected_version)
             raise InvalidStateTransition(
                 f"{name} is in state {current.get('status')!r}, expected {status_from!r}",
                 details={"current": current.get("status"), "expected": status_from},
             )
         return row
+
+    @staticmethod
+    def _check_expected_version(
+        name: str, row_id: Any, current: Mapping[str, Any], expected_version: int | None
+    ) -> None:
+        """Raise 412 ``STALE_VERSION`` when the row's current version differs from ``If-Match``."""
+        if expected_version is None:
+            return
+        raw_version = current.get("version")
+        try:
+            current_version = int(raw_version) if raw_version is not None else 0
+        except (TypeError, ValueError):
+            current_version = 0
+        if current_version != expected_version:
+            raise StaleVersion(
+                f"{name} version does not match If-Match",
+                details={
+                    "resource": name,
+                    "id": str(row_id),
+                    "expected_version": expected_version,
+                    "current_version": current_version,
+                },
+            )
 
     async def _fetch(self, name: str, row_id: Any) -> dict[str, Any] | None:
         from sqlalchemy import select
@@ -475,6 +550,222 @@ class ManufacturingService:
             raise ValidationFailed("item has no stock UoM", details={"item_id": str(item["id"])})
         return row["uom_id"]
 
+    # ------------------------------------------------------------------ events ----------------
+    async def _emit_manufacturing_event(
+        self,
+        event_type: str,
+        *,
+        aggregate_type: str,
+        aggregate_id: Any,
+        payload: Mapping[str, Any],
+        aggregate_version: int = 1,
+    ) -> None:
+        """Emit one manufacturing outbox event in the caller's transaction (FS-09 §7 names)."""
+        await emit_outbox(
+            self.session,
+            event_type=event_type,
+            tenant_id=str(self.tenant_id),
+            aggregate_type=aggregate_type,
+            aggregate_id=str(aggregate_id),
+            aggregate_version=aggregate_version,
+            payload={"tenant_id": str(self.tenant_id), **{key: _jsonify(value) for key, value in payload.items()}},
+        )
+
+    # ------------------------------------------------------------------ WO commitments --------
+    async def _work_order_component_ids(self, work_order_id: Any) -> set[str]:
+        rows = await self._all(
+            "SELECT woc.id FROM manufacturing.work_order_component woc "
+            "JOIN manufacturing.work_order_line wol ON wol.tenant_id = woc.tenant_id AND wol.id = woc.work_order_line_id "
+            "WHERE woc.tenant_id = :tenant_id AND wol.work_order_id = :wo",
+            wo=_uuid(work_order_id),
+        )
+        return {str(row["id"]) for row in rows}
+
+    async def _work_order_commitments(self, work_order_id: Any) -> list[dict[str, Any]]:
+        """Read WO component commitments through the posting port (no direct ledger writes).
+
+        New commitments carry ``external_ref = work order id``; legacy rows without it fall back to a
+        filter on the work order's component ids so a leak cannot hide behind the lookup.
+        """
+        lister = getattr(self.posting, "list_commitments", None)
+        if lister is None:
+            lister = getattr(getattr(self.posting, "documents", None), "list_commitments", None)
+        if lister is None:
+            return []
+        page = await lister(source_type="WORK_ORDER", external_ref=str(work_order_id), limit=500)
+        items = page.get("items", []) if isinstance(page, Mapping) else list(page or [])
+        rows = [dict(item) for item in items]
+        if rows:
+            return rows
+        component_ids = await self._work_order_component_ids(work_order_id)
+        if not component_ids:
+            return []
+        page = await lister(source_type="WORK_ORDER", limit=500)
+        items = page.get("items", []) if isinstance(page, Mapping) else list(page or [])
+        return [dict(item) for item in items if str(item.get("source_line_ref")) in component_ids]
+
+    @staticmethod
+    def _open_component_commitment(
+        rows: Sequence[Mapping[str, Any]], component_id: Any
+    ) -> dict[str, Any] | None:
+        """Newest ACTIVE/PARTIALLY_FULFILLED commitment with outstanding qty for one component."""
+        candidates = [
+            dict(row)
+            for row in rows
+            if str(row.get("source_line_ref")) == str(component_id)
+            and str(row.get("status") or "").upper() in OPEN_COMMITMENT_STATUSES
+            and commitment_outstanding(row) > 0
+        ]
+        return candidates[-1] if candidates else None
+
+    async def _commit_work_order_components(
+        self, header: Mapping[str, Any], details: Mapping[str, Any], *, location_id: Any
+    ) -> tuple[int, list[dict[str, Any]]]:
+        """Raise component commitments for a WO release (C-01 source_type=WORK_ORDER, line=component id)."""
+        commit_on_release = bool(await self._setting("component.commit_on_release", True))
+        if not commit_on_release:
+            return 0, []
+        status_id = await self._default_status()
+        committed = 0
+        rows: list[dict[str, Any]] = []
+        for component in details["components"]:
+            already = dec(component.get("qty_issued") or 0)
+            qty_required = dec(component["qty_required"])
+            if qty_required <= already:
+                continue
+            requested = qty_required - already
+            payload = {
+                "item_id": component["component_item_id"],
+                "location_id": location_id,
+                "inventory_status_id": status_id,
+                "qty": str(requested),
+                "source_type": "WORK_ORDER",
+                "source_line_ref": component["id"],
+                "external_ref": str(header["id"]),
+                "required_by_date": str(header["start_date"]),
+            }
+            try:
+                result = await self.posting.commit(
+                    payload, idempotency_key=f"wo-release:{header['id']}:{component['id']}"
+                )
+            except Exception as exc:  # insufficient availability is a typed conflict
+                raise InsufficientAvailable(
+                    "cannot release work order: component availability insufficient",
+                    details={"component_item_id": component["component_item_id"], "error": str(exc)},
+                ) from exc
+            commitment_id = result.get("commitment_id")
+            if not commitment_id:
+                continue
+            committed_qty = dec(result.get("qty_committed") or requested)
+            await self._exec(
+                "UPDATE manufacturing.work_order_component SET qty_committed = :qty, updated_at = now(), version = version + 1 "
+                "WHERE tenant_id = :tenant_id AND id = :id",
+                qty=committed_qty,
+                id=_uuid(component["id"]),
+            )
+            committed += 1
+            rows.append(
+                {
+                    "work_order_component_id": str(component["id"]),
+                    "commitment_id": str(commitment_id),
+                    "qty_committed": str(committed_qty),
+                }
+            )
+        return committed, rows
+
+    async def _consume_work_order_commitments(
+        self,
+        work_order_id: Any,
+        quantities: Mapping[str, Any],
+        *,
+        transaction_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Consume issued/backflushed component qty against outstanding WO commitments (D-03)."""
+        if not quantities:
+            return []
+        rows = await self._work_order_commitments(work_order_id)
+        consumed: list[dict[str, Any]] = []
+        for component_id, raw_qty in quantities.items():
+            requested = dec(raw_qty)
+            if requested <= 0:
+                continue
+            row = self._open_component_commitment(rows, component_id)
+            if row is None:
+                continue
+            outstanding = commitment_outstanding(row)
+            quantity = min(requested, outstanding)
+            if quantity <= 0:
+                continue
+            result = await self.posting.consume_commitment(
+                str(row["id"]), quantity, transaction_id=transaction_id
+            )
+            remaining = outstanding - quantity
+            await self._exec(
+                "UPDATE manufacturing.work_order_component SET qty_committed = :qty, updated_at = now(), version = version + 1 "
+                "WHERE tenant_id = :tenant_id AND id = :id",
+                qty=remaining,
+                id=_uuid(component_id),
+            )
+            consumed.append(
+                {
+                    "commitment_id": str(row["id"]),
+                    "work_order_component_id": str(component_id),
+                    "qty_consumed": str(quantity),
+                    "qty_remaining": str(remaining),
+                    "status": (result or {}).get("status"),
+                }
+            )
+        return consumed
+
+    async def _release_work_order_commitments(self, work_order_id: Any) -> list[dict[str, Any]]:
+        """Release every outstanding WO component commitment (safe/idempotent on terminal rows)."""
+        rows = await self._work_order_commitments(work_order_id)
+        released: list[dict[str, Any]] = []
+        for row in rows:
+            if str(row.get("status") or "").upper() not in OPEN_COMMITMENT_STATUSES:
+                continue
+            outstanding = commitment_outstanding(row)
+            if outstanding <= 0:
+                continue
+            result = await self.posting.release_commitment(str(row["id"]), reason="work order closed/voided")
+            result = result or {}
+            released.append(
+                {
+                    "commitment_id": str(row["id"]),
+                    "work_order_component_id": str(row.get("source_line_ref") or ""),
+                    "qty_released": str(
+                        result.get("released_qty") if result.get("released_qty") is not None else outstanding
+                    ),
+                    "status": result.get("status"),
+                }
+            )
+        await self._exec(
+            "UPDATE manufacturing.work_order_component woc SET qty_committed = 0, updated_at = now(), version = woc.version + 1 "
+            "FROM manufacturing.work_order_line wol "
+            "WHERE wol.tenant_id = woc.tenant_id AND wol.id = woc.work_order_line_id "
+            "AND woc.tenant_id = :tenant_id AND wol.work_order_id = :wo AND woc.qty_committed <> 0",
+            wo=_uuid(work_order_id),
+        )
+        return released
+
+    @staticmethod
+    def _match_work_order_component(
+        components: Sequence[Mapping[str, Any]],
+        *,
+        item_id: Any,
+        component_id: Any | None = None,
+    ) -> dict[str, Any] | None:
+        """Resolve a generic WIP line to a WO component (explicit id first, then item id)."""
+        if component_id:
+            for component in components:
+                if str(component["id"]) == str(component_id):
+                    return dict(component)
+            return None
+        for component in components:
+            if str(component["component_item_id"]) == str(item_id):
+                return dict(component)
+        return None
+
     # ================================================================ assembly / BOM master ==
     async def create_assembly_item(self, payload: Mapping[str, Any]) -> dict[str, Any]:
         await self._require_enabled()
@@ -508,7 +799,9 @@ class ManufacturingService:
     async def get_assembly_item(self, assembly_item_id: Any) -> dict[str, Any]:
         return serialize(await self._assembly(assembly_item_id)) or {}
 
-    async def update_assembly_item(self, assembly_item_id: Any, payload: Mapping[str, Any]) -> dict[str, Any]:
+    async def update_assembly_item(
+        self, assembly_item_id: Any, payload: Mapping[str, Any], *, expected_version: int | None = None
+    ) -> dict[str, Any]:
         allowed = {
             "default_bom_id",
             "default_routing_id",
@@ -521,7 +814,9 @@ class ManufacturingService:
             "round_up_component_qty",
             "is_outsourced",
         }
-        row = await self._update("assembly_item", assembly_item_id, payload, allowed=allowed)
+        row = await self._update(
+            "assembly_item", assembly_item_id, payload, allowed=allowed, expected_version=expected_version
+        )
         return serialize(row) or {}
 
     # ------------------------------------------------------------------ BOMs -----------------
@@ -623,10 +918,21 @@ class ManufacturingService:
         )
         return serialize(row) or {}
 
-    async def update_bom_revision(self, revision_id: Any, payload: Mapping[str, Any]) -> dict[str, Any]:
+    async def update_bom_revision(
+        self, revision_id: Any, payload: Mapping[str, Any], *, expected_version: int | None = None
+    ) -> dict[str, Any]:
         allowed = {"revision_code", "effective_from", "effective_to", "notes"}
         return (
-            serialize(await self._update("bom_revision", revision_id, payload, allowed=allowed, status_from="DRAFT"))
+            serialize(
+                await self._update(
+                    "bom_revision",
+                    revision_id,
+                    payload,
+                    allowed=allowed,
+                    status_from="DRAFT",
+                    expected_version=expected_version,
+                )
+            )
             or {}
         )
 
@@ -708,7 +1014,9 @@ class ManufacturingService:
             )
             stack.extend(row["component_item_id"] for row in rows)
 
-    async def update_bom_component(self, component_id: Any, payload: Mapping[str, Any]) -> dict[str, Any]:
+    async def update_bom_component(
+        self, component_id: Any, payload: Mapping[str, Any], *, expected_version: int | None = None
+    ) -> dict[str, Any]:
         row = await self._update(
             "bom_component",
             component_id,
@@ -720,6 +1028,7 @@ class ManufacturingService:
                 "operation_sequence",
                 "sort_order",
             },
+            expected_version=expected_version,
         )
         return serialize(row) or {}
 
@@ -967,7 +1276,9 @@ class ManufacturingService:
             raise ValidationFailed("cannot activate a routing without steps")
         return serialize(await self._update("routing", routing_id, {"status": "ACTIVE"})) or {}
 
-    async def update_routing(self, routing_id: Any, payload: Mapping[str, Any]) -> dict[str, Any]:
+    async def update_routing(
+        self, routing_id: Any, payload: Mapping[str, Any], *, expected_version: int | None = None
+    ) -> dict[str, Any]:
         return (
             serialize(
                 await self._update(
@@ -976,6 +1287,7 @@ class ManufacturingService:
                     payload,
                     allowed={"routing_code", "name", "is_default", "effective_from", "effective_to"},
                     status_from="DRAFT",
+                    expected_version=expected_version,
                 )
             )
             or {}
@@ -987,7 +1299,9 @@ class ManufacturingService:
         values["routing_id"] = _uuid(routing_id)
         return serialize(await self._create("routing_step", values)) or {}
 
-    async def update_routing_step(self, step_id: Any, payload: Mapping[str, Any]) -> dict[str, Any]:
+    async def update_routing_step(
+        self, step_id: Any, payload: Mapping[str, Any], *, expected_version: int | None = None
+    ) -> dict[str, Any]:
         allowed = {
             "description",
             "work_center_id",
@@ -996,7 +1310,14 @@ class ManufacturingService:
             "cost_category_id",
             "is_outsourced",
         }
-        return serialize(await self._update("routing_step", step_id, payload, allowed=allowed)) or {}
+        return (
+            serialize(
+                await self._update(
+                    "routing_step", step_id, payload, allowed=allowed, expected_version=expected_version
+                )
+            )
+            or {}
+        )
 
     async def add_routing_step_charge(self, step_id: Any, payload: Mapping[str, Any]) -> dict[str, Any]:
         await self._fetch("routing_step", step_id)
@@ -1010,7 +1331,9 @@ class ManufacturingService:
     async def create_work_center(self, payload: Mapping[str, Any]) -> dict[str, Any]:
         return serialize(await self._create("work_center", payload)) or {}
 
-    async def update_work_center(self, work_center_id: Any, payload: Mapping[str, Any]) -> dict[str, Any]:
+    async def update_work_center(
+        self, work_center_id: Any, payload: Mapping[str, Any], *, expected_version: int | None = None
+    ) -> dict[str, Any]:
         allowed = {
             "name",
             "location_id",
@@ -1021,7 +1344,14 @@ class ManufacturingService:
             "efficiency_percent",
             "is_active",
         }
-        return serialize(await self._update("work_center", work_center_id, payload, allowed=allowed)) or {}
+        return (
+            serialize(
+                await self._update(
+                    "work_center", work_center_id, payload, allowed=allowed, expected_version=expected_version
+                )
+            )
+            or {}
+        )
 
     async def create_work_center_group(self, payload: Mapping[str, Any]) -> dict[str, Any]:
         return serialize(await self._create("work_center_group", payload)) or {}
@@ -1182,7 +1512,35 @@ class ManufacturingService:
             override_reason=payload.get("compat_override_reason"),
             persist=bool(payload.get("compat_validate")),
         )
-        return await self.get_work_order(header["id"])
+        result = await self.get_work_order(header["id"])
+        await self._emit_manufacturing_event(
+            "work_order.created",
+            aggregate_type="WORK_ORDER",
+            aggregate_id=header["id"],
+            payload={
+                "work_order_id": str(header["id"]),
+                "assembly_item_id": str(header["assembly_item_id"]),
+                "qty": str(dec(header["qty_ordered"])),
+                "wo_type": wo_type,
+                "lines": [
+                    {
+                        "line_number": line["line_number"],
+                        "assembly_item_id": line["assembly_item_id"],
+                        "qty_ordered": str(dec(line["qty_ordered"])),
+                    }
+                    for line in result["lines"]
+                ],
+                "components": [
+                    {
+                        "component_id": component["id"],
+                        "item_id": component["component_item_id"],
+                        "qty_required": str(dec(component["qty_required"])),
+                    }
+                    for component in result["components"]
+                ],
+            },
+        )
+        return result
 
     async def list_work_orders(
         self,
@@ -1242,14 +1600,18 @@ class ManufacturingService:
         result["operations"] = [serialize(operation) for operation in operations]
         return result
 
-    async def update_work_order(self, work_order_id: Any, payload: Mapping[str, Any]) -> dict[str, Any]:
+    async def update_work_order(
+        self, work_order_id: Any, payload: Mapping[str, Any], *, expected_version: int | None = None
+    ) -> dict[str, Any]:
         header = await self._fetch("work_order", work_order_id)
         if header is None:
             raise NotFoundError("work order not found")
         if header["status"] not in {"PLANNED", "FIRM_PLANNED"}:
             raise InvalidStateTransition("only planned work orders can be edited")
         allowed = {"end_date", "start_date", "wip_location_id", "external_sales_ref", "memo", "routing_id"}
-        row = await self._update("work_order", work_order_id, payload, allowed=allowed)
+        row = await self._update(
+            "work_order", work_order_id, payload, allowed=allowed, expected_version=expected_version
+        )
         return await self.get_work_order(row["id"])
 
     async def firm_work_order(self, work_order_id: Any) -> dict[str, Any]:
@@ -1260,7 +1622,17 @@ class ManufacturingService:
             return await self.get_work_order(work_order_id)
         require_transition("work_order", header["status"], "FIRM_PLANNED")
         await self._update("work_order", work_order_id, {"status": "FIRM_PLANNED", "firm_planned_at": utc_now()})
-        return await self.get_work_order(work_order_id)
+        result = await self.get_work_order(work_order_id)
+        await self._emit_manufacturing_event(
+            "work_order.firmed",
+            aggregate_type="WORK_ORDER",
+            aggregate_id=header["id"],
+            payload={
+                "work_order_id": str(header["id"]),
+                "firm_planned_at": result.get("firm_planned_at"),
+            },
+        )
+        return result
 
     async def release_work_order(self, work_order_id: Any, *, wip_location_id: Any | None = None) -> dict[str, Any]:
         await self._require_enabled()
@@ -1284,38 +1656,10 @@ class ManufacturingService:
             context_refs={},
             persist=False,
         )
-        commit_on_release = bool(await self._setting("component.commit_on_release", True))
-        committed = 0
-        if commit_on_release:
-            for component in details["components"]:
-                if dec(component["qty_required"]) <= dec(component.get("qty_issued") or 0):
-                    continue
-                payload = {
-                    "item_id": component["component_item_id"],
-                    "location_id": wip_location_id or header.get("wip_location_id") or await self._default_location(),
-                    "inventory_status_id": await self._default_status(),
-                    "qty": str(dec(component["qty_required"]) - dec(component.get("qty_issued") or 0)),
-                    "source_type": "WORK_ORDER",
-                    "source_line_ref": component["id"],
-                    "required_by_date": str(header["start_date"]),
-                }
-                try:
-                    result = await self.posting.commit(
-                        payload, idempotency_key=f"wo-release:{header['id']}:{component['id']}"
-                    )
-                except Exception as exc:  # insufficient availability is a typed conflict
-                    raise InsufficientAvailable(
-                        "cannot release work order: component availability insufficient",
-                        details={"component_item_id": component["component_item_id"], "error": str(exc)},
-                    ) from exc
-                commitment_id = result.get("commitment_id")
-                if commitment_id:
-                    await self._exec(
-                        "UPDATE manufacturing.work_order_component SET qty_committed = qty_required, updated_at = now(), version = version + 1 "
-                        "WHERE tenant_id = :tenant_id AND id = :id",
-                        id=_uuid(component["id"]),
-                    )
-                committed += 1
+        effective_location = wip_location_id or header.get("wip_location_id") or await self._default_location()
+        committed, commitment_rows = await self._commit_work_order_components(
+            header, details, location_id=effective_location
+        )
         await self._update(
             "work_order",
             work_order_id,
@@ -1332,6 +1676,29 @@ class ManufacturingService:
         )
         result = await self.get_work_order(work_order_id)
         result["components_committed"] = committed
+        result["commitments"] = commitment_rows
+        await self._emit_manufacturing_event(
+            "work_order.released",
+            aggregate_type="WORK_ORDER",
+            aggregate_id=header["id"],
+            payload={
+                "work_order_id": str(header["id"]),
+                "wo_type": header["wo_type"],
+                "wip_location_id": str(effective_location),
+                "components": [
+                    {
+                        "component_id": component["id"],
+                        "item_id": component["component_item_id"],
+                        "qty_required": str(dec(component["qty_required"])),
+                        "qty_committed": str(dec(component.get("qty_committed") or 0)),
+                        "qty_issued": str(dec(component.get("qty_issued") or 0)),
+                        "uom_id": component["uom_id"],
+                    }
+                    for component in result["components"]
+                ],
+                "commitments": commitment_rows,
+            },
+        )
         return result
 
     async def void_work_order(self, work_order_id: Any, *, reason: str = "") -> dict[str, Any]:
@@ -1347,17 +1714,45 @@ class ManufacturingService:
         if posted is not None:
             raise InvalidStateTransition("work order has posted WIP transactions; reverse them first")
         require_transition("work_order", header["status"], "VOID")
+        released = await self._release_work_order_commitments(header["id"])
         await self._update("work_order", work_order_id, {"status": "VOID"})
-        return await self.get_work_order(work_order_id)
+        result = await self.get_work_order(work_order_id)
+        result["released_commitments"] = released
+        await self._emit_manufacturing_event(
+            "work_order.voided",
+            aggregate_type="WORK_ORDER",
+            aggregate_id=header["id"],
+            payload={
+                "work_order_id": str(header["id"]),
+                "reason": reason,
+                "released_commitments": released,
+            },
+        )
+        return result
 
     async def reopen_work_order(self, work_order_id: Any, *, reason: str = "") -> dict[str, Any]:
         header = await self._fetch("work_order", work_order_id)
         if header is None:
             raise NotFoundError("work order not found")
+        was_closed = is_same_state(header["status"], "CLOSED")
         require_transition("work_order", header["status"], "RELEASED")
         require_reopen_allowed(header["wo_type"])
         await self._update("work_order", work_order_id, {"status": "RELEASED"})
-        return await self.get_work_order(work_order_id)
+        committed = 0
+        if was_closed:
+            # Close released the component commitments; reopening re-raises them for remaining demand.
+            details = await self.get_work_order(work_order_id)
+            location_id = header.get("wip_location_id") or await self._default_location()
+            committed, _ = await self._commit_work_order_components(header, details, location_id=location_id)
+        result = await self.get_work_order(work_order_id)
+        result["components_recommitted"] = committed
+        await self._emit_manufacturing_event(
+            "work_order.reopened",
+            aggregate_type="WORK_ORDER",
+            aggregate_id=header["id"],
+            payload={"work_order_id": str(header["id"]), "reason": reason},
+        )
+        return result
 
     async def pick_requirements(self, work_order_id: Any) -> dict[str, Any]:
         details = await self.get_work_order(work_order_id)
@@ -1473,9 +1868,11 @@ class ManufacturingService:
             idempotency_key=payload.get("idempotency_key") or f"wip-issue:{doc['id']}",
             movements=movements,
         )
+        issue_quantities: dict[str, Decimal] = {}
         for line in lines:
             component = component_map[str(line["work_order_component_id"])]
             quantity = qty(line.get("qty"))
+            issue_quantities[component["id"]] = issue_quantities.get(component["id"], ZERO) + quantity
             await self._exec(
                 "UPDATE manufacturing.work_order_component SET qty_issued = qty_issued + :qty, updated_at = now(), version = version + 1 "
                 "WHERE tenant_id = :tenant_id AND id = :id",
@@ -1493,7 +1890,57 @@ class ManufacturingService:
         await self._bump_wip_balance(
             header["id"], qty_issued=sum((qty(line.get("qty")) for line in lines), ZERO), value_issued=value_issued
         )
-        return {**(await self.get_wip_transaction(doc["id"])), "posting": result}
+        consumed = await self._consume_work_order_commitments(
+            header["id"],
+            issue_quantities,
+            transaction_id=str(result.get("transaction_id") or ""),
+        )
+        wip_transaction = await self.get_wip_transaction(doc["id"])
+        await self._emit_manufacturing_event(
+            "wip.issued",
+            aggregate_type="WIP_TRANSACTION",
+            aggregate_id=doc["id"],
+            payload={
+                "wip_transaction_id": str(doc["id"]),
+                "work_order_id": str(header["id"]),
+                "is_backflush": bool(payload.get("is_backflush", False)),
+                "lines": [
+                    {
+                        "line_number": line["line_number"],
+                        "item_id": line["item_id"],
+                        "qty": str(dec(line["qty"])),
+                        "uom_id": line["uom_id"],
+                        "work_order_component_id": line.get("work_order_component_id"),
+                        "location_id": line["location_id"],
+                    }
+                    for line in wip_transaction["lines"]
+                ],
+                "value_issued": str(value_issued),
+                "commitments": consumed,
+            },
+        )
+        await self._emit_manufacturing_event(
+            "component.consumed",
+            aggregate_type="WIP_TRANSACTION",
+            aggregate_id=doc["id"],
+            payload={
+                "source_ref": str(doc["id"]),
+                "source_type": "WIP_ISSUE",
+                "work_order_id": str(header["id"]),
+                "components": [
+                    {
+                        "item_id": component_map[str(line["work_order_component_id"])]["component_item_id"],
+                        "component_item_id": component_map[str(line["work_order_component_id"])]["component_item_id"],
+                        "qty": str(qty(line.get("qty"))),
+                        "work_order_component_id": str(line["work_order_component_id"]),
+                        "location_id": str(wip_location),
+                        "inventory_status_id": str(status_id),
+                    }
+                    for line in lines
+                ],
+            },
+        )
+        return {**wip_transaction, "posting": result, "commitments_consumed": consumed}
 
     async def get_wip_transaction(self, wip_transaction_id: Any) -> dict[str, Any]:
         transaction = await self._fetch("wip_transaction", wip_transaction_id)
@@ -1695,7 +2142,86 @@ class ManufacturingService:
             value_completed=completion_value,
             qty_issued=sum((entry["qty"] for entry in components_to_consume), ZERO) if is_backflush else ZERO,
         )
-        return {**(await self.get_wip_transaction(doc["id"])), "posting": result}
+        backflush_quantities = {
+            str(entry["component"]["id"]): dec(entry["qty"]) for entry in components_to_consume
+        }
+        consumed = await self._consume_work_order_commitments(
+            header["id"],
+            backflush_quantities,
+            transaction_id=str(result.get("transaction_id") or ""),
+        )
+        wip_transaction = await self.get_wip_transaction(doc["id"])
+        completed_status = "BUILT" if new_built >= dec(header["qty_ordered"]) else "IN_PROCESS"
+        await self._emit_manufacturing_event(
+            "wip.completed",
+            aggregate_type="WIP_TRANSACTION",
+            aggregate_id=doc["id"],
+            payload={
+                "wip_transaction_id": str(doc["id"]),
+                "work_order_id": str(header["id"]),
+                "qty": str(quantity),
+                "value_completed": str(completion_value),
+                "variance": str(dec(payload.get("variance") or 0)),
+                "is_backflush": is_backflush,
+                "commitments": consumed,
+            },
+        )
+        if is_backflush and components_to_consume:
+            await self._emit_manufacturing_event(
+                "wip.backflushed",
+                aggregate_type="WIP_TRANSACTION",
+                aggregate_id=doc["id"],
+                payload={
+                    "wip_transaction_id": str(doc["id"]),
+                    "work_order_id": str(header["id"]),
+                    "qty": str(sum((entry["qty"] for entry in components_to_consume), ZERO)),
+                    "components": [
+                        {
+                            "item_id": entry["component"]["component_item_id"],
+                            "component_item_id": entry["component"]["component_item_id"],
+                            "qty": str(entry["qty"]),
+                            "work_order_component_id": entry["component"]["id"],
+                            "location_id": str(location_id),
+                            "inventory_status_id": str(status_id),
+                        }
+                        for entry in components_to_consume
+                    ],
+                },
+            )
+            await self._emit_manufacturing_event(
+                "component.consumed",
+                aggregate_type="WIP_TRANSACTION",
+                aggregate_id=doc["id"],
+                payload={
+                    "source_ref": str(doc["id"]),
+                    "source_type": "WIP_BACKFLUSH",
+                    "work_order_id": str(header["id"]),
+                    "components": [
+                        {
+                            "item_id": entry["component"]["component_item_id"],
+                            "component_item_id": entry["component"]["component_item_id"],
+                            "qty": str(entry["qty"]),
+                            "work_order_component_id": entry["component"]["id"],
+                            "location_id": str(location_id),
+                            "inventory_status_id": str(status_id),
+                        }
+                        for entry in components_to_consume
+                    ],
+                },
+            )
+        if completed_status == "BUILT":
+            await self._emit_manufacturing_event(
+                "work_order.built",
+                aggregate_type="WORK_ORDER",
+                aggregate_id=header["id"],
+                payload={
+                    "work_order_id": str(header["id"]),
+                    "qty_built": str(new_built),
+                    "build_ref": str(doc["id"]),
+                    "source": "WIP_COMPLETION",
+                },
+            )
+        return {**wip_transaction, "posting": result, "commitments_consumed": consumed}
 
     async def backflush_work_order(
         self, work_order_id: Any, payload: Mapping[str, Any] | None = None
@@ -1718,7 +2244,33 @@ class ManufacturingService:
         result = await self.issue_components(
             work_order_id, {**(payload or {}), "lines": components, "is_backflush": True}
         )
-        return {"work_order_id": str(work_order_id), "backflushed": len(components), "wip_transaction_id": result["id"]}
+        await self._emit_manufacturing_event(
+            "wip.backflushed",
+            aggregate_type="WIP_TRANSACTION",
+            aggregate_id=result["id"],
+            payload={
+                "wip_transaction_id": result["id"],
+                "work_order_id": str(work_order_id),
+                "qty": str(sum((qty(entry["qty"]) for entry in components), ZERO)),
+                "components": [
+                    {
+                        "item_id": line["item_id"],
+                        "component_item_id": line["item_id"],
+                        "qty": str(dec(line["qty"])),
+                        "work_order_component_id": line.get("work_order_component_id"),
+                        "location_id": line["location_id"],
+                        "inventory_status_id": line["inventory_status_id"],
+                    }
+                    for line in result.get("lines", [])
+                ],
+            },
+        )
+        return {
+            "work_order_id": str(work_order_id),
+            "backflushed": len(components),
+            "wip_transaction_id": result["id"],
+            "commitments_consumed": result.get("commitments_consumed", []),
+        }
 
     async def close_work_order(self, work_order_id: Any, payload: Mapping[str, Any] | None = None) -> dict[str, Any]:
         payload = dict(payload or {})
@@ -1727,75 +2279,76 @@ class ManufacturingService:
             raise NotFoundError("work order not found")
         if header["status"] not in {"BUILT", "RELEASED", "IN_PROCESS"}:
             raise InvalidStateTransition("only built/released work orders can be closed")
+        require_transition("work_order", header["status"], "CLOSED")
         wip = await self.get_wip_balance(work_order_id)
         if header["wo_type"] == "WIP":
             await self._require_enabled(wip=True)
-            transaction_date = payload.get("transaction_date") or date.today()
-            location_id = payload.get("location_id") or header.get("wip_location_id") or await self._default_location()
-            close_item_id = await self._assembly_item_id(header["assembly_item_id"])
             residual = dec(wip.get("wip_value") or 0)
-            doc = await self._create(
-                "wip_transaction",
-                {
-                    "document_number": await self._next_number("WIP"),
-                    "transaction_date": transaction_date,
-                    "status": "DRAFT",
-                    "wip_transaction_type": "CLOSE",
-                    "work_order_id": header["id"],
-                },
-            )
-            await self._create(
-                "wip_transaction_line",
-                {
-                    "wip_transaction_id": doc["id"],
-                    "line_number": 1,
-                    "item_id": close_item_id,
-                    "qty": ZERO if residual > 0 else Decimal("0.000000000001"),
-                    "uom_id": header["uom_id"],
-                    "unit_cost": residual,
-                    "value_base": residual,
-                    "is_assembly_output": False,
-                    "location_id": _uuid(location_id),
-                    "inventory_status_id": await self._default_status(),
-                },
-            )
-            close_result = await self.posting.post_wip_close(
-                transaction_date=transaction_date,
-                source_doc_type="WIP_TRANSACTION",
-                source_doc_id=str(doc["id"]),
-                idempotency_key=payload.get("idempotency_key") or f"wip-close:{doc['id']}",
-                movements=[
+            if residual != 0:
+                # Value-only T-19: qty 0 + signed residual value (no quantity placeholder). The same
+                # generic posting path (/wip-transactions/{id}/post) is used so both entry points agree.
+                doc = await self._create(
+                    "wip_transaction",
                     {
-                        "item_id": str(close_item_id),
-                        "location_id": str(location_id),
-                        "inventory_status_id": str(await self._default_status()),
-                        "qty": "0.000000000001",
-                        "movement_type": "WIP_CLOSE",
-                        "value": str(residual),
-                    }
-                ],
-            )
-            await self._update(
-                "wip_transaction",
-                doc["id"],
-                {
-                    "status": "POSTED",
-                    "posted_transaction_id": _uuid(close_result["transaction_id"], field="transaction_id"),
-                },
-            )
+                        "document_number": payload.get("document_number") or await self._next_number("WIP"),
+                        "transaction_date": payload.get("transaction_date") or date.today(),
+                        "status": "DRAFT",
+                        "wip_transaction_type": "CLOSE",
+                        "work_order_id": header["id"],
+                        "memo": payload.get("memo"),
+                    },
+                )
+                posted = await self.post_wip_transaction(
+                    doc["id"],
+                    {
+                        "transaction_date": payload.get("transaction_date") or date.today(),
+                        "location_id": payload.get("location_id")
+                        or header.get("wip_location_id")
+                        or await self._default_location(),
+                        "inventory_status_id": payload.get("inventory_status_id") or await self._default_status(),
+                        "idempotency_key": payload.get("idempotency_key") or f"wip-close:{doc['id']}",
+                    },
+                )
+                result = await self.get_work_order(work_order_id)
+                result["wip_close"] = {
+                    "wip_transaction_id": posted["id"],
+                    "status": posted["status"],
+                    "residual_value": str(residual),
+                    "posted_transaction_id": posted.get("posted_transaction_id"),
+                }
+                return result
+            # Zero residual: there is no value to reconcile and T-19 is value-only (non-zero value is
+            # required by the ledger), so the work order closes status-only (no T-19 row) and any
+            # outstanding component commitments are still released.
+        await self._update("work_order", work_order_id, {"status": "CLOSED"})
+        released = await self._release_work_order_commitments(header["id"])
+        if header["wo_type"] == "WIP":
             await self._exec(
                 "UPDATE manufacturing.work_order_wip_balance SET status = 'CLOSED', wip_value = 0, updated_at = now(), version = version + 1 "
                 "WHERE tenant_id = :tenant_id AND work_order_id = :wo",
                 wo=header["id"],
             )
-        require_transition("work_order", header["status"], "CLOSED")
-        await self._update("work_order", work_order_id, {"status": "CLOSED"})
         await self._exec(
             "UPDATE manufacturing.work_order_line SET status = 'CLOSED', updated_at = now(), version = version + 1 "
             "WHERE tenant_id = :tenant_id AND work_order_id = :wo",
             wo=header["id"],
         )
-        return await self.get_work_order(work_order_id)
+        result = await self.get_work_order(work_order_id)
+        await self._emit_manufacturing_event(
+            "work_order.closed",
+            aggregate_type="WORK_ORDER",
+            aggregate_id=header["id"],
+            payload={
+                "work_order_id": str(header["id"]),
+                "qty_built": str(dec(header["qty_built"])),
+                "qty_scrapped": str(dec(header.get("qty_scrapped") or 0)),
+                "variance_refs": [],
+                "wip_transaction_id": None,
+                "released_commitments": released,
+            },
+        )
+        result["released_commitments"] = released
+        return result
 
     async def reverse_wip_transaction(
         self, wip_transaction_id: Any, payload: Mapping[str, Any] | None = None
@@ -1970,7 +2523,10 @@ class ManufacturingService:
                     "location_id": component["location_id"],
                     "inventory_status_id": component["inventory_status_id"],
                     "qty": str(-dec(component["qty_consumed"])),
-                    "movement_type": "ASSEMBLY_CONSUMPTION",
+                    # P4-3b: use the ledger MOVEMENT_TYPES vocabulary (ASSEMBLY_BUILD); the
+                    # previous ``ASSEMBLY_CONSUMPTION`` label violated the line CHECK constraint
+                    # and made real-ledger build posting fail (tests used a recording port).
+                    "movement_type": "ASSEMBLY_BUILD",
                     "source_line_ref": str(line_number),
                 }
             )
@@ -1998,18 +2554,69 @@ class ManufacturingService:
             build_id,
             {"status": "POSTED", "posted_transaction_id": _uuid(result["transaction_id"], field="transaction_id")},
         )
+        linked_built = False
         if build.get("work_order_id"):
             wo = await self._fetch("work_order", build["work_order_id"])
             if wo is not None:
                 new_built = dec(wo["qty_built"]) + dec(build["qty_built"])
+                new_status = "BUILT" if new_built >= dec(wo["qty_ordered"]) else "IN_PROCESS"
                 await self._update(
                     "work_order",
                     wo["id"],
                     {
                         "qty_built": new_built,
-                        "status": "BUILT" if new_built >= dec(wo["qty_ordered"]) else "IN_PROCESS",
+                        "status": new_status,
                     },
                 )
+                linked_built = new_status == "BUILT"
+                if linked_built:
+                    await self._emit_manufacturing_event(
+                        "work_order.built",
+                        aggregate_type="WORK_ORDER",
+                        aggregate_id=wo["id"],
+                        payload={
+                            "work_order_id": str(wo["id"]),
+                            "qty_built": str(new_built),
+                            "build_ref": str(build["id"]),
+                            "source": "ASSEMBLY_BUILD",
+                        },
+                    )
+        await self._emit_manufacturing_event(
+            "assembly.built",
+            aggregate_type="ASSEMBLY_BUILD",
+            aggregate_id=build["id"],
+            payload={
+                "build_ref": str(build["id"]),
+                "work_order_id": str(build["work_order_id"]) if build.get("work_order_id") else None,
+                "assembly_item_id": str(build["assembly_item_id"]),
+                "qty": str(dec(build["qty_built"])),
+                "location_id": str(build["location_id"]),
+                "cost_txn_ref": str(result["transaction_id"]),
+                "ledger_transaction_id": str(result["transaction_id"]),
+                "work_order_built": linked_built,
+            },
+        )
+        await self._emit_manufacturing_event(
+            "component.consumed",
+            aggregate_type="ASSEMBLY_BUILD",
+            aggregate_id=build["id"],
+            payload={
+                "source_ref": str(build["id"]),
+                "source_type": "ASSEMBLY_BUILD",
+                "components": [
+                    {
+                        "item_id": component["component_item_id"],
+                        "component_item_id": component["component_item_id"],
+                        "qty": str(dec(component["qty_consumed"])),
+                        "location_id": component["location_id"],
+                        "inventory_status_id": component["inventory_status_id"],
+                        "lot_id": component.get("lot_id"),
+                        "serial_ids": component.get("serial_ids"),
+                    }
+                    for component in build["components"]
+                ],
+            },
+        )
         return {**build, "status": "POSTED", "posting": result}
 
     async def reverse_build(self, build_id: Any, payload: Mapping[str, Any] | None = None) -> dict[str, Any]:
@@ -2192,7 +2799,8 @@ class ManufacturingService:
                     "location_id": target_location,
                     "inventory_status_id": status_id,
                     "qty": str(dec(line["qty_restored"])),
-                    "movement_type": "ASSEMBLY_UNBUILD_RETURN",
+                    # P4-3b: allowed ledger MOVEMENT_TYPES label (was ASSEMBLY_UNBUILD_RETURN).
+                    "movement_type": "ASSEMBLY_UNBUILD",
                     "source_line_ref": str(line_number),
                     "unit_cost": line["unit_cost"],
                     "details": [
@@ -2230,6 +2838,66 @@ class ManufacturingService:
             unbuild_id,
             {"status": "POSTED", "posted_transaction_id": _uuid(result["transaction_id"], field="transaction_id")},
         )
+        await self._emit_manufacturing_event(
+            "assembly.unbuilt",
+            aggregate_type="ASSEMBLY_UNBUILD",
+            aggregate_id=unbuild["id"],
+            payload={
+                "unbuild_ref": str(unbuild["id"]),
+                "assembly_item_id": str(unbuild["assembly_item_id"]),
+                "qty": str(dec(unbuild["qty_unbuilt"])),
+                "location_id": str(unbuild["location_id"]),
+                "variance_value": str(scrap_value),
+                "ledger_transaction_id": str(result["transaction_id"]),
+                "components": [
+                    {
+                        "component_item_id": line["component_item_id"],
+                        "qty_restored": str(dec(line["qty_restored"])),
+                        "disposition": line["disposition"],
+                        "unit_cost": str(dec(line["unit_cost"])),
+                        "variance_value": str(dec(line.get("variance_value") or 0)),
+                        "location_id": line.get("target_location_id") or line["location_id"],
+                        "inventory_status_id": line.get("return_status_id"),
+                        "lot_id": line.get("lot_id"),
+                        "serial_ids": line.get("serial_ids"),
+                    }
+                    for line in unbuild["lines"]
+                ],
+            },
+        )
+        disposition_audit = [
+            line
+            for line in unbuild["lines"]
+            if str(line.get("disposition") or "RETURN_TO_STOCK").upper() != "RETURN_TO_STOCK"
+            or line.get("is_used")
+            or str(line.get("value_policy") or "ORIGINAL_COST").upper() != "ORIGINAL_COST"
+        ]
+        if disposition_audit:
+            await self._emit_manufacturing_event(
+                "assembly.unbuild.disposition.recorded",
+                aggregate_type="ASSEMBLY_UNBUILD",
+                aggregate_id=unbuild["id"],
+                payload={
+                    "unbuild_id": str(unbuild["id"]),
+                    "lines": [
+                        {
+                            "component_item_id": line["component_item_id"],
+                            "disposition": line["disposition"],
+                            "is_used": bool(line.get("is_used")),
+                            "value_policy": line.get("value_policy"),
+                            "qty_restored": str(dec(line["qty_restored"])),
+                            "unit_cost": str(dec(line["unit_cost"])),
+                            "variance_value": str(dec(line.get("variance_value") or 0)),
+                        }
+                        for line in disposition_audit
+                    ],
+                    "scrap_value": str(scrap_value),
+                    "serial_lot_refs": [
+                        {"lot_id": line.get("lot_id"), "serial_ids": line.get("serial_ids")}
+                        for line in disposition_audit
+                    ],
+                },
+            )
         return {**unbuild, "status": "POSTED", "scrap_value": str(scrap_value), "posting": result}
 
     async def reverse_unbuild(self, unbuild_id: Any, payload: Mapping[str, Any] | None = None) -> dict[str, Any]:
@@ -3020,9 +3688,22 @@ class ManufacturingService:
     async def list_attribute_defs(self) -> list[dict[str, Any]]:
         return [serialize(row) for row in await self._list("compat_attribute_def")]
 
-    async def update_attribute_def(self, attribute_id: Any, payload: Mapping[str, Any]) -> dict[str, Any]:
+    async def update_attribute_def(
+        self, attribute_id: Any, payload: Mapping[str, Any], *, expected_version: int | None = None
+    ) -> dict[str, Any]:
         allowed = {"name", "unit", "choices", "applicable_item_types", "is_active", "description"}
-        return serialize(await self._update("compat_attribute_def", attribute_id, payload, allowed=allowed)) or {}
+        return (
+            serialize(
+                await self._update(
+                    "compat_attribute_def",
+                    attribute_id,
+                    payload,
+                    allowed=allowed,
+                    expected_version=expected_version,
+                )
+            )
+            or {}
+        )
 
     async def set_item_attributes(self, item_id: Any, values: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
         item = await self._item(item_id)
@@ -3084,7 +3765,9 @@ class ManufacturingService:
         result["rules"] = [serialize(rule) for rule in rules]
         return result
 
-    async def update_rule_set(self, rule_set_id: Any, payload: Mapping[str, Any]) -> dict[str, Any]:
+    async def update_rule_set(
+        self, rule_set_id: Any, payload: Mapping[str, Any], *, expected_version: int | None = None
+    ) -> dict[str, Any]:
         allowed = {
             "name",
             "priority",
@@ -3096,7 +3779,16 @@ class ManufacturingService:
             "scope_ref_text",
         }
         return (
-            serialize(await self._update("compat_rule_set", rule_set_id, payload, allowed=allowed, status_from="DRAFT"))
+            serialize(
+                await self._update(
+                    "compat_rule_set",
+                    rule_set_id,
+                    payload,
+                    allowed=allowed,
+                    status_from="DRAFT",
+                    expected_version=expected_version,
+                )
+            )
             or {}
         )
 
@@ -3129,12 +3821,21 @@ class ManufacturingService:
         values["rule_set_id"] = rule_set["id"]
         return serialize(await self._create("compat_rule", values)) or {}
 
-    async def update_rule(self, rule_id: Any, payload: Mapping[str, Any]) -> dict[str, Any]:
+    async def update_rule(
+        self, rule_id: Any, payload: Mapping[str, Any], *, expected_version: int | None = None
+    ) -> dict[str, Any]:
         rule = await self._fetch("compat_rule", rule_id)
         if rule is None:
             raise NotFoundError("compatibility rule not found")
         allowed = {"subject_expr", "constraint_expr", "severity", "message_code", "priority", "is_active"}
-        return serialize(await self._update("compat_rule", rule_id, payload, allowed=allowed)) or {}
+        return (
+            serialize(
+                await self._update(
+                    "compat_rule", rule_id, payload, allowed=allowed, expected_version=expected_version
+                )
+            )
+            or {}
+        )
 
     async def create_slot(self, payload: Mapping[str, Any]) -> dict[str, Any]:
         return serialize(await self._create("compat_slot_def", payload)) or {}
@@ -3148,7 +3849,9 @@ class ManufacturingService:
             return [serialize(row) for row in rows]
         return [serialize(row) for row in await self._list("compat_slot_def")]
 
-    async def update_slot(self, slot_id: Any, payload: Mapping[str, Any]) -> dict[str, Any]:
+    async def update_slot(
+        self, slot_id: Any, payload: Mapping[str, Any], *, expected_version: int | None = None
+    ) -> dict[str, Any]:
         allowed = {
             "capacity",
             "component_attribute_constraints",
@@ -3158,7 +3861,14 @@ class ManufacturingService:
             "is_active",
             "unit",
         }
-        return serialize(await self._update("compat_slot_def", slot_id, payload, allowed=allowed)) or {}
+        return (
+            serialize(
+                await self._update(
+                    "compat_slot_def", slot_id, payload, allowed=allowed, expected_version=expected_version
+                )
+            )
+            or {}
+        )
 
     async def create_condition_code(self, payload: Mapping[str, Any]) -> dict[str, Any]:
         return serialize(await self._create("condition_code", payload)) or {}
@@ -3166,7 +3876,9 @@ class ManufacturingService:
     async def list_condition_codes(self) -> list[dict[str, Any]]:
         return [serialize(row) for row in await self._list("condition_code")]
 
-    async def update_condition_code(self, condition_id: Any, payload: Mapping[str, Any]) -> dict[str, Any]:
+    async def update_condition_code(
+        self, condition_id: Any, payload: Mapping[str, Any], *, expected_version: int | None = None
+    ) -> dict[str, Any]:
         allowed = {
             "name",
             "is_used",
@@ -3176,12 +3888,19 @@ class ManufacturingService:
             "sort_order",
             "is_active",
         }
-        return serialize(await self._update("condition_code", condition_id, payload, allowed=allowed)) or {}
+        return (
+            serialize(
+                await self._update(
+                    "condition_code", condition_id, payload, allowed=allowed, expected_version=expected_version
+                )
+            )
+            or {}
+        )
 
     # ==================================================================== preferences =========
     async def get_preferences(self) -> dict[str, Any]:
         rows = await self._all(
-            "SELECT key, value FROM platform.tenant_setting WHERE tenant_id = :tenant_id AND namespace = 'manufacturing' ORDER BY key"
+            "SELECT key, value, version FROM platform.tenant_setting WHERE tenant_id = :tenant_id AND namespace = 'manufacturing' ORDER BY key"
         )
         flags = await self._all(
             "SELECT flag_key, is_enabled FROM platform.feature_flag WHERE tenant_id = :tenant_id AND flag_key LIKE 'manufacturing.%' ORDER BY flag_key"
@@ -3189,12 +3908,53 @@ class ManufacturingService:
         return {
             "settings": {row["key"]: row["value"] for row in rows},
             "flags": {row["flag_key"]: row["is_enabled"] for row in flags},
+            # Additive optimistic-concurrency token: 1 + the sum of the per-row versions of the
+            # tenant's manufacturing settings rows. Every preference write increments at least one
+            # row version (or inserts a row at version 1), so the token is strictly increasing.
+            "version": 1 + sum(int(row["version"]) for row in rows),
         }
 
-    async def update_preferences(self, settings: Mapping[str, Any]) -> dict[str, Any]:
+    async def _preferences_version(self) -> int:
+        row = await self._one(
+            "SELECT 1 + COALESCE(SUM(version), 0) AS version FROM platform.tenant_setting "
+            "WHERE tenant_id = :tenant_id AND namespace = 'manufacturing'"
+        )
+        return int((row or {}).get("version") or 1)
+
+    async def update_preferences(
+        self, settings: Mapping[str, Any], *, expected_version: int | None = None
+    ) -> dict[str, Any]:
         import json as json_module
 
-        for key, value in settings.items():
+        # ``version``/``expected_version`` are request precondition control fields (If-Match / body),
+        # never manufacturing preference keys.
+        clean = {
+            str(key): value
+            for key, value in settings.items()
+            if str(key) not in {"version", "expected_version"}
+        }
+        # Settings live in one ``platform.tenant_setting`` row per key, so no single row-version
+        # predicate can guard the whole map. Serialize same-tenant preference writers for the
+        # caller's transaction with a transaction-scoped advisory lock (taken by guarded and
+        # unconditional writers alike), then compare the aggregate version before writing anything
+        # (a stale attempt writes/audits nothing).
+        await self._exec(
+            "SELECT pg_advisory_xact_lock(hashtextextended("
+            "CAST(:tenant_id AS text) || '.manufacturing.preferences', 0))",
+            tenant_id=str(self.tenant_id),
+        )
+        if expected_version is not None:
+            current_version = await self._preferences_version()
+            if current_version != expected_version:
+                raise StaleVersion(
+                    "manufacturing preferences version does not match If-Match",
+                    details={
+                        "resource": "manufacturing_preferences",
+                        "expected_version": expected_version,
+                        "current_version": current_version,
+                    },
+                )
+        for key, value in clean.items():
             raw = json_module.dumps(value) if not isinstance(value, str) else json_module.dumps(value)
             await self._exec(
                 "INSERT INTO platform.tenant_setting (id, tenant_id, namespace, key, value, value_type, is_default, created_at, updated_at, version) "
@@ -3291,17 +4051,27 @@ class ManufacturingService:
             )
         ]
 
-    async def update_bom(self, bom_id: Any, payload: Mapping[str, Any]) -> dict[str, Any]:
+    async def update_bom(
+        self, bom_id: Any, payload: Mapping[str, Any], *, expected_version: int | None = None
+    ) -> dict[str, Any]:
         allowed = {"bom_code", "name", "is_default", "effective_from", "effective_to"}
-        row = await self._update("bom", bom_id, payload, allowed=allowed, status_from="DRAFT")
+        row = await self._update(
+            "bom", bom_id, payload, allowed=allowed, status_from="DRAFT", expected_version=expected_version
+        )
         return serialize(row) or {}
 
-    async def update_routing_step_charge(self, charge_id: Any, payload: Mapping[str, Any]) -> dict[str, Any]:
+    async def update_routing_step_charge(
+        self, charge_id: Any, payload: Mapping[str, Any], *, expected_version: int | None = None
+    ) -> dict[str, Any]:
         allowed = {"charge_item_id", "rate", "rate_uom", "cost_category_id", "sort_order"}
-        row = await self._update("routing_step_charge", charge_id, payload, allowed=allowed)
+        row = await self._update(
+            "routing_step_charge", charge_id, payload, allowed=allowed, expected_version=expected_version
+        )
         return serialize(row) or {}
 
-    async def update_work_order_component(self, component_id: Any, payload: Mapping[str, Any]) -> dict[str, Any]:
+    async def update_work_order_component(
+        self, component_id: Any, payload: Mapping[str, Any], *, expected_version: int | None = None
+    ) -> dict[str, Any]:
         component = await self._fetch("work_order_component", component_id)
         if component is None:
             raise NotFoundError("work order component not found")
@@ -3320,10 +4090,14 @@ class ManufacturingService:
                 raise ValidationFailed("qty_required must be > 0")
             if new_qty < dec(component["qty_issued"]):
                 raise ValidationFailed("qty_required cannot be below the already issued quantity")
-        row = await self._update("work_order_component", component_id, payload, allowed=allowed)
+        row = await self._update(
+            "work_order_component", component_id, payload, allowed=allowed, expected_version=expected_version
+        )
         return serialize(row) or {}
 
-    async def update_work_order_operation(self, operation_id: Any, payload: Mapping[str, Any]) -> dict[str, Any]:
+    async def update_work_order_operation(
+        self, operation_id: Any, payload: Mapping[str, Any], *, expected_version: int | None = None
+    ) -> dict[str, Any]:
         operation = await self._fetch("work_order_operation", operation_id)
         if operation is None:
             raise NotFoundError("work order operation not found")
@@ -3346,7 +4120,11 @@ class ManufacturingService:
             values["actual_end"] = utc_now()
             values.setdefault("actual_start", operation.get("actual_start") or utc_now())
         row = await self._update(
-            "work_order_operation", operation_id, values, allowed=allowed | {"actual_start", "actual_end"}
+            "work_order_operation",
+            operation_id,
+            values,
+            allowed=allowed | {"actual_start", "actual_end"},
+            expected_version=expected_version,
         )
         return serialize(row) or {}
 
@@ -3394,6 +4172,18 @@ class ManufacturingService:
             raise InvalidStateTransition(
                 "work order does not accept WIP transactions", details={"status": work_order["status"]}
             )
+        lines = list(payload.get("lines") or [])
+        if transaction_type == "CLOSE":
+            await self._require_enabled(wip=True)
+            if work_order["wo_type"] != "WIP":
+                raise ValidationFailed("T-19 value-only close applies only to WIP work orders")
+            if lines:
+                raise ValidationFailed(
+                    "CLOSE is value-only (qty 0 + residual value) and takes no quantity lines; "
+                    "post it to reconcile the work order WIP balance"
+                )
+            if work_order["status"] not in {"BUILT", "RELEASED", "IN_PROCESS"}:
+                raise InvalidStateTransition("only built/released work orders can be closed")
         transaction_date = to_date(payload.get("transaction_date")) or date.today()
         location_id = payload.get("location_id") or work_order.get("wip_location_id") or await self._default_location()
         status_id = payload.get("inventory_status_id") or await self._default_status()
@@ -3409,7 +4199,7 @@ class ManufacturingService:
                 "memo": payload.get("memo"),
             },
         )
-        for index, line in enumerate(payload.get("lines") or [], start=1):
+        for index, line in enumerate(lines, start=1):
             item_id = line.get("item_id")
             if item_id is None:
                 raise ValidationFailed("WIP transaction lines require item_id", details={"line": index})
@@ -3436,47 +4226,401 @@ class ManufacturingService:
             )
         return await self.get_wip_transaction(doc["id"])
 
-    async def post_wip_transaction(
-        self, wip_transaction_id: Any, payload: Mapping[str, Any] | None = None
-    ) -> dict[str, Any]:
-        payload = dict(payload or {})
-        transaction = await self.get_wip_transaction(wip_transaction_id)
-        require_transition("wip_transaction", transaction["status"], "POSTED")
-        if not transaction["lines"]:
-            raise ValidationFailed("WIP transaction has no lines to post")
-        posting_type = {"ISSUE": "T-17", "COMPLETION": "T-18", "CLOSE": "T-19"}.get(transaction["wip_transaction_type"])
-        if posting_type is None:
-            raise ValidationFailed("unsupported WIP transaction type")
-        movements = []
+    async def _apply_generic_wip_issue(
+        self,
+        header: Mapping[str, Any],
+        details: Mapping[str, Any],
+        transaction: Mapping[str, Any],
+        result: Mapping[str, Any],
+        payload: Mapping[str, Any],
+    ) -> list[dict[str, Any]]:
+        """Apply the work-order/WIP/commitment side effects of a generic T-17 WIP issue."""
+        components = [dict(component) for component in details["components"]]
+        used: set[str] = set()
+        qty_by_component: dict[str, Decimal] = {}
+        event_components: list[dict[str, Any]] = []
         for line in transaction["lines"]:
-            signed = dec(line["qty"]) if line["is_assembly_output"] else -dec(line["qty"])
-            movements.append(
+            quantity = dec(line["qty"])
+            explicit_component = line.get("work_order_component_id")
+            component = self._match_work_order_component(
+                components, item_id=line["item_id"], component_id=explicit_component
+            )
+            if component is not None and (explicit_component or str(component["id"]) not in used):
+                used.add(str(component["id"]))
+                already = dec(component.get("qty_issued") or 0)
+                tolerance = dec(component.get("over_issue_tolerance") or 0)
+                allowed = dec(component["qty_required"]) * (1 + tolerance / 100)
+                if already + quantity > allowed + YIELD_EPSILON:
+                    raise WoOverBuild(
+                        "component over-issue exceeds tolerance",
+                        details={
+                            "component_id": component["id"],
+                            "max": str(allowed),
+                            "requested": str(already + quantity),
+                        },
+                    )
+                qty_by_component[str(component["id"])] = (
+                    qty_by_component.get(str(component["id"]), ZERO) + quantity
+                )
+                await self._exec(
+                    "UPDATE manufacturing.work_order_component SET qty_issued = qty_issued + :qty, updated_at = now(), version = version + 1 "
+                    "WHERE tenant_id = :tenant_id AND id = :id",
+                    qty=quantity,
+                    id=_uuid(component["id"]),
+                )
+            event_components.append(
                 {
                     "item_id": line["item_id"],
+                    "component_item_id": line["item_id"],
+                    "qty": str(quantity),
+                    "work_order_component_id": component["id"] if component is not None else None,
                     "location_id": line["location_id"],
                     "inventory_status_id": line["inventory_status_id"],
-                    "qty": str(signed),
-                    "movement_type": f"WIP_{transaction['wip_transaction_type']}",
-                    "source_line_ref": str(line["line_number"]),
-                    "unit_cost": str(dec(line["unit_cost"])),
                 }
             )
-        result = await self.posting.post(
-            {
-                "posting_type": posting_type,
-                "transaction_date": transaction["transaction_date"],
-                "source_doc_type": "WIP_TRANSACTION",
-                "source_doc_id": str(transaction["id"]),
-                "idempotency_key": payload.get("idempotency_key") or f"wip-post:{transaction['id']}",
-                "movements": movements,
-            }
+        total_qty = sum((qty(dec(line["qty"])) for line in transaction["lines"]), ZERO)
+        line_value = sum((dec(line.get("value_base") or 0) for line in transaction["lines"]), ZERO)
+        value_issued = dec(payload.get("value_issued") if payload.get("value_issued") is not None else line_value)
+        if header["status"] == "RELEASED":
+            await self._update("work_order", header["id"], {"status": "IN_PROCESS"})
+        await self._bump_wip_balance(
+            _uuid(header["id"]), qty_issued=total_qty, value_issued=value_issued
+        )
+        consumed = await self._consume_work_order_commitments(
+            header["id"],
+            qty_by_component,
+            transaction_id=str(result.get("transaction_id") or ""),
+        )
+        await self._emit_manufacturing_event(
+            "wip.issued",
+            aggregate_type="WIP_TRANSACTION",
+            aggregate_id=transaction["id"],
+            payload={
+                "wip_transaction_id": str(transaction["id"]),
+                "work_order_id": str(header["id"]),
+                "is_backflush": bool(transaction.get("is_backflush")),
+                "lines": [
+                    {
+                        "line_number": line["line_number"],
+                        "item_id": line["item_id"],
+                        "qty": str(dec(line["qty"])),
+                        "uom_id": line["uom_id"],
+                        "work_order_component_id": line.get("work_order_component_id"),
+                        "location_id": line["location_id"],
+                    }
+                    for line in transaction["lines"]
+                ],
+                "value_issued": str(value_issued),
+                "commitments": consumed,
+                "via": "WIP_TRANSACTION_POST",
+            },
+        )
+        await self._emit_manufacturing_event(
+            "component.consumed",
+            aggregate_type="WIP_TRANSACTION",
+            aggregate_id=transaction["id"],
+            payload={
+                "source_ref": str(transaction["id"]),
+                "source_type": "WIP_ISSUE",
+                "work_order_id": str(header["id"]),
+                "components": event_components,
+            },
+        )
+        return consumed
+
+    async def _apply_generic_wip_completion(
+        self,
+        header: Mapping[str, Any],
+        details: Mapping[str, Any],
+        transaction: Mapping[str, Any],
+        result: Mapping[str, Any],
+        payload: Mapping[str, Any],
+    ) -> list[dict[str, Any]]:
+        """Apply the work-order/WIP/commitment side effects of a generic T-18 WIP completion."""
+        components = [dict(component) for component in details["components"]]
+        used: set[str] = set()
+        output_qty = ZERO
+        output_value = ZERO
+        backflush_qty: dict[str, Decimal] = {}
+        backflush_components: list[dict[str, Any]] = []
+        for line in transaction["lines"]:
+            quantity = dec(line["qty"])
+            if line["is_assembly_output"]:
+                output_qty += quantity
+                output_value += dec(line.get("value_base") or 0)
+                continue
+            component = self._match_work_order_component(
+                components, item_id=line["item_id"], component_id=line.get("work_order_component_id")
+            )
+            explicit_component = line.get("work_order_component_id")
+            if component is not None and (explicit_component or str(component["id"]) not in used):
+                used.add(str(component["id"]))
+                already = dec(component.get("qty_issued") or 0)
+                tolerance = dec(component.get("over_issue_tolerance") or 0)
+                allowed = dec(component["qty_required"]) * (1 + tolerance / 100)
+                if already + quantity > allowed + YIELD_EPSILON:
+                    raise WoOverBuild(
+                        "component backflush exceeds tolerance",
+                        details={
+                            "component_id": component["id"],
+                            "max": str(allowed),
+                            "requested": str(already + quantity),
+                        },
+                    )
+                backflush_qty[str(component["id"])] = (
+                    backflush_qty.get(str(component["id"]), ZERO) + quantity
+                )
+                await self._exec(
+                    "UPDATE manufacturing.work_order_component SET qty_issued = qty_issued + :qty, updated_at = now(), version = version + 1 "
+                    "WHERE tenant_id = :tenant_id AND id = :id",
+                    qty=quantity,
+                    id=_uuid(component["id"]),
+                )
+                backflush_components.append(
+                    {
+                        "item_id": line["item_id"],
+                        "component_item_id": line["item_id"],
+                        "qty": str(quantity),
+                        "work_order_component_id": component["id"],
+                        "location_id": line["location_id"],
+                        "inventory_status_id": line["inventory_status_id"],
+                    }
+                )
+        value_completed = dec(
+            payload.get("value_completed") if payload.get("value_completed") is not None else output_value
+        )
+        completed_status = None
+        new_built = dec(header["qty_built"]) + output_qty
+        if output_qty > 0:
+            remaining = dec(header["qty_ordered"]) - dec(header["qty_built"])
+            if output_qty > remaining + YIELD_EPSILON:
+                raise WoOverBuild("completion exceeds ordered quantity", details={"remaining": str(remaining)})
+        if output_qty > 0 and header["status"] in {"RELEASED", "IN_PROCESS"}:
+            completed_status = "BUILT" if new_built >= dec(header["qty_ordered"]) else "IN_PROCESS"
+            await self._update(
+                "work_order", header["id"], {"qty_built": new_built, "status": completed_status}
+            )
+            await self._exec(
+                "UPDATE manufacturing.work_order_line SET qty_built = :qty, status = CASE WHEN :qty >= qty_ordered THEN 'BUILT' ELSE 'IN_PROCESS' END, "
+                "updated_at = now(), version = version + 1 WHERE tenant_id = :tenant_id AND work_order_id = :wo",
+                qty=new_built,
+                wo=header["id"],
+            )
+        await self._bump_wip_balance(
+            _uuid(header["id"]),
+            qty_completed=output_qty,
+            value_completed=value_completed,
+            qty_issued=sum(backflush_qty.values(), ZERO),
+        )
+        consumed = await self._consume_work_order_commitments(
+            header["id"],
+            backflush_qty,
+            transaction_id=str(result.get("transaction_id") or ""),
+        )
+        await self._emit_manufacturing_event(
+            "wip.completed",
+            aggregate_type="WIP_TRANSACTION",
+            aggregate_id=transaction["id"],
+            payload={
+                "wip_transaction_id": str(transaction["id"]),
+                "work_order_id": str(header["id"]),
+                "qty": str(output_qty),
+                "value_completed": str(value_completed),
+                "variance": str(dec(payload.get("variance") or 0)),
+                "is_backflush": bool(backflush_qty),
+                "commitments": consumed,
+                "via": "WIP_TRANSACTION_POST",
+            },
+        )
+        if backflush_qty:
+            await self._emit_manufacturing_event(
+                "wip.backflushed",
+                aggregate_type="WIP_TRANSACTION",
+                aggregate_id=transaction["id"],
+                payload={
+                    "wip_transaction_id": str(transaction["id"]),
+                    "work_order_id": str(header["id"]),
+                    "qty": str(sum(backflush_qty.values(), ZERO)),
+                    "components": backflush_components,
+                },
+            )
+            await self._emit_manufacturing_event(
+                "component.consumed",
+                aggregate_type="WIP_TRANSACTION",
+                aggregate_id=transaction["id"],
+                payload={
+                    "source_ref": str(transaction["id"]),
+                    "source_type": "WIP_BACKFLUSH",
+                    "work_order_id": str(header["id"]),
+                    "components": backflush_components,
+                },
+            )
+        if completed_status == "BUILT":
+            await self._emit_manufacturing_event(
+                "work_order.built",
+                aggregate_type="WORK_ORDER",
+                aggregate_id=header["id"],
+                payload={
+                    "work_order_id": str(header["id"]),
+                    "qty_built": str(new_built),
+                    "build_ref": str(transaction["id"]),
+                    "source": "WIP_COMPLETION",
+                },
+            )
+        return consumed
+
+    async def _post_wip_close_transaction(
+        self, transaction: Mapping[str, Any], payload: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        """Post the single value-only T-19 close transaction (qty 0 + signed residual WIP value)."""
+        await self._require_enabled(wip=True)
+        header = await self._fetch("work_order", transaction["work_order_id"])
+        if header is None:
+            raise NotFoundError("work order not found")
+        if header["wo_type"] != "WIP":
+            raise ValidationFailed("T-19 value-only close applies only to WIP work orders")
+        if header["status"] not in {"BUILT", "RELEASED", "IN_PROCESS"}:
+            raise InvalidStateTransition("only built/released work orders can be closed")
+        require_transition("work_order", header["status"], "CLOSED")
+        residual = dec((await self.get_wip_balance(header["id"])).get("wip_value") or 0)
+        if residual == 0:
+            raise ValidationFailed(
+                "work order WIP residual is zero; value-only T-19 requires a non-zero residual value"
+            )
+        transaction_date = payload.get("transaction_date") or transaction.get("transaction_date") or date.today()
+        location_id = payload.get("location_id") or header.get("wip_location_id") or await self._default_location()
+        status_id = payload.get("inventory_status_id") or await self._default_status()
+        item_id = await self._assembly_item_id(header["assembly_item_id"])
+        movement = wip_close_movement(
+            item_id=item_id,
+            location_id=location_id,
+            inventory_status_id=status_id,
+            residual=residual,
+        )
+        result = await self.posting.post_wip_close(
+            transaction_date=transaction_date,
+            source_doc_type="WIP_TRANSACTION",
+            source_doc_id=str(transaction["id"]),
+            idempotency_key=payload.get("idempotency_key") or f"wip-close:{transaction['id']}",
+            movements=[movement],
         )
         await self._update(
             "wip_transaction",
             transaction["id"],
             {"status": "POSTED", "posted_transaction_id": _uuid(result["transaction_id"], field="transaction_id")},
         )
-        return {**transaction, "status": "POSTED", "posting": result}
+        released = await self._release_work_order_commitments(header["id"])
+        await self._exec(
+            "UPDATE manufacturing.work_order_wip_balance SET status = 'CLOSED', wip_value = 0, "
+            "last_ledger_sequence = COALESCE(:seq, last_ledger_sequence), updated_at = now(), version = version + 1 "
+            "WHERE tenant_id = :tenant_id AND work_order_id = :wo",
+            seq=result.get("ledger_sequence"),
+            wo=header["id"],
+        )
+        await self._update("work_order", header["id"], {"status": "CLOSED"})
+        await self._exec(
+            "UPDATE manufacturing.work_order_line SET status = 'CLOSED', updated_at = now(), version = version + 1 "
+            "WHERE tenant_id = :tenant_id AND work_order_id = :wo",
+            wo=header["id"],
+        )
+        ledger_txn_id = str(result["transaction_id"])
+        await self._emit_manufacturing_event(
+            "wip.closed",
+            aggregate_type="WIP_TRANSACTION",
+            aggregate_id=transaction["id"],
+            payload={
+                "wip_transaction_id": str(transaction["id"]),
+                "work_order_id": str(header["id"]),
+                "residual_value": str(residual),
+                "variance_ref": ledger_txn_id,
+                "ledger_transaction_id": ledger_txn_id,
+                "value_only": True,
+                "qty_base": "0",
+                "released_commitments": released,
+            },
+        )
+        await self._emit_manufacturing_event(
+            "work_order.closed",
+            aggregate_type="WORK_ORDER",
+            aggregate_id=header["id"],
+            payload={
+                "work_order_id": str(header["id"]),
+                "qty_built": str(dec(header["qty_built"])),
+                "qty_scrapped": str(dec(header.get("qty_scrapped") or 0)),
+                "variance_refs": [ledger_txn_id],
+                "wip_transaction_id": str(transaction["id"]),
+                "released_commitments": released,
+            },
+        )
+        return {
+            **transaction,
+            "status": "POSTED",
+            "posted_transaction_id": ledger_txn_id,
+            "residual_value": str(residual),
+            "released_commitments": released,
+            "posting": result,
+        }
+
+    async def post_wip_transaction(
+        self, wip_transaction_id: Any, payload: Mapping[str, Any] | None = None
+    ) -> dict[str, Any]:
+        payload = dict(payload or {})
+        transaction = await self.get_wip_transaction(wip_transaction_id)
+        require_transition("wip_transaction", transaction["status"], "POSTED")
+        txn_type = str(transaction["wip_transaction_type"]).upper()
+        if txn_type == "CLOSE":
+            return await self._post_wip_close_transaction(transaction, payload)
+        if not transaction["lines"]:
+            raise ValidationFailed("WIP transaction has no lines to post")
+        if txn_type not in {"ISSUE", "COMPLETION"}:
+            raise ValidationFailed("unsupported WIP transaction type")
+        await self._require_enabled(wip=True)
+        header = await self._fetch("work_order", transaction["work_order_id"])
+        if header is None:
+            raise NotFoundError("work order not found")
+        details = await self.get_work_order(header["id"])
+        movements = []
+        for line in transaction["lines"]:
+            signed = dec(line["qty"]) if line["is_assembly_output"] else -dec(line["qty"])
+            movement = {
+                "item_id": line["item_id"],
+                "location_id": line["location_id"],
+                "inventory_status_id": line["inventory_status_id"],
+                "qty": str(signed),
+                "movement_type": f"WIP_{txn_type}",
+                "source_line_ref": str(line["line_number"]),
+                "unit_cost": str(dec(line["unit_cost"])),
+            }
+            if dec(line.get("value_base") or 0) != 0:
+                movement["value_base"] = str(dec(line["value_base"]))
+            movements.append(movement)
+        common = {
+            "transaction_date": transaction["transaction_date"],
+            "source_doc_type": "WIP_TRANSACTION",
+            "source_doc_id": str(transaction["id"]),
+            "idempotency_key": payload.get("idempotency_key") or f"wip-post:{transaction['id']}",
+            "movements": movements,
+        }
+        if txn_type == "ISSUE":
+            result = await self.posting.post_wip_issue(**common)
+        else:
+            result = await self.posting.post_wip_completion(**common)
+        await self._update(
+            "wip_transaction",
+            transaction["id"],
+            {"status": "POSTED", "posted_transaction_id": _uuid(result["transaction_id"], field="transaction_id")},
+        )
+        if txn_type == "ISSUE":
+            consumed = await self._apply_generic_wip_issue(header, details, transaction, result, payload)
+        else:
+            consumed = await self._apply_generic_wip_completion(header, details, transaction, result, payload)
+        return {
+            **transaction,
+            "status": "POSTED",
+            "posted_transaction_id": str(result["transaction_id"]),
+            "posting": result,
+            "commitments_consumed": consumed,
+        }
 
     async def mass_create_work_orders(self, payload: Mapping[str, Any]) -> dict[str, Any]:
         requests = payload.get("work_orders") or payload.get("items") or []

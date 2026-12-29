@@ -18,7 +18,7 @@ async def test_reporting_schema_is_read_only(db_session) -> None:
     views = await db_session.execute(text(
         "SELECT table_name FROM information_schema.views WHERE table_schema='reporting'"))
     names = [row[0] for row in views.all()]
-    assert len(names) + 5 == 21  # 16 plain + 5 materialized
+    assert len(names) + 5 == 23  # 18 plain + 5 materialized (V-22/V-23 added by 0044)
     # Views must not be auto-updatable; a write attempt is checked on a separate rolled-back connection.
     updatable = await db_session.scalar(text(
         "SELECT count(*) FROM information_schema.views WHERE table_schema='reporting' AND is_updatable='YES'"))

@@ -24,7 +24,7 @@ from collections.abc import AsyncIterator, Callable, Iterator, Mapping
 from datetime import datetime
 from pathlib import Path
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -90,6 +90,58 @@ def settings() -> Settings:
         database_url="postgresql+asyncpg://inventory:inventory@localhost:5432/inventory_test",
         redis_url="redis://localhost:6379/15",
     )
+
+
+# ---------------------------------------------------------------------------
+# R-11 test client default: mutating /api/v1 calls carry a fresh Idempotency-Key
+# ---------------------------------------------------------------------------
+_MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+_OMIT_IDEMPOTENCY_HEADER = "X-Test-Omit-Idempotency-Key"
+
+
+def _apply_default_idempotency_key(request: Any) -> None:
+    """Inject a fresh Idempotency-Key into mutating API test requests unless explicitly omitted.
+
+    The R-11 policy requires every mutating ``/api/v1`` write to carry an Idempotency-Key.
+    Existing tests that exercise non-idempotency behavior should be valid clients, so the harness
+    supplies a unique key per request; tests that assert the missing-key error opt out with the
+    ``X-Test-Omit-Idempotency-Key: 1`` header (stripped before the request reaches the app).
+    """
+    if request.method.upper() not in _MUTATING_METHODS:
+        return
+    if not request.url.path.startswith("/api/v1/"):
+        return
+    if request.headers.get(_OMIT_IDEMPOTENCY_HEADER):
+        del request.headers[_OMIT_IDEMPOTENCY_HEADER]
+        return
+    if "Idempotency-Key" not in request.headers:
+        request.headers["Idempotency-Key"] = uuid4().hex
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _default_idempotency_keys_for_test_clients() -> Iterator[None]:
+    """Patch httpx clients so compliant mutating calls always carry an Idempotency-Key."""
+
+    import httpx
+
+    original_async_send = httpx.AsyncClient.send
+    original_sync_send = httpx.Client.send
+
+    async def _async_send(self: Any, request: Any, *args: Any, **kwargs: Any) -> Any:
+        _apply_default_idempotency_key(request)
+        return await original_async_send(self, request, *args, **kwargs)
+
+    def _sync_send(self: Any, request: Any, *args: Any, **kwargs: Any) -> Any:
+        _apply_default_idempotency_key(request)
+        return original_sync_send(self, request, *args, **kwargs)
+
+    httpx.AsyncClient.send = _async_send  # type: ignore[method-assign]
+    httpx.Client.send = _sync_send  # type: ignore[method-assign]
+    try:
+        yield
+    finally:
+        httpx.AsyncClient.send = original_async_send  # type: ignore[method-assign]
+        httpx.Client.send = original_sync_send  # type: ignore[method-assign]
 
 
 # ---------------------------------------------------------------------------

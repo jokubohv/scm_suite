@@ -11,10 +11,11 @@ and ``ROUTE_SCOPES`` only.
 
 from __future__ import annotations
 
+import re
 from datetime import date
 from typing import Annotated, Any, NoReturn
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -25,7 +26,7 @@ from app.api.schemas.common import PROBLEM_RESPONSES
 from app.contracts.costing import schemas as contracts
 from app.core.idempotency_store import IdempotencyStore, build_fingerprint
 from app.core.models import platform as platform_models
-from app.modules.costing.errors import CostingError
+from app.modules.costing.errors import CostingError, CostingPreconditionInvalid
 from app.modules.costing.service import CostingService
 
 router = APIRouter(prefix="/api/v1", responses=PROBLEM_RESPONSES, tags=["costing"], route_class=SCMAPIRoute)
@@ -117,6 +118,54 @@ ROUTE_SCOPES: dict[tuple[str, str], str] = {
 }
 
 IdempotencyKey = Annotated[str, Header(alias="Idempotency-Key")]
+IfMatch = Annotated[str | None, Header(alias="If-Match")]
+
+#: RFC 9110 entity-tag form accepted for the optional ``If-Match`` precondition: a positive integer
+#: version (``3``), a quoted ETag (``"3"``) or the weak quoted form (``W/"3"``). ``*`` and non-positive
+#: values are rejected as malformed so stale/absent preconditions stay distinguishable.
+_IF_MATCH_RE = re.compile(r'^(?:W/)?(?:"([1-9][0-9]*)"|([1-9][0-9]*))$')
+
+
+def _parse_if_match(if_match: str | None) -> int | None:
+    """Parse the optional ``If-Match`` header; absent means no precondition (existing behaviour)."""
+    if if_match is None:
+        return None
+    match = _IF_MATCH_RE.fullmatch(if_match.strip())
+    if match is None:
+        raise CostingPreconditionInvalid("If-Match must be a positive version or quoted ETag")
+    return int(match.group(1) or match.group(2))
+
+
+def _check_body_version(expected: int | None, body_version: Any) -> None:
+    """Reject a body-carried ``version`` that contradicts a supplied ``If-Match`` header (422)."""
+    if expected is None or body_version is None:
+        return
+    if isinstance(body_version, bool):
+        raise CostingPreconditionInvalid("version must be a positive integer")
+    try:
+        parsed = int(body_version)
+    except (TypeError, ValueError) as exc:
+        raise CostingPreconditionInvalid("version must be a positive integer") from exc
+    if parsed != expected:
+        raise CostingPreconditionInvalid(
+            "body version does not match If-Match",
+            details={"if_match": expected, "body_version": parsed},
+        )
+
+
+async def _request_body_version(request: Request) -> Any:
+    """Read an optional ``version`` field from a PATCH body whose Pydantic DTO ignores extra keys."""
+    try:
+        payload = await request.json()
+    except Exception:  # noqa: BLE001 - FastAPI already validated JSON bodies; defensive only
+        return None
+    return payload.get("version") if isinstance(payload, dict) else None
+
+
+def _precondition(if_match: str | None, body: Any = None) -> int | None:
+    expected = _parse_if_match(if_match)
+    _check_body_version(expected, body.get("version") if isinstance(body, dict) else None)
+    return expected
 
 
 def _raise(exc: Exception) -> NoReturn:
@@ -393,7 +442,13 @@ async def update_category(
     principal: PrincipalDep,
     response: Response,
     idempotency_key: IdempotencyKey,
+    request: Request,
+    if_match: IfMatch = None,
 ) -> dict[str, Any]:
+    try:
+        expected_version = _precondition(if_match, {"version": await _request_body_version(request)})
+    except Exception as exc:  # noqa: BLE001
+        _raise(exc)
     endpoint = "costing:cost-categories:update"
     store, replay = await _idempotent(
         db=db,
@@ -408,7 +463,9 @@ async def update_category(
     if replay is not None:
         return replay
     try:
-        row = await _service(db, principal).update_category(category_id, body.model_dump(exclude_unset=True))
+        row = await _service(db, principal).update_category(
+            category_id, body.model_dump(exclude_unset=True), expected_version=expected_version
+        )
     except Exception as exc:  # noqa: BLE001
         _raise(exc)
     return await _finish(
@@ -496,8 +553,14 @@ async def update_template(
     principal: PrincipalDep,
     response: Response,
     idempotency_key: IdempotencyKey,
+    request: Request,
+    if_match: IfMatch = None,
 ) -> dict[str, Any]:
     body = body.model_dump(exclude_unset=True)
+    try:
+        expected_version = _precondition(if_match, {"version": await _request_body_version(request)})
+    except Exception as exc:  # noqa: BLE001
+        _raise(exc)
     endpoint = "costing:cost-templates:update"
     store, replay = await _idempotent(
         db=db,
@@ -512,7 +575,7 @@ async def update_template(
     if replay is not None:
         return replay
     try:
-        row = await _service(db, principal).update_template(template_id, body)
+        row = await _service(db, principal).update_template(template_id, body, expected_version=expected_version)
     except Exception as exc:  # noqa: BLE001
         _raise(exc)
     return await _finish(
@@ -1247,8 +1310,14 @@ async def update_elc_template(
     principal: PrincipalDep,
     response: Response,
     idempotency_key: IdempotencyKey,
+    request: Request,
+    if_match: IfMatch = None,
 ) -> dict[str, Any]:
     body = body.model_dump(exclude_unset=True)
+    try:
+        expected_version = _precondition(if_match, {"version": await _request_body_version(request)})
+    except Exception as exc:  # noqa: BLE001
+        _raise(exc)
     endpoint = "costing:elc-templates:update"
     store, replay = await _idempotent(
         db=db,
@@ -1263,7 +1332,7 @@ async def update_elc_template(
     if replay is not None:
         return replay
     try:
-        row = await _service(db, principal).update_elc_template(template_id, body)
+        row = await _service(db, principal).update_elc_template(template_id, body, expected_version=expected_version)
     except Exception as exc:  # noqa: BLE001
         _raise(exc)
     return await _finish(
@@ -1460,9 +1529,15 @@ async def update_group(
     principal: PrincipalDep,
     response: Response,
     idempotency_key: IdempotencyKey,
+    request: Request,
+    if_match: IfMatch = None,
 ) -> dict[str, Any]:
     endpoint = "costing:groups:update"
     body_dict = body.model_dump(exclude_unset=True)
+    try:
+        expected_version = _precondition(if_match, {"version": await _request_body_version(request)})
+    except Exception as exc:  # noqa: BLE001
+        _raise(exc)
     store, replay = await _idempotent(
         db=db,
         principal=principal,
@@ -1476,7 +1551,9 @@ async def update_group(
     if replay is not None:
         return replay
     try:
-        row = await _service(db, principal).update_group(group_id, body_dict)
+        row = await _service(db, principal).update_group(
+            group_id, body_dict, expected_version=expected_version
+        )
     except Exception as exc:  # noqa: BLE001
         _raise(exc)
     return await _finish(
@@ -1678,10 +1755,10 @@ async def reconcile(
 # action spellings) while the implementation historically used resource-specific parameter names
 # (``{category_id}``/``{template_id}``/``{landed_cost_id}``/...). These aliases mount the declared
 # operations at their exact contract spelling without changing behaviour: the wrapper renames ``id``
-# back to the implementation parameter and delegates to the same handler. Five malformed spec-extraction
-# paths are intentionally not mounted (documented in the residual report/tests): POST
-# ``/cogs-adjustments/{id}`` (read resource with POST), POST ``/cost-revaluations/approve`` (missing
-# resource id), and three duplicated-path submit variants under cost-revaluations / landed-costs.
+# back to the implementation parameter and delegates to the same handler. The five malformed
+# spec-extraction paths that used to appear in the FS-05 skeleton rows (POST ``/cogs-adjustments/{id}``,
+# POST ``/cost-revaluations/approve`` and three duplicated-path submit variants) were removed from
+# feature-sets/FS-05.md in the Phase 4 residual sweep; no contract-only FS-05 exceptions remain.
 import inspect as _inspect  # noqa: E402
 
 _CANONICAL_ALIASES: tuple[tuple[str, str, str, str | None], ...] = (

@@ -152,7 +152,9 @@ async def _seed_item_master(db_session: Any, tenant_id: UUID, *, suffix: str, it
     return None
 
 
-async def _seed_location_status(db_session: Any, tenant_id: UUID, *, location_id: UUID, status_id: UUID, suffix: str) -> None:
+async def _seed_location_status(
+    db_session: Any, tenant_id: UUID, *, location_id: UUID, status_id: UUID, suffix: str, is_default: bool = True
+) -> None:
     await db_session.execute(
         text(
             """
@@ -170,10 +172,13 @@ async def _seed_location_status(db_session: Any, tenant_id: UUID, *, location_id
             INSERT INTO traceability.inventory_status
                 (id, tenant_id, code, name, is_available_for_allocation, is_committable, is_sellable,
                  is_consigned, is_default, is_system, is_active, created_at, updated_at, version)
-            VALUES (:id, :tenant_id, :code, :name, true, true, true, false, true, true, true, now(), now(), 1)
+            VALUES (:id, :tenant_id, :code, :name, true, true, true, false, :is_default, true, true, now(), now(), 1)
             """
         ),
-        {"id": status_id, "tenant_id": tenant_id, "code": f"ST-{suffix}", "name": f"Status {suffix}"},
+        {
+            "id": status_id, "tenant_id": tenant_id, "code": f"ST-{suffix}", "name": f"Status {suffix}",
+            "is_default": is_default,
+        },
     )
 
 
@@ -188,6 +193,7 @@ async def seed_balance(
     value: str = "40",
     ownership: str = "OWNED",
     serial_id: UUID | None = None,
+    qty_class: str = "ON_HAND",
 ) -> None:
     await db_session.execute(
         text(
@@ -197,14 +203,14 @@ async def seed_balance(
                  lot_id, serial_id, qty_on_hand, qty_committed, qty_on_order, qty_backordered,
                  value_base, last_ledger_sequence, created_at, updated_at, version)
             VALUES
-                (gen_random_uuid(), :tenant_id, :item_id, :location_id, :status_id, :ownership, 'ON_HAND',
+                (gen_random_uuid(), :tenant_id, :item_id, :location_id, :status_id, :ownership, :qty_class,
                  NULL, :serial_id, :qty, 0, 0, 0, :value, 1, now(), now(), 1)
             """
         ),
         {
             "tenant_id": tenant_id, "item_id": item_id, "location_id": location_id,
             "status_id": status_id, "ownership": ownership, "qty": Decimal(qty),
-            "value": Decimal(value), "serial_id": serial_id,
+            "value": Decimal(value), "serial_id": serial_id, "qty_class": qty_class,
         },
     )
 

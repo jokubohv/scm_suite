@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Compare the declared contract aggregate with the mounted FastAPI runtime surface.
 
-The committed aggregate intentionally contains contract-first skeletons for spec operations that
-do not have a runtime route yet. This check distinguishes those skeletons from implementation-backed
-operations, and fails if an operation declared as ``x-implemented`` is not mounted or if a mounted
-operation is absent from the aggregate.
+The Phase 4 residual sweep removed the last contract-only ``x-skeleton`` rows, so the committed
+aggregate is expected to document exactly the mounted runtime operations. This check reports any
+declared-but-unmounted operations (skeletons or ``x-implemented``) and fails if one is present or if
+a mounted operation is absent from the aggregate.
 """
 from __future__ import annotations
 
@@ -44,7 +44,8 @@ def main() -> int:
         "implemented_declared_not_mounted": implemented_not_mounted,
         "mounted_not_declared": mounted_not_declared,
         "contract_first_skeleton_operations": len(skeletons),
-        "ok": not implemented_not_mounted and not mounted_not_declared,
+        "contract_only_operations": declared_not_mounted,
+        "ok": not declared_not_mounted and not mounted_not_declared,
     }
     out = ROOT / "verification/evidence/RESIDUALS/contract-runtime-diff.json"
     out.parent.mkdir(parents=True, exist_ok=True)
