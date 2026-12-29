@@ -626,7 +626,9 @@ async def mcp_endpoint(request: Request, body: JSONRPCRequest) -> Response:
     request_id = payload.get("id")
     parsed, method, params = _jsonrpc_payload(payload, request_id)
     if parsed is None or method is None:
-        return JSONResponse(_mcp_error(request_id, -32600, str(params)), status_code=400)
+        # BUG-045: ``params`` carries the already-built JSON-RPC error object here; return it
+        # directly instead of stringifying it into ``error.message``.
+        return JSONResponse(params, status_code=400)
     if request_id is None and method.startswith("notifications/"):
         return Response(status_code=202)
 
@@ -656,9 +658,14 @@ async def mcp_endpoint(request: Request, body: JSONRPCRequest) -> Response:
 
     if method == "tools/call":
         name = params.get("name")
-        arguments = params.get("arguments") or {}
-        if not isinstance(name, str) or not isinstance(arguments, dict):
+        # BUG-044: only an absent/null ``arguments`` defaults to {}; any other non-object value
+        # (including an empty list) is a JSON-RPC invalid-params error rather than coerced.
+        raw_arguments = params.get("arguments", {})
+        if raw_arguments is None:
+            raw_arguments = {}
+        if not isinstance(name, str) or not isinstance(raw_arguments, dict):
             return JSONResponse(_mcp_error(request_id, -32602, "tools/call requires name and object arguments"))
+        arguments = raw_arguments
         tools_by_name = {tool.name: tool for tool in _tools_for_app(request.app)}
         tool = tools_by_name.get(name)
         if tool is None:

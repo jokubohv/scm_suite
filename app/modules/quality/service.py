@@ -7,7 +7,6 @@ FS-04 ``inventory.ledger`` T-30 status-change posting port and linked via ``plat
 
 from __future__ import annotations
 
-import json
 import statistics
 from collections.abc import Mapping, Sequence
 from datetime import date, datetime
@@ -226,15 +225,32 @@ class QualityService:
             raise DomainDisabled("quality.management.enabled is off for this tenant", details={"flag": DOMAIN_FLAG})
 
     async def _setting(self, tenant_id: UUID | str, key: str, default: Any) -> Any:
-        value = await self.repository.get_setting(tenant_id, key)
-        if value is None:
+        row = await self.repository.get_setting_row(tenant_id, key)
+        if row is None:
             return default
-        if isinstance(value, str):
-            try:
-                return json.loads(value)
-            except json.JSONDecodeError:
-                return value
-        return value
+        from app.core.tenant_settings import coerce_setting_value
+
+        return coerce_setting_value(row["value"], row.get("value_type"), default)
+
+    async def _lifecycle_audit(
+        self,
+        *,
+        tenant_id: UUID | str,
+        actor_id: UUID | str | None,
+        action: str,
+        resource_type: str,
+        resource_id: UUID | str | None,
+        diff: Mapping[str, Any] | None = None,
+    ) -> None:
+        """BUG-031: every quality document lifecycle transition writes an audit_event row."""
+        await self.repository.audit(
+            tenant_id=tenant_id,
+            actor_id=actor_id,
+            action=action,
+            resource_type=resource_type,
+            resource_id=resource_id,
+            diff=dict(diff or {}),
+        )
 
     # ------------------------------------------------------------------ specs ---------------
     async def create_spec(
@@ -444,6 +460,10 @@ class QualityService:
             aggregate_id=spec_id,
             payload={"spec_id": str(spec_id), "reason": reason},
         )
+        await self._lifecycle_audit(
+            tenant_id=tenant_id, actor_id=actor_id, action="quality.spec.retired",
+            resource_type="quality.quality_spec", resource_id=spec_id, diff={"reason": reason},
+        )
         return await self.get_spec(tenant_id, spec_id)
 
     # ------------------------------------------------------------------ plans ---------------
@@ -508,6 +528,11 @@ class QualityService:
             aggregate_id=plan["id"],
             payload={"plan_id": plan["id"], "inspection_type": plan["inspection_type"]},
         )
+        await self._lifecycle_audit(
+            tenant_id=tenant_id, actor_id=actor_id, action="quality.plan.created",
+            resource_type="quality.inspection_plan", resource_id=plan["id"],
+            diff={"code": plan.get("code"), "inspection_type": plan.get("inspection_type")},
+        )
         return await self.get_plan(tenant_id, plan["id"], plan["item_id"])
 
     async def get_plan(self, tenant_id: UUID | str, plan_id: UUID | str, item_id: Any = None) -> dict[str, Any]:
@@ -554,6 +579,10 @@ class QualityService:
             aggregate_id=plan_id,
             payload={"plan_id": str(plan_id)},
         )
+        await self._lifecycle_audit(
+            tenant_id=tenant_id, actor_id=actor_id, action="quality.plan.changed",
+            resource_type="quality.inspection_plan", resource_id=plan_id, diff=patch,
+        )
         return await self.get_plan(tenant_id, plan_id)
 
     # ------------------------------------------------------------------ queues --------------
@@ -581,6 +610,11 @@ class QualityService:
             tenant_id=tenant_id,
             aggregate_id=queue["id"],
             payload={"queue_id": queue["id"], "strategy": strategy},
+        )
+        await self._lifecycle_audit(
+            tenant_id=tenant_id, actor_id=actor_id, action="quality.queue.created",
+            resource_type="quality.inspection_queue", resource_id=queue["id"],
+            diff={"code": queue.get("code"), "assignment_strategy": strategy},
         )
         return queue
 
@@ -622,6 +656,10 @@ class QualityService:
             aggregate_id=queue_id,
             payload={"queue_id": str(queue_id)},
         )
+        await self._lifecycle_audit(
+            tenant_id=tenant_id, actor_id=actor_id, action="quality.queue.changed",
+            resource_type="quality.inspection_queue", resource_id=queue_id, diff=patch,
+        )
         return updated
 
 
@@ -658,6 +696,11 @@ class QualityService:
             aggregate_id=trigger["id"],
             payload={"trigger_id": trigger["id"], "event": trigger_event},
         )
+        await self._lifecycle_audit(
+            tenant_id=tenant_id, actor_id=actor_id, action="quality.trigger.created",
+            resource_type="quality.inspection_trigger", resource_id=trigger["id"],
+            diff={"code": trigger.get("code"), "trigger_event": trigger_event},
+        )
         return trigger
 
     async def list_triggers(self, tenant_id: UUID | str, **filters: Any) -> list[dict[str, Any]]:
@@ -693,6 +736,10 @@ class QualityService:
             tenant_id=tenant_id,
             aggregate_id=trigger_id,
             payload={"trigger_id": str(trigger_id)},
+        )
+        await self._lifecycle_audit(
+            tenant_id=tenant_id, actor_id=actor_id, action="quality.trigger.changed",
+            resource_type="quality.inspection_trigger", resource_id=trigger_id, diff=patch,
         )
         return updated
 
@@ -899,6 +946,11 @@ class QualityService:
             {"status": "IN_PROGRESS", "inspector_id": inspector_id or actor_id, "started_at": utc_now()},
         )
         assert updated is not None
+        await self._lifecycle_audit(
+            tenant_id=tenant_id, actor_id=actor_id, action="quality.inspection.started",
+            resource_type="quality.inspection", resource_id=inspection_id,
+            diff={"inspector_id": str(inspector_id or actor_id) if (inspector_id or actor_id) else None},
+        )
         return await self.get_inspection(tenant_id, inspection_id)
 
     async def record_results(
@@ -935,6 +987,11 @@ class QualityService:
                 {**validate_result_row(row, spec_line), "recorded_by": recorded_by, "recorded_at": utc_now()}
             )
         await self.repository.replace_results(tenant_id, inspection_id, validated)
+        await self._lifecycle_audit(
+            tenant_id=tenant_id, actor_id=recorded_by, action="quality.inspection.results_recorded",
+            resource_type="quality.inspection", resource_id=inspection_id,
+            diff={"count": len(validated)},
+        )
         return {
             "inspection_id": str(inspection_id),
             "results": await self.repository.list_results(tenant_id, inspection_id),
@@ -1005,6 +1062,12 @@ class QualityService:
         approval_ref: str | None,
         actor_id: UUID | str | None = None,
     ) -> dict[str, Any]:
+        # KNOWN RESIDUAL (review m4 / FS-12 C-11): ``hold_requires_approval`` gates inventory holds
+        # through ``ensure_document_approval`` (QUALITY_HOLD). Waivers still enforce the documented
+        # "recorded approval reference" contract (non-empty ``approval_ref``) without resolving it
+        # against an FS-00 request; the production E2E golden path records an external approval ref
+        # (e.g. ``APPROVAL-01``) and expects WAIVED, so binding waivers to an internal request needs
+        # a product decision/default WAIVE_INSPECTION definition (tracked in RESIDUAL-REGISTER).
         await self.require_enabled(tenant_id)
         inspection = await self.get_inspection(tenant_id, inspection_id)
         if inspection["status"] != "FAILED":
@@ -1022,6 +1085,11 @@ class QualityService:
             tenant_id=tenant_id,
             aggregate_id=inspection_id,
             payload={"inspection_id": str(inspection_id), "approval_ref": approval_ref},
+        )
+        await self._lifecycle_audit(
+            tenant_id=tenant_id, actor_id=actor_id, action="quality.inspection.waived",
+            resource_type="quality.inspection", resource_id=inspection_id,
+            diff={"reason": reason, "approval_ref": approval_ref},
         )
         return await self.get_inspection(tenant_id, inspection_id)
 
@@ -1043,6 +1111,10 @@ class QualityService:
             aggregate_id=inspection_id,
             payload={"inspection_id": str(inspection_id), "reason": reason},
         )
+        await self._lifecycle_audit(
+            tenant_id=tenant_id, actor_id=actor_id, action="quality.inspection.cancelled",
+            resource_type="quality.inspection", resource_id=inspection_id, diff={"reason": reason},
+        )
         return await self.get_inspection(tenant_id, inspection_id)
 
     # ------------------------------------------------------------------ hold bridge ----------
@@ -1063,6 +1135,8 @@ class QualityService:
         positions: Sequence[Mapping[str, Any]],
         actor_id: UUID | str | None = None,
         transaction_date: date | None = None,
+        approval_ref: str | None = None,
+        requested_by: str | None = None,
     ) -> dict[str, Any]:
         from app.modules.inventory_ledger.facade import PostingPort
 
@@ -1072,6 +1146,38 @@ class QualityService:
             raise ValidationError("quality hold requires a FAILED/HOLD or REJECT inspection")
         if not positions:
             raise ValidationError("hold requires at least one position")
+        hold_requires_approval = bool(await self._setting(tenant_id, "hold_requires_approval", True))
+        approval_request_id: str | None = None
+        if hold_requires_approval:
+            # BUG-024 / FS-12 C-11: holds require an FS-00 approval action when configured. The first
+            # call opens a pending QUALITY_HOLD request without touching stock; once approved
+            # (requester != approver SoD via /approvals/{id}/actions) a retry (or explicit
+            # approval_ref) applies the hold.
+            from app.core.approval_gate import ensure_document_approval
+
+            gate = await ensure_document_approval(
+                self.session,
+                tenant_id,
+                document_type="QUALITY_HOLD",
+                document_id=str(inspection_id),
+                requested_by=requested_by or (str(actor_id) if actor_id else None),
+                approval_ref=str(approval_ref).strip() if approval_ref else None,
+                context={
+                    "inspection_id": str(inspection_id),
+                    "disposition": inspection.get("disposition"),
+                    "line_count": len(positions),
+                },
+            )
+            approval_request_id = gate["request_id"]
+            if gate["status"] != "APPROVED":
+                return {
+                    "inspection_id": str(inspection_id),
+                    "status": "PENDING_APPROVAL",
+                    "applied": False,
+                    "approval_request_id": approval_request_id,
+                    "approval_status": gate["status"],
+                    "positions": 0,
+                }
         hold_status = await self._hold_status(tenant_id)
         port = PostingPort(self.session, tenant_id)
         movements: list[dict[str, Any]] = []
@@ -1126,13 +1232,29 @@ class QualityService:
                 "inspection_id": str(inspection_id),
                 "inventory_transaction_id": str(transaction_id),
                 "positions": len(positions),
+                "approval_request_id": approval_request_id,
                 "previous_status": [str(p.get("inventory_status_id") or p.get("current_status_id")) for p in positions],
             },
         )
+        await self._lifecycle_audit(
+            tenant_id=tenant_id, actor_id=actor_id, action="quality.inspection.held",
+            resource_type="quality.inspection", resource_id=inspection_id,
+            diff={
+                "inventory_transaction_id": str(transaction_id),
+                "positions": len(positions),
+                "approval_request_id": approval_request_id,
+            },
+        )
+        if approval_request_id:
+            await self.repository.update_inspection(
+                tenant_id, inspection_id, {"approval_ref": approval_request_id}
+            )
         return {
             "inspection_id": str(inspection_id),
             "inventory_transaction_id": str(transaction_id),
             "positions": len(positions),
+            "applied": True,
+            "approval_request_id": approval_request_id,
         }
 
     async def release_hold(
@@ -1217,6 +1339,15 @@ class QualityService:
                 "release_status": release_code,
             },
         )
+        await self._lifecycle_audit(
+            tenant_id=tenant_id, actor_id=actor_id, action="quality.inspection.hold_released",
+            resource_type="quality.inspection", resource_id=inspection_id,
+            diff={
+                "inventory_transaction_id": str(transaction_id),
+                "positions": len(positions),
+                "release_status": release_code,
+            },
+        )
         return {
             "inspection_id": str(inspection_id),
             "inventory_transaction_id": str(transaction_id),
@@ -1290,6 +1421,11 @@ class QualityService:
             aggregate_id=coa["id"],
             payload={"coa_id": coa["id"], "inspection_id": str(inspection["id"])},
         )
+        await self._lifecycle_audit(
+            tenant_id=tenant_id, actor_id=actor_id, action="quality.coa.created",
+            resource_type="quality.coa", resource_id=coa["id"],
+            diff={"coa_number": coa.get("coa_number"), "inspection_id": str(inspection["id"])},
+        )
         return await self.get_coa(tenant_id, coa["id"])
 
     async def get_coa(self, tenant_id: UUID | str, coa_id: UUID | str) -> dict[str, Any]:
@@ -1323,6 +1459,11 @@ class QualityService:
             aggregate_id=coa_id,
             payload={"coa_id": str(coa_id), "inspection_id": coa["inspection_id"]},
         )
+        await self._lifecycle_audit(
+            tenant_id=tenant_id, actor_id=actor_id, action="quality.coa.issued",
+            resource_type="quality.coa", resource_id=coa_id,
+            diff={"inspection_id": str(coa["inspection_id"])},
+        )
         return await self.get_coa(tenant_id, coa_id)
 
     async def revoke_coa(
@@ -1338,6 +1479,10 @@ class QualityService:
             tenant_id=tenant_id,
             aggregate_id=coa_id,
             payload={"coa_id": str(coa_id), "reason": reason},
+        )
+        await self._lifecycle_audit(
+            tenant_id=tenant_id, actor_id=actor_id, action="quality.coa.revoked",
+            resource_type="quality.coa", resource_id=coa_id, diff={"reason": reason},
         )
         return await self.get_coa(tenant_id, coa_id)
 
@@ -1420,5 +1565,10 @@ class QualityService:
             from_id=inspection["id"],
             to_type="platform.attachment",
             to_id=attachment_id,
+        )
+        await self._lifecycle_audit(
+            tenant_id=tenant_id, actor_id=actor_id, action="quality.inspection.image_attached",
+            resource_type="quality.inspection", resource_id=inspection_id,
+            diff={"attachment_id": str(attachment_id)},
         )
         return {"inspection_id": str(inspection_id), "attachment_id": str(attachment_id), "is_quality_image": True}

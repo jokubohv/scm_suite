@@ -67,6 +67,9 @@ FILTER_COLUMNS: dict[str, str] = {
 #: actual ``transaction_date`` instead of a month bucket.
 FILTER_COLUMN_OVERRIDES: dict[str, dict[str, str]] = {
     "v_revenue_detail": {"period_from": "transaction_date", "period_to": "transaction_date"},
+    # BUG-017: V-21 exposes the assembly item as ``assembly_item`` while the public filter name is
+    # ``assembly_item_id``; map the documented filter onto the view column.
+    "v_available_to_build": {"assembly_item_id": "assembly_item"},
 }
 
 

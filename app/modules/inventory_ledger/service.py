@@ -31,6 +31,7 @@ from app.core.outbox import emit
 from app.core.pagination import PaginationError, clamp_limit, decode_offset_cursor, encode_offset_cursor
 from app.modules.inventory_ledger.errors import (
     IdempotencyConflict,
+    InsufficientStock,
     NegativeInventoryBlocked,
     TransactionNotFound,
     UnsupportedPostingType,
@@ -241,6 +242,12 @@ def validate_command(command: Mapping[str, Any]) -> dict[str, Any]:
             "department_ref": raw.get("department_ref"),
             "subsidiary_ref": raw.get("subsidiary_ref"),
             "cost_object_id": _as_uuid(raw["cost_object_id"], field="cost_object_id") if raw.get("cost_object_id") else None,
+            # BUG-007: reversal movements carry the original line id so costing can replay its entries.
+            "reversal_of_line_id": (
+                _as_uuid(raw["reversal_of_line_id"], field="reversal_of_line_id")
+                if raw.get("reversal_of_line_id")
+                else None
+            ),
             "details": [],
         }
         if line["ownership"] not in {"OWNED", "CONSIGNED", "IN_TRANSIT"}:
@@ -645,6 +652,21 @@ class LedgerService:
                 deltas[key] = deltas.get(key, QTY_ZERO) + movement["qty_base"]
         return deltas
 
+    @staticmethod
+    def _bin_delta(movements: Iterable[Mapping[str, Any]]) -> dict[tuple, Decimal]:
+        """Aggregate ON_HAND bin deltas exactly as ``_apply_balance_deltas`` writes them."""
+        deltas: dict[tuple, Decimal] = {}
+        for movement in movements:
+            for detail in movement.get("details") or []:
+                if detail.get("bin_id") is not None and movement["qty_class"] == "ON_HAND":
+                    key = (
+                        movement["item_id"], movement["location_id"], detail["bin_id"],
+                        movement["inventory_status_id"], detail["ownership"], detail["lot_id"],
+                        detail["serial_id"],
+                    )
+                    deltas[key] = deltas.get(key, QTY_ZERO) + detail["qty_base"]
+        return deltas
+
     # -- posting ------------------------------------------------------------------------------
     async def _tenant_base_currency(self) -> str | None:
         value = await self._scalar(
@@ -780,6 +802,37 @@ class LedgerService:
                     "negative inventory is blocked for this position",
                     details={"item_id": str(item_id), "location_id": str(location_id), "qty_on_hand": format(resulting, "f")},
                 )
+        # BUG-002: bin-level projection must never go negative. A net-zero location movement (e.g.
+        # T-29 putaway bin transfer) can otherwise drive the source bin negative while the
+        # location-level balance check above stays satisfied (sum unchanged).
+        if not value_only:
+            bin_deltas = self._bin_delta(validated["movements"])
+            for bin_key in sorted(bin_deltas, key=lambda item: tuple(str(part) for part in item)):
+                item_id, location_id, bin_id, status_id, ownership, lot_id, serial_id = bin_key
+                delta = bin_deltas[bin_key]
+                if delta >= 0:
+                    continue
+                row = await self._one(
+                    "SELECT id, qty_on_hand FROM inventory_ledger.inventory_balance_bin "
+                    "WHERE tenant_id = :tenant_id AND item_id = :item AND location_id = :location AND bin_id = :bin "
+                    "AND inventory_status_id = :status AND ownership = :ownership "
+                    "AND lot_id IS NOT DISTINCT FROM :lot AND serial_id IS NOT DISTINCT FROM :serial FOR UPDATE",
+                    item=item_id, location=location_id, bin=bin_id, status=status_id, ownership=ownership,
+                    lot=lot_id, serial=serial_id,
+                )
+                current = Decimal(str(row["qty_on_hand"])) if row else QTY_ZERO
+                resulting = current + delta
+                if resulting < 0:
+                    raise InsufficientStock(
+                        "bin quantity would go negative",
+                        details={
+                            "item_id": str(item_id),
+                            "location_id": str(location_id),
+                            "bin_id": str(bin_id),
+                            "qty_on_hand": format(current, "f"),
+                            "requested_delta": format(delta, "f"),
+                        },
+                    )
         sequence = await self._next_sequence()
         transaction_id = uuid.uuid4()
         posting_at = utc_now()
@@ -805,6 +858,8 @@ class LedgerService:
                         fiscal_period_id=validated["fiscal_period_id"],
                         # F2/W1: a period-shifted posting carries its flag onto the cost journal.
                         period_shifted=validated["period_shifted"],
+                        reversal_of_transaction_id=validated.get("reversal_of_transaction_id"),
+                        reversal_of_line_id=movement.get("reversal_of_line_id"),
                         reason=validated["memo"],
                     )
                 except Exception as exc:  # noqa: BLE001 - typed costing errors abort the posting
@@ -1125,6 +1180,7 @@ class LedgerService:
                 "movement_type": "REVERSAL", "movement_direction": "IN" if Decimal(str(line["qty_base"])) < 0 else "OUT",
                 "reason_code_id": line["reason_code_id"], "source_line_ref": line["source_line_ref"],
                 "cost_object_id": line["cost_object_id"],
+                "reversal_of_line_id": line["id"],
             }
             if line_details:
                 movement["details"] = [
@@ -1256,20 +1312,56 @@ class LedgerService:
         location_id: str,
         inventory_status_id: str | None = None,
         ownership: str | None = None,
+        include_non_available: bool = False,
     ) -> dict[str, Any]:
-        clauses = ["tenant_id = :tenant_id", "item_id = :item", "location_id = :location", "qty_class = 'ON_HAND'"]
+        clauses = ["b.tenant_id = :tenant_id", "b.item_id = :item", "b.location_id = :location", "b.qty_class = 'ON_HAND'"]
         params: dict[str, Any] = {"item": _as_uuid(item_id, field="item_id"), "location": _as_uuid(location_id, field="location_id")}
         if inventory_status_id:
-            clauses.append("inventory_status_id = :status")
+            clauses.append("b.inventory_status_id = :status")
             params["status"] = _as_uuid(inventory_status_id, field="inventory_status_id")
         if ownership:
-            clauses.append("ownership = :ownership")
+            clauses.append("b.ownership = :ownership")
             params["ownership"] = str(ownership).upper()
-        rows = await self._all("SELECT qty_on_hand, qty_committed, qty_on_order, qty_backordered FROM inventory_ledger.inventory_balance WHERE " + " AND ".join(clauses), **params)
+        # BUG-023 / FS-04 §5.12: availability honours the inventory-status flags
+        # (``is_available_for_allocation``; non-available statuses count only when the location's
+        # ``allow_commit_from_non_available`` is on AND the status is committable) unless the caller
+        # explicitly requests ``include_non_available=true``.
+        location_row = await self._one(
+            "SELECT allow_commit_from_non_available FROM traceability.location "
+            "WHERE tenant_id = :tenant_id AND id = :location",
+            location=_as_uuid(location_id, field="location_id"),
+        )
+        allow_non_available = bool(location_row and location_row.get("allow_commit_from_non_available"))
+        rows = await self._all(
+            "SELECT b.qty_on_hand, b.qty_committed, b.qty_on_order, b.qty_backordered, "
+            "       s.is_available_for_allocation, s.is_committable "
+            "FROM inventory_ledger.inventory_balance b "
+            "LEFT JOIN traceability.inventory_status s "
+            "  ON s.tenant_id = b.tenant_id AND s.id = b.inventory_status_id "
+            "WHERE " + " AND ".join(clauses),
+            **params,
+        )
         on_hand = sum((Decimal(str(row["qty_on_hand"])) for row in rows), QTY_ZERO)
         committed = sum((Decimal(str(row["qty_committed"])) for row in rows), QTY_ZERO)
         on_order = sum((Decimal(str(row["qty_on_order"])) for row in rows), QTY_ZERO)
         backordered = sum((Decimal(str(row["qty_backordered"])) for row in rows), QTY_ZERO)
+        # Availability is computed over the *eligible* balance rows as a whole: serial/lot-grain
+        # rows carry the physical on-hand while commitment totals live on the aggregate row, so
+        # per-row netting would double-count serial stock (BUG-023 regression guard).
+        eligible_on_hand = QTY_ZERO
+        eligible_committed = QTY_ZERO
+        for row in rows:
+            allocatable = row.get("is_available_for_allocation")
+            committable = row.get("is_committable")
+            if include_non_available or allocatable is None:
+                eligible = True
+            else:
+                eligible = bool(allocatable) or (allow_non_available and bool(committable))
+            if not eligible:
+                continue
+            eligible_on_hand += Decimal(str(row["qty_on_hand"]))
+            eligible_committed += Decimal(str(row["qty_committed"]))
+        available_total = availability(eligible_on_hand, eligible_committed)
         in_transit = await self._scalar(
             "SELECT coalesce(sum(qty_in_transit), 0) FROM inventory_ledger.inventory_in_transit WHERE tenant_id = :tenant_id AND item_id = :item AND to_location_id = :location",
             item=_as_uuid(item_id, field="item_id"), location=_as_uuid(location_id, field="location_id"),
@@ -1284,7 +1376,7 @@ class LedgerService:
             "item_id": str(item_id), "location_id": str(location_id),
             "base_uom_id": context.get("base_uom_id"), "value_currency": context.get("value_currency"),
             "on_hand": _jsonable(on_hand), "committed": _jsonable(committed),
-            "available": _jsonable(availability(on_hand, committed)), "on_order": _jsonable(on_order),
+            "available": _jsonable(available_total), "on_order": _jsonable(on_order),
             "backordered": _jsonable(backordered), "in_transit": _jsonable(Decimal(str(in_transit or 0))),
         }
 

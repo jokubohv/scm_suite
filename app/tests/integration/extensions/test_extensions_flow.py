@@ -93,18 +93,64 @@ async def test_out_of_warranty_claim_requires_override(client, world) -> None:
         headers=world["headers"],
     )
     assert claim.status_code == 201, claim.text
-    claim_body = await client.get(f"/api/v1/warranty/claims/{claim.json()['id']}", headers=world["headers"])
+    claim_id = claim.json()["id"]
+    claim_body = await client.get(f"/api/v1/warranty/claims/{claim_id}", headers=world["headers"])
     assert claim_body.json()["validation_result"]["pass"] is False
     denied = await client.post(
-        f"/api/v1/warranty/claims/{claim.json()['id']}/approve", json={}, headers=world["headers"]
+        f"/api/v1/warranty/claims/{claim_id}/approve", json={}, headers=world["headers"]
     )
     assert denied.status_code == 409, denied.text
-    override = await client.post(
-        f"/api/v1/warranty/claims/{claim.json()['id']}/approve",
+    # BUG-026: with override_requires_approval=true (legacy string setting), a self-asserted
+    # arbitrary approval_ref is rejected and no FS-00 approval request/claim mutation occurs.
+    arbitrary = await client.post(
+        f"/api/v1/warranty/claims/{claim_id}/approve",
         json={"approval_ref": "OVR-1", "override_reason": "goodwill"},
         headers=world["headers"],
     )
+    assert arbitrary.status_code == 409, arbitrary.text
+    assert arbitrary.json()["code"] == "APPROVAL_REF_INVALID"
+    unchanged = await client.get(f"/api/v1/warranty/claims/{claim_id}", headers=world["headers"])
+    assert unchanged.json()["status"] == "UNDER_REVIEW"
+
+    # First override call opens a pending WARRANTY_CLAIM_OVERRIDE request (no claim mutation).
+    pending = await client.post(
+        f"/api/v1/warranty/claims/{claim_id}/approve",
+        json={"override_reason": "goodwill"},
+        headers=world["headers"],
+    )
+    assert pending.status_code == 200, pending.text
+    assert pending.json()["status"] == "UNDER_REVIEW"
+    assert pending.json()["approval_pending"] is True
+    request_id = pending.json()["approval_request_id"]
+    assert request_id
+    still_pending = await client.get(f"/api/v1/warranty/claims/{claim_id}", headers=world["headers"])
+    assert still_pending.json()["status"] == "UNDER_REVIEW"
+
+    # Requester cannot approve their own override (SoD HARD).
+    self_approve = await client.post(
+        f"/api/v1/approvals/{request_id}/actions",
+        json={"decision": "APPROVE"},
+        headers=world["requester_approval_headers"],
+    )
+    assert self_approve.status_code == 409, self_approve.text
+    assert self_approve.json()["code"] == "SOD_CONFLICT"
+
+    approved = await client.post(
+        f"/api/v1/approvals/{request_id}/actions",
+        json={"decision": "APPROVE"},
+        headers=world["approver_headers"],
+    )
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["request"]["status"] == "APPROVED"
+
+    # Retry after approval applies the override; the verified approval request id is recorded.
+    override = await client.post(
+        f"/api/v1/warranty/claims/{claim_id}/approve",
+        json={"override_reason": "goodwill"},
+        headers=world["headers"],
+    )
     assert override.status_code == 200 and override.json()["status"] == "APPROVED", override.text
+    assert override.json()["validation_result"]["override"]["approval_ref"] == request_id
 
 
 async def test_customer_parts_and_upc_registry(client, world, db_session) -> None:
@@ -170,3 +216,32 @@ async def test_customer_parts_and_upc_registry(client, world, db_session) -> Non
     )
     assert auto.status_code == 201, auto.text
     assert len(auto.json()["upc_code"]) == 12
+
+
+async def test_string_false_extension_settings_are_false(client, world) -> None:
+    """BUG-027: legacy string-encoded boolean settings must not be treated as truthy."""
+    settings = await client.get("/api/v1/extensions/settings", headers=world["headers"])
+    assert settings.status_code == 200, settings.text
+
+    # allow_unregistered='false' -> an unregistered claim fails validation and cannot be approved
+    # without an override.
+    claim = await client.post(
+        "/api/v1/warranty/claims",
+        json={"item_id": str(world["item_id"]), "claim_type": "REPAIR", "description": "no registration"},
+        headers=world["headers"],
+    )
+    assert claim.status_code == 201, claim.text
+    claim_id = claim.json()["id"]
+    assert claim.json()["validation_result"]["pass"] is False
+    assert "NO_REGISTRATION" in claim.json()["validation_result"]["reasons"]
+    approve = await client.post(
+        f"/api/v1/warranty/claims/{claim_id}/approve", json={}, headers=world["headers"]
+    )
+    assert approve.status_code == 409, approve.text
+    assert approve.json()["code"] == "VALIDATION_REQUIRED"
+
+    # upc.auto_assign='false' -> monitoring reports auto_assign_enabled=false even though the
+    # feature-flag row is enabled in this fixture.
+    monitoring = await client.get("/api/v1/upc-registry/monitoring", headers=world["headers"])
+    assert monitoring.status_code == 200, monitoring.text
+    assert monitoring.json()["auto_assign_enabled"] is False

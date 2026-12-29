@@ -37,6 +37,7 @@ from sqlalchemy import and_, func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.context import audit_correlation
 from app.core.models import platform as p
 from app.core.platform_events import audit_recorded, emit_platform_event
 from app.core.security.tenant_context import SYSTEM_TENANT_ID
@@ -428,6 +429,7 @@ class PlatformAdminRepository:
                 resource_id=str(resource_id) if resource_id is not None else None,
                 diff=dict(diff or {}),
                 source=source,
+                **audit_correlation(),
                 occurred_at=_now(),
             )
         )

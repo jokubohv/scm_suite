@@ -469,6 +469,19 @@ class ValueMovement:
     #: NetSuite-style worksheet averaging: set by the ledger adapter only for T-08 ``WORKSHEET``
     #: movements on FIFO/LIFO cost objects. All other movements keep normal layer costing.
     worksheet_average_layers: bool = False
+    #: BUG-007 / T-02 ``value_reverse``: for a reversal of an inbound movement (qty_delta < 0),
+    #: the exact original inbound value to remove from the cost object instead of valuing the
+    #: outbound leg at the current moving average. Average/standard objects use the exact value;
+    #: layered objects consume the original layer(s) first (see ``reversal_layer_ids``).
+    exact_outbound_value: Decimal | None = None
+    #: Original cost-layer ids created by the reversed transaction line; layered methods consume
+    #: these layers first so an intact receipt reversal restores the pre-receipt layer state.
+    reversal_layer_ids: tuple[str, ...] = ()
+    #: F2/F1: PPV reversal. For a STANDARD-cost receipt reversal, the original PURCHASE_PRICE
+    #: variance must be reversed even though the inventory leg is valued at the current standard
+    #: (which includes any T-24 revaluation). ``variance_override`` is that signed PPV delta
+    #: (negative of the original variance); it produces a VARIANCE/PURCHASE_PRICE cost entry.
+    variance_override: Decimal | None = None
 
     def __post_init__(self) -> None:
         movement_type = str(self.movement_type).upper()
@@ -490,6 +503,27 @@ class ValueMovement:
         object.__setattr__(self, "exact_inbound_estimated", bool(self.exact_inbound_estimated))
         if self.exact_inbound_estimated and self.exact_inbound_value is None:
             raise CostingValidationError("exact_inbound_estimated requires exact_inbound_value")
+        if self.exact_outbound_value is not None:
+            exact_out = q12(self.exact_outbound_value)
+            if self.qty_delta >= ZERO:
+                raise CostingValidationError(
+                    "exact_outbound_value is only valid for outbound movements (qty_delta < 0)"
+                )
+            if exact_out < ZERO:
+                raise CostingValidationError("exact_outbound_value cannot be negative (INV-15)")
+            if self.exact_inbound_value is not None:
+                raise CostingValidationError("exact_outbound_value and exact_inbound_value are exclusive")
+            object.__setattr__(self, "exact_outbound_value", exact_out)
+        object.__setattr__(
+            self,
+            "reversal_layer_ids",
+            tuple(str(layer_id) for layer_id in (self.reversal_layer_ids or ())),
+        )
+        if self.variance_override is not None:
+            override = q12(self.variance_override)
+            if self.qty_delta >= ZERO:
+                raise CostingValidationError("variance_override is only valid for outbound movements (qty_delta < 0)")
+            object.__setattr__(self, "variance_override", override)
         if movement_type in VALUE_ONLY_MOVEMENTS:
             if self.qty_delta != ZERO:
                 raise CostingValidationError(f"{movement_type} movements must be value-only (qty_delta=0)")
@@ -519,6 +553,7 @@ def consume_layers(
     estimated_allowed: bool,
     layer_date: date,
     max_serial_layer_qty: Decimal = ONE,
+    preferred_layer_ids: Sequence[str] = (),
 ) -> tuple[list[LayerState], list[LayerAction], Decimal, bool, Decimal]:
     """Consume ``qty`` from open layers deterministically.
 
@@ -532,6 +567,13 @@ def consume_layers(
     if required <= ZERO:
         raise CostingValidationError("consume_layers requires a positive quantity")
     candidates = open_layers(layers, method=method)
+    if preferred_layer_ids:
+        # BUG-007: reversal of a receipt restores the layer(s) created by the original line first
+        # (e.g. LIFO reversal of an older receipt must remove that receipt's layer, not the newest).
+        by_id_open = {layer.layer_id: layer for layer in candidates}
+        preferred = [by_id_open[layer_id] for layer_id in preferred_layer_ids if layer_id in by_id_open]
+        preferred_set = {layer.layer_id for layer in preferred}
+        candidates = preferred + [layer for layer in candidates if layer.layer_id not in preferred_set]
     by_id = {layer.layer_id: layer for layer in layers}
     actions: list[LayerAction] = []
     consumed_total = ZERO
@@ -942,12 +984,18 @@ class CostingEngine:
             gl = self._gl("RCPT" if movement_type in {"IN", "ADJUST"} else "XFRIN", movement, unit, value, qty)
         elif movement_type in {"OUT", "ADJUST", "TRANSFER"}:
             require = q12(abs(qty))
-            unit = current.avg_cost if current.avg_cost > ZERO else (current.last_purchase_price or movement.unit_cost or ZERO)
-            if unit == ZERO:
-                if not settings.allow_negative and not settings.allow_provisional:
-                    raise CostingIncomplete("no average cost basis for outbound movement")
-                estimated = True
-            value = q12(-require * unit)
+            if movement.exact_outbound_value is not None:
+                # BUG-007 / T-02 value_reverse: an inbound-receipt reversal removes the exact
+                # original receipt value instead of re-valuing at the current moving average.
+                value = q12(-q12(movement.exact_outbound_value))
+                unit = q12(abs(value) / require) if require > ZERO else ZERO
+            else:
+                unit = current.avg_cost if current.avg_cost > ZERO else (current.last_purchase_price or movement.unit_cost or ZERO)
+                if unit == ZERO:
+                    if not settings.allow_negative and not settings.allow_provisional:
+                        raise CostingIncomplete("no average cost basis for outbound movement")
+                    estimated = True
+                value = q12(-require * unit)
             entries = [CostEntryDraft(movement_type="OUT", qty_delta=-require, unit_cost=unit, value_delta=value, estimated=estimated)]
             new_qty, new_value, avg = self._inventory_state_changes(current, -require, value)
             new_state = current.with_qty_value(
@@ -1028,13 +1076,43 @@ class CostingEngine:
                 gl.append(self._intent("BILLVAR", movement.variance_account_ref, debit=variance if variance > 0 else 0, credit=abs(variance) if variance < 0 else 0))
         else:
             require = q12(abs(qty))
-            value = q12(-require * standard)
-            entries.append(CostEntryDraft("OUT", -require, standard, value))
+            # F1/BUG-007: STANDARD cost objects carry value at the current standard (T-24
+            # revaluation updates item_cost to qty x new standard). A receipt reversal therefore
+            # removes qty x current standard so the cost object returns to qty 0/value 0, even if
+            # a revaluation changed the standard after the original receipt. (The historical
+            # receipt value is not the carrying value after T-24; exact_outbound_value is only for
+            # AVERAGE/FIFO/LIFO cost objects.)
+            out_unit = standard if standard > ZERO else (current.avg_cost if current.avg_cost > ZERO else ZERO)
+            value = q12(-require * out_unit)
+            unit = out_unit
+            entries.append(CostEntryDraft("OUT", -require, unit, value))
+            variance = ZERO
+            if movement.variance_override is not None:
+                variance = q12(movement.variance_override)
+                if variance != ZERO:
+                    entries.append(
+                        CostEntryDraft(
+                            "VARIANCE",
+                            qty_delta=ZERO,
+                            unit_cost=q12(variance / require) if require > ZERO else ZERO,
+                            value_delta=variance,
+                            variance_type="PURCHASE_PRICE",
+                        )
+                    )
             new_qty, new_value, _ = self._inventory_state_changes(current, -require, value)
             new_state = current.with_qty_value(new_qty, new_value, avg_cost=standard)
             if value != ZERO:
                 gl.append(self._intent("COGS", "COGS", debit=abs(value)))
                 gl.append(self._intent("COGS", movement.asset_account_ref, credit=abs(value)))
+            if variance != ZERO:
+                gl.append(
+                    self._intent(
+                        "BILLVAR",
+                        movement.variance_account_ref,
+                        debit=variance if variance > ZERO else 0,
+                        credit=abs(variance) if variance < ZERO else 0,
+                    )
+                )
             inbound_estimated = False
         events = self._events(ctx, new_state, entries, inbound_estimated, variance)
         return ValueResult(
@@ -1278,6 +1356,7 @@ class CostingEngine:
                 last_purchase_price=current.last_purchase_price,
                 estimated_allowed=estimated_allowed,
                 layer_date=layer_date,
+                preferred_layer_ids=movement.reversal_layer_ids,
             )
             consumed_total = q12(value)
             consume_actions = [action for action in actions if action.action == "CONSUME"]

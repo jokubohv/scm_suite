@@ -14814,7 +14814,7 @@
       ]
     }
   ],
-  "head": "0044_reporting_completeness",
+  "head": "0045_defaults_approval_rounds",
   "indexes": [
     {
       "constraint_name": null,
@@ -20145,12 +20145,12 @@
       "table": "platform.approval_request"
     },
     {
-      "constraint_name": "uq_approval_request_document",
-      "definition": "CREATE UNIQUE INDEX uq_approval_request_document ON platform.approval_request USING btree (tenant_id, document_type, document_id)",
+      "constraint_name": null,
+      "definition": "CREATE UNIQUE INDEX uq_approval_request_active_document ON platform.approval_request USING btree (tenant_id, document_type, document_id) WHERE (status = 'PENDING'::text)",
       "is_primary": false,
       "is_unique": true,
-      "name": "uq_approval_request_document",
-      "predicate": null,
+      "name": "uq_approval_request_active_document",
+      "predicate": "(status = 'PENDING'::text)",
       "table": "platform.approval_request"
     },
     {
@@ -35921,17 +35921,6 @@
       "name": "pk_approval_request",
       "table": "platform.approval_request",
       "type": "p"
-    },
-    {
-      "columns": [
-        "tenant_id",
-        "document_type",
-        "document_id"
-      ],
-      "deferrable": false,
-      "name": "uq_approval_request_document",
-      "table": "platform.approval_request",
-      "type": "u"
     },
     {
       "columns": [

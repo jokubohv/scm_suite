@@ -91523,6 +91523,16 @@
               ],
               "title": "Inventory Status Id"
             }
+          },
+          {
+            "in": "query",
+            "name": "include_non_available",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Non Available",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {

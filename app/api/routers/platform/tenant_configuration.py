@@ -48,6 +48,26 @@ def _error(exc: ConfigError) -> HTTPException:
     )
 
 
+#: Optional ``If-Match`` precondition forms: positive integer version, quoted ETag, weak ETag and
+#: proxy content-encoding suffixes inside or outside the quotes (BUG-038).
+_IF_MATCH_RE = re.compile(
+    r'^(?:W/)?(?:"([1-9][0-9]*)(?:-(?:gzip|zstd|br|deflate))?"|([1-9][0-9]*)(?:-(?:gzip|zstd|br|deflate))?)$'
+)
+
+
+def parse_if_match(if_match: str | None) -> int | None:
+    """Parse the optional ``If-Match`` header into the expected row version."""
+    if if_match is None:
+        return None
+    match = _IF_MATCH_RE.fullmatch(if_match.strip())
+    if match is None:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "PRECONDITION_INVALID", "message": "If-Match must be a positive version or quoted ETag"},
+        )
+    return int(match.group(1) or match.group(2))
+
+
 @router.get("", response_model=TenantConfigurationOut)
 async def get_tenant_configuration(db: DbDep, principal: PrincipalDep, response: Response) -> dict[str, Any]:
     try:
@@ -75,16 +95,13 @@ async def patch_tenant_configuration(
                 "message": "Read tenant configuration and supply its ETag in If-Match",
             },
         )
-    if not re.fullmatch(r'(?:[1-9][0-9]*|"[1-9][0-9]*")', if_match.strip()):
-        raise HTTPException(
-            status_code=422,
-            detail={"code": "PRECONDITION_INVALID", "message": "If-Match must be a positive version or quoted ETag"},
-        )
+    expected_version = parse_if_match(if_match)
+    assert expected_version is not None
     try:
         result = await tenant_configuration_repository(db).set_currency(
             UUID(principal.tenant_id),
             body.base_currency_code,
-            expected_version=int(if_match.strip().strip('"')),
+            expected_version=expected_version,
             actor_id=principal.app_user_id,
             actor_type="SERVICE" if auth is not None and auth.kind == "api_key" else "USER",
         )

@@ -265,7 +265,14 @@ approval_request = mk("approval_request", [
     Column("requested_at", STAMP, nullable=False, server_default=text("now()")),
     Column("decided_at", STAMP, nullable=True),
 ], extra_constraints=[
-    UniqueConstraint("tenant_id", "document_type", "document_id", name="uq_approval_request_document"),
+    # BUG-019: one *active* request per document; terminal rounds are retained (append-only) so a
+    # reject→recount→resubmit can open a fresh round without mutating the prior REJECTED request.
+    Index(
+        "uq_approval_request_active_document",
+        "tenant_id", "document_type", "document_id",
+        unique=True,
+        postgresql_where=text("status = 'PENDING'"),
+    ),
     CheckConstraint("status IN ('PENDING','APPROVED','REJECTED','CANCELLED')", name="approval_request_status"),
 ])
 approval_action = mk("approval_action", [

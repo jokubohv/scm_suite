@@ -166,7 +166,7 @@ IfMatch = Annotated[str | None, Header(alias="If-Match")]
 #: version (``3``), quoted ETag (``"3"``) or weak quoted ETag (``W/"3"``). ``*``, zero/negative and
 #: malformed values are rejected with 422 ``PRECONDITION_INVALID`` so stale and invalid
 #: preconditions stay distinguishable (tranche-2 convention shared across modules).
-_IF_MATCH_RE = re.compile(r'^(?:[Ww]/)?(?:"([1-9][0-9]*)"|([1-9][0-9]*))$')
+_IF_MATCH_RE = re.compile(r'^(?:[Ww]/)?(?:"([1-9][0-9]*)(?:-(?:gzip|zstd|br|deflate))?"|([1-9][0-9]*)(?:-(?:gzip|zstd|br|deflate))?)$')
 
 
 def _parse_if_match(if_match: str | None) -> int | None:
@@ -749,10 +749,12 @@ async def balances_by_lot(
 
 @router.get("/inventory/availability", response_model=AvailabilityOut)
 async def availability(
-    principal: BalanceDep, db: DbDep, item_id: str, location_id: str, inventory_status_id: str | None = None
+    principal: BalanceDep, db: DbDep, item_id: str, location_id: str, inventory_status_id: str | None = None,
+    include_non_available: bool = False,
 ) -> dict[str, Any]:
     return await _ledger(db, principal).availability_summary(
-        item_id=item_id, location_id=location_id, inventory_status_id=inventory_status_id
+        item_id=item_id, location_id=location_id, inventory_status_id=inventory_status_id,
+        include_non_available=include_non_available,
     )
 
 

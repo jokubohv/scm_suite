@@ -136,6 +136,59 @@ async def test_reject_completes_approval_request(client: Any, db_session: Any) -
     assert request["status"] == "REJECTED"
 
 
+async def test_reject_recount_resubmit_opens_fresh_approval_round(client: Any, db_session: Any) -> None:
+    """BUG-019: reject -> recount -> resubmit must open a new approval round (not reuse REJECTED)."""
+    count_id = await _prepare_count(client)
+    first_request = (await _submit(client, count_id)).json()["approval_request_id"]
+    rejected = await client.post(
+        f"/api/v1/inventory-counts/{count_id}/reject",
+        json={"reason": "miscount", "recalc_snapshot": True, "approved_by": str(APPROVER_APP_USER_ID)},
+        headers=idem(),
+    )
+    assert rejected.status_code == 200, rejected.text
+    assert rejected.json()["status"] == "REJECTED"
+    assert (await _request_row(db_session, first_request))["status"] == "REJECTED"
+
+    lines = (await client.get(f"/api/v1/inventory-counts/{count_id}/lines")).json()["items"]
+    recount = await client.post(
+        f"/api/v1/inventory-counts/{count_id}/recount",
+        json={"lines": [{"line_id": lines[0]["id"], "counted_qty": "9"}]},
+        headers=idem(),
+    )
+    assert recount.status_code == 200, recount.text
+    resubmitted = await _submit(client, count_id)
+    assert resubmitted.status_code == 200, resubmitted.text
+    second_request = resubmitted.json()["approval_request_id"]
+    assert second_request and second_request != first_request
+    assert (await _request_row(db_session, second_request))["status"] == "PENDING"
+    # The prior REJECTED request is retained unchanged (append-only actions); the count links to the
+    # fresh round (latest link wins).
+    detail = await client.get(f"/api/v1/inventory-counts/{count_id}")
+    assert detail.json()["approval_request_id"] == second_request
+
+    approved = await client.post(
+        f"/api/v1/inventory-counts/{count_id}/approve",
+        json={"approved_by": str(APPROVER_APP_USER_ID), "comment": "recount ok"},
+        headers=idem(),
+    )
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["status"] == "POSTED"
+    assert (await _request_row(db_session, first_request))["status"] == "REJECTED"
+    assert (await _request_row(db_session, second_request))["status"] == "APPROVED"
+    # Actions are append-only per round: one REJECT on round 1, one APPROVE on round 2.
+    actions = (
+        await db_session.execute(
+            select(p.approval_action.c.approval_request_id, p.approval_action.c.decision).where(
+                p.approval_action.c.tenant_id == TENANT_ID,
+                p.approval_action.c.approval_request_id.in_([str(first_request), str(second_request)]),
+            )
+        )
+    ).all()
+    by_request = {str(row[0]): row[1] for row in actions}
+    assert by_request[str(first_request)] == "REJECT"
+    assert by_request[str(second_request)] == "APPROVE"
+
+
 async def test_auto_approval_path_creates_no_request(client: Any, db_session: Any) -> None:
     await db_session.execute(
         p.metadata.tables["platform.tenant_setting"].insert().values(

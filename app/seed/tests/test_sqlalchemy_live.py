@@ -23,7 +23,7 @@ pytestmark = pytest.mark.integration
 EXPECTED = {
     "permissions": 255,
     "role_templates": 7,
-    "role_permissions": 591,
+    "role_permissions": 590,
     "feature_flags": 17,
     "number_sequences": 27,
     "tenant_settings": 8,
@@ -57,7 +57,7 @@ async def test_first_load_seeds_available_datasets_and_reports_deferred(
         assert report.dataset(dataset).total == expected, dataset
     assert report.dataset("permissions").inserted == 255
     assert report.dataset("role_templates").inserted == 7
-    assert report.dataset("role_permissions").inserted == 591
+    assert report.dataset("role_permissions").inserted == 590
     assert report.dataset("feature_flags").inserted == 17
     assert report.dataset("number_sequences").inserted == 27
     assert report.dataset("tenant_settings").inserted == 8
@@ -76,7 +76,7 @@ async def test_first_load_seeds_available_datasets_and_reports_deferred(
     # Real table counts, tenant-scoped.
     assert await db_counter("platform.permission_scope", tenant) == 255
     assert await db_counter("platform.role", tenant) == 7
-    assert await db_counter("platform.role_permission", tenant) == 591
+    assert await db_counter("platform.role_permission", tenant) == 590
     assert await db_counter("platform.feature_flag", tenant) == 17
     assert await db_counter("platform.number_sequence", tenant) == 27
     assert await db_counter("platform.tenant_setting", tenant) == 8

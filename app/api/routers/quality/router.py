@@ -85,7 +85,7 @@ IfMatch = Annotated[str | None, Header(alias="If-Match")]
 #: Optional ``If-Match`` precondition forms: positive integer version (``3``), quoted ETag (``"3"``)
 #: or weak ETag (``W/"3"``). ``*``, zero/negative and malformed values are rejected with 422
 #: ``PRECONDITION_INVALID`` so stale and invalid preconditions stay distinguishable.
-_IF_MATCH_RE = re.compile(r'^(?:W/)?(?:"([1-9][0-9]*)"|([1-9][0-9]*))$')
+_IF_MATCH_RE = re.compile(r'^(?:W/)?(?:"([1-9][0-9]*)(?:-(?:gzip|zstd|br|deflate))?"|([1-9][0-9]*)(?:-(?:gzip|zstd|br|deflate))?)$')
 
 
 def _parse_if_match(if_match: str | None) -> int | None:
@@ -862,6 +862,8 @@ async def hold_inspection(
             inspection_id=inspection_id,
             positions=body.get("positions") or [],
             actor_id=principal.identity_id,
+            approval_ref=body.get("approval_ref"),
+            requested_by=principal.app_user_id,
         ),
         envelope="",
     )

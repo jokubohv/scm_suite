@@ -56,6 +56,8 @@ class QualityRepository:
         resource_id: UUID | str | None,
         diff: Mapping[str, Any] | None = None,
     ) -> None:
+        from app.core.context import audit_correlation
+
         table = platform_models.metadata.tables["platform.audit_event"]
         await self.session.execute(
             table.insert().values(
@@ -69,6 +71,7 @@ class QualityRepository:
                 resource_id=str(resource_id) if resource_id is not None else None,
                 diff={key: _jsonable(value) for key, value in (diff or {}).items()},
                 source="API",
+                **audit_correlation(),
                 occurred_at=utc_now(),
             )
         )
@@ -102,6 +105,20 @@ class QualityRepository:
                 table.c.tenant_id == tenant_id, table.c.namespace == "inventory", table.c.key == f"quality.{key}"
             )
         )
+
+    async def get_setting_row(self, tenant_id: UUID | str, key: str) -> dict[str, Any] | None:
+        """Return ``{"value", "value_type"}`` for a quality setting (typed coercion by caller)."""
+        table = platform_models.metadata.tables["platform.tenant_setting"]
+        row = (
+            await self.session.execute(
+                select(table.c.value, table.c.value_type).where(
+                    table.c.tenant_id == tenant_id,
+                    table.c.namespace == "inventory",
+                    table.c.key == f"quality.{key}",
+                )
+            )
+        ).mappings().first()
+        return dict(row) if row is not None else None
 
     async def set_setting(self, tenant_id: UUID | str, key: str, value: Any, value_type: str = "json") -> None:
         table = platform_models.metadata.tables["platform.tenant_setting"]

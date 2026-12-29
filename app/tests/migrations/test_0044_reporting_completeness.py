@@ -39,6 +39,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 MIGRATION_PATH = REPO_ROOT / "app" / "migrations" / "versions" / "0044_reporting_completeness.py"
 HEAD_REVISION = "0044_reporting_completeness"
 PRIOR_REVISION = "0043_partition_defaults"
+FINAL_HEAD = "0045_defaults_approval_rounds"
 HISTORICAL_VIEWS_JSON = "reporting_views_0029"
 NEW_VIEW_COLUMNS = {
     "v_inventory_turnover_inputs": {
@@ -107,8 +108,8 @@ def test_0044_static_registration_chain_and_manifests() -> None:
 
     result = chain_guard.run_guard(chain_guard.DEFAULT_VERSIONS_DIR, chain_guard.DEFAULT_MANIFEST)
     assert result.ok, result.errors
-    assert len(result.revisions) == 44
-    assert result.revisions[-2:] == [PRIOR_REVISION, HEAD_REVISION]
+    assert len(result.revisions) == 45
+    assert result.revisions[-2:] == [HEAD_REVISION, FINAL_HEAD]
 
     manifest = json.loads((REPO_ROOT / "design" / "feature-sets.json").read_text(encoding="utf-8"))
     registered = [entry for fs in manifest["feature_sets"] for entry in fs.get("migrations", [])]
@@ -186,7 +187,7 @@ async def test_0044_fresh_rebuild_historical_0030_gate_then_head() -> None:
 
         up = run_alembic(url, "upgrade", "head")
         assert up.returncode == 0, up.stdout + up.stderr
-        assert await conn.fetchval("select version_num from public.alembic_version") == HEAD_REVISION
+        assert await conn.fetchval("select version_num from public.alembic_version") == FINAL_HEAD
         assert await _view_counts(conn) == (18, 5)
 
         # New/changed view columns and security_invoker on every plain reporting view.
@@ -454,7 +455,7 @@ async def test_0044_upgrade_populated_0043_downgrade_preflight_and_roundtrip() -
         # immediately by the migration's non-concurrent refresh of the recreated materialised views.
         up = run_alembic(url, "upgrade", "head")
         assert up.returncode == 0, up.stdout + up.stderr
-        assert await conn.fetchval("select version_num from public.alembic_version") == HEAD_REVISION
+        assert await conn.fetchval("select version_num from public.alembic_version") == FINAL_HEAD
         assert await _view_counts(conn) == (18, 5)
 
         v11 = await conn.fetch("SELECT * FROM reporting.v_inventory_turnover_inputs")
@@ -546,7 +547,7 @@ async def test_0044_upgrade_populated_0043_downgrade_preflight_and_roundtrip() -
         # Re-upgrade returns to 0044 with the revenue table empty and the new views available.
         up = run_alembic(url, "upgrade", "head")
         assert up.returncode == 0, up.stdout + up.stderr
-        assert await conn.fetchval("select version_num from public.alembic_version") == HEAD_REVISION
+        assert await conn.fetchval("select version_num from public.alembic_version") == FINAL_HEAD
         assert await _view_counts(conn) == (18, 5)
         assert await conn.fetchval("SELECT count(*) FROM reporting.v_revenue") == 0
         assert await conn.fetchval("SELECT count(*) FROM reporting.v_revenue_detail") == 0

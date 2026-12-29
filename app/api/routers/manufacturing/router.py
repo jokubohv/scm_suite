@@ -206,7 +206,9 @@ def _parse_if_match(if_match: str | None) -> int | None:
     raw = if_match.strip()
     if raw.startswith("W/"):
         raw = raw[2:].strip()
-    match = re.fullmatch(r'"([1-9][0-9]*)"|([1-9][0-9]*)', raw)
+    match = re.fullmatch(
+        r'"([1-9][0-9]*)(?:-(?:gzip|zstd|br|deflate))?"|([1-9][0-9]*)(?:-(?:gzip|zstd|br|deflate))?', raw
+    )
     if match is None:
         raise PreconditionInvalid(
             "If-Match must be a positive integer version or quoted ETag",
@@ -1019,7 +1021,10 @@ async def complete_operation(operation_id: str, payload: Body, svc: ServiceDep) 
     response_model=ManufacturingResponse,
 )
 async def wip_balance(work_order_id: str, svc: ServiceDep) -> dict[str, Any]:
-    return await svc.get_wip_balance(work_order_id)
+    try:
+        return await svc.get_wip_balance(work_order_id)
+    except ManufacturingError as exc:
+        _raise(exc)
 
 
 # =================================================================== WIP / build / unbuild ====
@@ -2044,7 +2049,10 @@ async def get_work_orders_id_operations_alias(id: str, svc: ServiceDep) -> dict[
     response_model=ManufacturingResponse,
 )
 async def get_work_orders_id_wip_balance_alias(id: str, svc: ServiceDep) -> dict[str, Any]:
-    return await svc.get_wip_balance(id)
+    try:
+        return await svc.get_wip_balance(id)
+    except ManufacturingError as exc:
+        _raise(exc)
 
 
 @router.patch(

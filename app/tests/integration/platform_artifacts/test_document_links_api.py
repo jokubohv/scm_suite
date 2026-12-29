@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import func, select
 
 from app.core.models import platform as p
-from app.tests.integration.platform_artifacts.conftest import seed_tenant
+from app.tests.integration.platform_artifacts.conftest import DOCUMENT_LINK_SCOPES, scoped_headers, seed_tenant
 
 pytestmark = pytest.mark.integration
 
@@ -148,3 +148,63 @@ async def test_document_link_validation(artifacts_client, db_session) -> None:
         headers=tenant["headers"],
     )
     assert same_id.status_code == 422
+
+
+async def test_readonly_role_cannot_create_or_delete_document_links(artifacts_client, db_session) -> None:
+    """BUG-029: ``platform.documentlink.read`` is held by the Read-Only Analyst template; writes
+    must require ``platform.admin`` so a readonly JWT cannot append (or delete) provenance edges."""
+    tenant = await seed_tenant(db_session)
+    readonly = scoped_headers(tenant, DOCUMENT_LINK_SCOPES)
+    payload = _link_payload()
+
+    denied = await artifacts_client.post(LINKS, json=payload, headers=readonly)
+    assert denied.status_code == 403, denied.text
+    assert denied.json()["code"] == "FORBIDDEN_SCOPE"
+    # No append-only edge may have been created by the refused call.
+    rows = await db_session.scalar(
+        select(func.count()).select_from(p.document_link).where(
+            p.document_link.c.tenant_id == UUID(tenant["tenant_id"])
+        )
+    )
+    assert rows == 0
+
+    admin_created = await artifacts_client.post(LINKS, json=payload, headers=tenant["headers"])
+    assert admin_created.status_code == 201, admin_created.text
+    link_id = admin_created.json()["link"]["id"]
+
+    # Read stays available to the readonly role.
+    listed = await artifacts_client.get(LINKS, headers=readonly)
+    assert listed.status_code == 200
+    assert [item["id"] for item in listed.json()["items"]] == [link_id]
+
+    denied_delete = await artifacts_client.delete(f"{LINKS}/{link_id}", headers=readonly)
+    assert denied_delete.status_code == 403, denied_delete.text
+    assert denied_delete.json()["code"] == "FORBIDDEN_SCOPE"
+    still_there = await artifacts_client.get(f"{LINKS}/{link_id}", headers=tenant["headers"])
+    assert still_there.status_code == 200
+
+
+async def test_audit_events_persist_request_and_trace_correlation(artifacts_client, db_session) -> None:
+    """BUG-035: audit rows carry request_id/trace_id matching the echoed X-Request-ID/X-Trace-ID."""
+    tenant = await seed_tenant(db_session)
+    request_id = f"req-audit-{uuid4().hex[:12]}"
+    trace_id = uuid4().hex
+    traceparent = f"00-{trace_id}-{uuid4().hex[:16]}-01"
+    created = await artifacts_client.post(
+        LINKS,
+        json=_link_payload(),
+        headers={**tenant["headers"], "X-Request-ID": request_id, "traceparent": traceparent},
+    )
+    assert created.status_code == 201, created.text
+    assert created.headers["X-Request-ID"] == request_id
+    assert created.headers["X-Trace-ID"] == trace_id
+    row = (
+        await db_session.execute(
+            select(p.audit_event).where(
+                p.audit_event.c.tenant_id == UUID(tenant["tenant_id"]),
+                p.audit_event.c.action == "document_link.created",
+            )
+        )
+    ).mappings().one()
+    assert row["request_id"] == request_id
+    assert row["trace_id"] == trace_id

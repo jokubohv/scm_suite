@@ -24,6 +24,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import and_, delete, func, insert, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.context import audit_correlation
 from app.core.models.platform import (
     app_user,
     audit_event,
@@ -120,6 +121,7 @@ class SsoRepository:
                 resource_id=str(resource_id) if resource_id is not None else None,
                 diff=dict(diff or {}),
                 source=source,
+                **audit_correlation(),
                 occurred_at=utc_now(),
             )
         )

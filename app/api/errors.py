@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import DataError, IntegrityError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.context import get_request_context
@@ -23,6 +25,7 @@ def problem_response(
     code: str,
     message: str,
     details: list[dict[str, Any]] | dict[str, Any] | None = None,
+    headers: Mapping[str, str] | None = None,
 ) -> JSONResponse:
     ctx = get_request_context()
     correlation_id = ctx.correlation_id if ctx else getattr(request.state, "correlation_id", None) or request.headers.get("X-Request-ID")
@@ -49,7 +52,77 @@ def problem_response(
         response.headers["X-Trace-ID"] = trace_id
     if isinstance(details, dict):
         response.headers["WWW-Authenticate"] = "Bearer"
+    # BUG-043: preserve headers set on HTTPException (e.g. ``WWW-Authenticate: ApiKey`` on the
+    # OpenAPI 401 challenge) instead of dropping them in the custom problem+json envelope.
+    if headers:
+        for name, value in headers.items():
+            if name.lower() == "www-authenticate" or name.lower() not in {
+                "content-type",
+                "content-length",
+                "x-request-id",
+                "x-trace-id",
+            }:
+                response.headers[name] = value
     return response
+
+
+def _pg_sqlstate(exc: BaseException) -> str | None:
+    """Best-effort SQLSTATE extraction from SQLAlchemy/asyncpg exceptions."""
+    orig = getattr(exc, "orig", None)
+    for candidate in (orig, getattr(orig, "__cause__", None)):
+        state = getattr(candidate, "sqlstate", None) or getattr(candidate, "pgcode", None)
+        if state:
+            return str(state)
+    return None
+
+
+def _constraint_name(exc: BaseException) -> str | None:
+    orig = getattr(exc, "orig", None)
+    for candidate in (orig, getattr(orig, "__cause__", None)):
+        name = getattr(candidate, "constraint_name", None)
+        if name:
+            return str(name)
+        diag = getattr(candidate, "diag", None)
+        if diag is not None and getattr(diag, "constraint_name", None):
+            return str(diag.constraint_name)
+    return None
+
+
+def _db_error_response(request: Request, exc: Exception) -> JSONResponse:
+    """Map DB constraint/data failures to stable 4xx problem responses (BUG-036).
+
+    Handlers are expected to validate input first; this is the safety net so a missed validation
+    yields an actionable 409/422 instead of a 500 INTERNAL_ERROR. Constraint names are never
+    echoed to the caller (no schema leaks); a bounded ``kind`` is included in details.
+    """
+    if isinstance(exc, IntegrityError):
+        state = _pg_sqlstate(exc)
+        constraint = _constraint_name(exc) or ""
+        if state == "23505":
+            if "vendor" in constraint:
+                return problem_response(
+                    request, 409, "DUPLICATE_DOCUMENT", "a record with the same unique value already exists",
+                    [{"kind": "unique_violation"}],
+                )
+            return problem_response(
+                request, 409, "CONFLICT", "a record with the same unique value already exists",
+                [{"kind": "unique_violation"}],
+            )
+        if state in {"23503", "23502", "23514"}:
+            return problem_response(
+                request, 422, "VALIDATION_FAILED", "request violates a data constraint",
+                [{"kind": {"23503": "foreign_key_violation", "23502": "not_null_violation", "23514": "check_violation"}[state]}],
+            )
+        return problem_response(
+            request, 409, "CONFLICT", "request conflicts with existing data", [{"kind": "integrity_violation"}]
+        )
+    state = _pg_sqlstate(exc)
+    if state in {"22001", "22003", "22007", "22008", "22P02", "22000"} or isinstance(exc, DataError):
+        return problem_response(
+            request, 422, "VALIDATION_FAILED", "request contains an invalid value", [{"kind": "invalid_value"}]
+        )
+    log.exception("database error escaped handler", exc_info=exc)
+    return problem_response(request, 500, "INTERNAL_ERROR", "An internal error occurred")
 
 
 def install_error_handlers(app: FastAPI) -> None:
@@ -76,7 +149,7 @@ def install_error_handlers(app: FastAPI) -> None:
                 details = raw
             elif raw:
                 details = [{"detail": raw}]
-        return problem_response(request, exc.status_code, code, message, details)
+        return problem_response(request, exc.status_code, code, message, details, headers=exc.headers)
 
     @app.exception_handler(RequestValidationError)
     async def _validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
@@ -102,7 +175,22 @@ def install_error_handlers(app: FastAPI) -> None:
     async def _authentication_error(request: Request, exc: AuthenticationError) -> JSONResponse:
         return problem_response(request, exc.http_status, exc.code, exc.message, dict(exc.details) if exc.details else None)
 
+    @app.exception_handler(IntegrityError)
+    async def _integrity_error(request: Request, exc: IntegrityError) -> JSONResponse:
+        return _db_error_response(request, exc)
+
+    @app.exception_handler(DataError)
+    async def _data_error(request: Request, exc: DataError) -> JSONResponse:
+        return _db_error_response(request, exc)
+
     @app.exception_handler(Exception)
     async def _unhandled(request: Request, exc: Exception) -> JSONResponse:
+        # asyncpg DBAPI errors raised through SQLAlchemy may not always be wrapped in
+        # IntegrityError/DataError subclasses; classify by SQLSTATE before returning 500.
+        state = _pg_sqlstate(exc)
+        if state in {
+            "23505", "23503", "23502", "23514", "22001", "22003", "22007", "22008", "22P02", "22000",
+        }:
+            return _db_error_response(request, exc)
         log.exception("unhandled error", exc_info=exc)
         return problem_response(request, 500, "INTERNAL_ERROR", "An internal error occurred")

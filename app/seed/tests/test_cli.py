@@ -36,14 +36,14 @@ def test_two_cli_runs_are_idempotent_through_state_file(tmp_path: Path, capsys) 
     assert main(["--tenant", TENANT, "--state", str(state), "--json"]) == 0
     first = _json_stdout(capsys)
     assert state.is_file()
-    assert first["totals"]["inserted"] == 1076
+    assert first["totals"]["inserted"] == 1075
     assert first["totals"]["updated"] == 0
 
     assert main(["--tenant", TENANT, "--state", str(state), "--json"]) == 0
     second = _json_stdout(capsys)
     assert second["totals"]["inserted"] == 0
     assert second["totals"]["updated"] == 0
-    assert second["totals"]["unchanged"] == 1076
+    assert second["totals"]["unchanged"] == 1075
     assert second["digest_before"] == second["digest_after"] == first["digest_after"]
     assert second["digest_unchanged"] is True
 

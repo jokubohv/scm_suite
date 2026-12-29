@@ -12,11 +12,12 @@ from uuid import uuid4
 
 import httpx
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from sqlalchemy import insert
 
 from app.api.deps import Principal, get_current_principal, get_db
 from app.api.errors import install_error_handlers
+from app.api.routers.platform import approval_actions
 from app.api.routers.quality import router
 from app.core.models import platform as platform_models
 from app.modules.item_master import tables as it
@@ -31,6 +32,7 @@ ALL_SCOPES = frozenset(
         "quality.disposition",
         "quality.coa.write",
         "quality.admin",
+        "platform.approval.act",
     }
 )
 
@@ -59,20 +61,13 @@ async def seed_tenant(session: Any, tenant_id: Any, suffix: str) -> dict[str, An
         ("derived_fields", [], "json"),
         ("hold_requires_approval", True, "boolean"),
     ):
-        import json
-
-        raw = (
-            json.dumps(value)
-            if value_type == "json"
-            else (str(value).lower() if isinstance(value, bool) else json.dumps(value))
-        )
         await session.execute(
             insert(platform_models.metadata.tables["platform.tenant_setting"]).values(
                 id=uuid4(),
                 tenant_id=tenant_id,
                 namespace="inventory",
                 key=f"quality.{key}",
-                value=raw,
+                value=value,
                 value_type=value_type,
                 is_default=True,
             )
@@ -148,12 +143,56 @@ async def seed_tenant(session: Any, tenant_id: Any, suffix: str) -> dict[str, An
 async def seeded(db_session: Any) -> dict[str, Any]:
     tenant_id = uuid4()
     data = await seed_tenant(db_session, tenant_id, tenant_id.hex[:6].upper())
+    # BUG-024: seed two active members (requester + independent approver) with the admin role so
+    # the QUALITY_HOLD approval request can be decided through POST /approvals/{id}/actions
+    # (requester != approver SoD enforced by the FS-00 approval service).
+    requester_id, approver_id = uuid4(), uuid4()
+    for user_id, label in ((requester_id, "requester"), (approver_id, "approver")):
+        identity_id = uuid4()
+        email = f"qa-{label}-{user_id.hex[:8]}@example.test"
+        await db_session.execute(
+            insert(platform_models.user_identity).values(
+                id=identity_id, email=email, display_name=f"QA {label}", status="ACTIVE"
+            )
+        )
+        await db_session.execute(
+            insert(platform_models.app_user).values(
+                id=user_id, tenant_id=tenant_id, identity_id=identity_id, email=email,
+                display_name=f"QA {label}", status="ACTIVE", membership_status="ACTIVE", token_version=0,
+            )
+        )
+    role_id = uuid4()
+    await db_session.execute(
+        insert(platform_models.role).values(
+            id=role_id, tenant_id=tenant_id, code="admin", name="Administrator",
+            is_system=False, is_template=False, is_editable=True,
+        )
+    )
+    for user_id in (requester_id, approver_id):
+        await db_session.execute(
+            insert(platform_models.user_role).values(
+                tenant_id=tenant_id, user_id=user_id, role_id=role_id
+            )
+        )
+    await db_session.execute(
+        insert(platform_models.approval_definition).values(
+            id=uuid4(), tenant_id=tenant_id, document_type="QUALITY_HOLD",
+            name="Default quality hold approval", condition={},
+            steps=[{
+                "step": 1, "name": "Quality hold approval", "mode": "SEQUENTIAL",
+                "roles": ["admin"], "required_approvals": 1,
+            }],
+            is_enabled=True, priority=100,
+        )
+    )
     await db_session.flush()
     return {
         **data,
         "location_id": LOCATION_ID,
         "available_status": AVAILABLE_STATUS,
         "hold_status": HOLD_STATUS,
+        "requester_id": requester_id,
+        "approver_id": approver_id,
     }
 
 
@@ -161,7 +200,7 @@ async def seeded(db_session: Any) -> dict[str, Any]:
 def principal(seeded: dict[str, Any]) -> Principal:
     return Principal(
         identity_id=str(uuid4()),
-        app_user_id=str(uuid4()),
+        app_user_id=str(seeded["requester_id"]),
         tenant_id=str(seeded["tenant_id"]),
         token_version=0,
         scopes=ALL_SCOPES,
@@ -169,16 +208,34 @@ def principal(seeded: dict[str, Any]) -> Principal:
 
 
 @pytest.fixture()
-def quality_app(db_session: Any, principal: Principal) -> FastAPI:
+def approver_principal(seeded: dict[str, Any]) -> Principal:
+    return Principal(
+        identity_id=str(uuid4()),
+        app_user_id=str(seeded["approver_id"]),
+        tenant_id=str(seeded["tenant_id"]),
+        token_version=0,
+        scopes=ALL_SCOPES,
+    )
+
+
+@pytest.fixture()
+def quality_app(db_session: Any, principal: Principal, approver_principal: Principal) -> FastAPI:
     app = FastAPI()
     install_error_handlers(app)
     app.include_router(router)
+    app.include_router(approval_actions.router)
 
     async def _override_db() -> AsyncIterator[Any]:
         yield db_session
 
+    async def _override_principal(request: Request) -> Principal:
+        # Test-only switch: ``X-Test-Principal: approver`` acts as the independent approver.
+        if request.headers.get("X-Test-Principal", "").lower() == "approver":
+            return approver_principal
+        return principal
+
     app.dependency_overrides[get_db] = _override_db
-    app.dependency_overrides[get_current_principal] = lambda: principal
+    app.dependency_overrides[get_current_principal] = _override_principal
     return app
 
 

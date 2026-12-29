@@ -7,6 +7,7 @@ transactional outbox. All writes are tenant-scoped and idempotent where the spec
 
 from __future__ import annotations
 
+import json
 import uuid
 from collections.abc import Mapping, Sequence
 from datetime import UTC, date, datetime, timedelta
@@ -72,6 +73,44 @@ class CostingService:
         self.repo = CostingRepository(session, tenant_id)
 
     # ------------------------------------------------------------------ settings ------------
+    async def _audit(
+        self,
+        action: str,
+        resource_type: str,
+        resource_id: Any,
+        diff: Mapping[str, Any] | None = None,
+        actor_id: str | UUID | None = None,
+    ) -> None:
+        """Append a platform.audit_event row for a costing document lifecycle action (BUG-030)."""
+        from app.core.context import audit_correlation
+
+        correlation = audit_correlation()
+        event_id = uuid.uuid4()
+        await self.session.execute(
+            text(
+                "INSERT INTO platform.audit_event "
+                "(id, tenant_id, event_id, actor_type, actor_id, action, resource_type, resource_id, diff, "
+                " source, request_id, trace_id, occurred_at) "
+                "VALUES (:id, :tenant_id, :event_id, 'USER', :actor, :action, :resource_type, :resource_id, "
+                " CAST(:diff AS jsonb), 'API', :request_id, :trace_id, now())"
+            ),
+            {
+                "id": event_id,
+                "tenant_id": self.tenant_id,
+                "event_id": event_id,
+                "actor": uuid.UUID(str(actor_id)) if actor_id else None,
+                "action": action,
+                "resource_type": resource_type,
+                "resource_id": str(resource_id),
+                "diff": json.dumps(
+                    {k: (str(v) if isinstance(v, UUID | Decimal) else v) for k, v in (diff or {}).items()},
+                    default=str,
+                ),
+                "request_id": correlation["request_id"],
+                "trace_id": correlation["trace_id"],
+            },
+        )
+
     async def settings(self) -> e.CostingSettings:
         table = platform_models.metadata.tables["platform.tenant_setting"]
         result = await self.session.execute(
@@ -507,6 +546,20 @@ class CostingService:
         return {"items": items, "count": len(items)}
 
     async def create_standard_cost(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        # BUG-036: validate item existence and non-negative unit cost before touching the DB so
+        # invalid input is a 4xx problem response (never an FK/check 500).
+        item_uuid = _uuid(payload.get("item_id"), field="item_id")
+        item_row = (
+            await self.session.execute(
+                text("SELECT 1 FROM item_master.item WHERE tenant_id = :tenant_id AND id = :id"),
+                {"tenant_id": self.tenant_id, "id": item_uuid},
+            )
+        ).first()
+        if item_row is None:
+            raise CostingNotFound("item not found", details={"item_id": str(item_uuid)})
+        unit_cost = Decimal(str(payload.get("unit_cost", 0)))
+        if not unit_cost.is_finite() or unit_cost < 0:
+            raise CostingValidationError("unit_cost must be a non-negative finite number")
         existing = await self.repo.list_standard_costs(
             item_id=str(payload["item_id"]), cost_category_id=str(payload["cost_category_id"])
         )
@@ -522,7 +575,7 @@ class CostingService:
                 "item_id": _uuid(payload["item_id"]),
                 "cost_category_id": _uuid(payload["cost_category_id"]),
                 "cost_version_id": _uuid(payload["cost_version_id"]),
-                "unit_cost": Decimal(str(payload["unit_cost"])),
+                "unit_cost": unit_cost,
                 "effective_from": new_row["effective_from"],
                 "effective_to": new_row["effective_to"],
                 "source": payload.get("source", "MANUAL"),
@@ -609,7 +662,9 @@ class CostingService:
         return {"items": items, "count": len(items)}
 
     # ---------------------------------------------------------------- revaluations ---------
-    async def create_revaluation(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+    async def create_revaluation(
+        self, payload: Mapping[str, Any], *, actor_id: str | UUID | None = None
+    ) -> dict[str, Any]:
         lines = e.compute_revaluation_lines(payload.get("lines") or [])
         scope = dict(payload.get("scope") or {})
         document = await self.repo.create_revaluation(
@@ -632,6 +687,10 @@ class CostingService:
                 }
                 for line in lines
             ],
+        )
+        await self._audit(
+            "cost_revaluation.created", "cost_revaluation", document["id"],
+            {"revaluation_type": payload["revaluation_type"], "reason": payload["reason"]}, actor_id,
         )
         return document
 
@@ -745,7 +804,9 @@ class CostingService:
         )
         return str(result["transaction_id"])
 
-    async def transition_revaluation(self, revaluation_id: str, target: str) -> dict[str, Any]:
+    async def transition_revaluation(
+        self, revaluation_id: str, target: str, *, actor_id: str | UUID | None = None
+    ) -> dict[str, Any]:
         document = await self.get_revaluation(revaluation_id)
         transitions = {
             "submit": ("DRAFT", "PENDING_APPROVAL"),
@@ -801,7 +862,20 @@ class CostingService:
                     "total_value_delta": format(-total, "f"),
                 },
             )
-        return await self.repo.update_revaluation(revaluation_id, values)
+        updated = await self.repo.update_revaluation(revaluation_id, values)
+        await self._audit(
+            f"cost_revaluation.{target}",
+            "cost_revaluation",
+            revaluation_id,
+            {
+                "from_status": source,
+                "to_status": destination,
+                "total_value_delta": format(total, "f"),
+                "posted_transaction_id": str(values.get("posted_transaction_id")) if values.get("posted_transaction_id") else None,
+            },
+            actor_id,
+        )
+        return updated
 
     # ---------------------------------------------------------------- landed cost ----------
     async def create_landed_cost(self, payload: Mapping[str, Any]) -> dict[str, Any]:
@@ -1027,9 +1101,39 @@ class CostingService:
                 )
         elif destination == "REVERSED":
             allocations = list(document.get("allocations") or [])
-            reversal_txn_id = await self._post_landed_cost_value_document(
-                document, allocations, reversal=True
-            )
+            # A caller (receipt/bill reversal) may already have reversed the original T-26/T-27
+            # transaction through the ledger. Reuse that reversal instead of posting a second
+            # compensating document, which would double-count the value reversal (BUG-007 surfaced
+            # this when receipt reversals stopped re-valuing at the current average).
+            posted_txn = document.get("posted_transaction_id")
+            reversal_txn_id: str | None = None
+            if posted_txn:
+                existing_reversal = (
+                    await self.session.execute(
+                        text(
+                            "SELECT id FROM inventory_ledger.inventory_transaction "
+                            "WHERE tenant_id = :tenant AND reversal_of_transaction_id = :orig "
+                            "ORDER BY ledger_sequence DESC LIMIT 1"
+                        ),
+                        {"tenant": self.tenant_id, "orig": UUID(str(posted_txn))},
+                    )
+                ).scalar_one_or_none()
+                if existing_reversal is not None:
+                    reversal_txn_id = str(existing_reversal)
+            if reversal_txn_id is None:
+                if posted_txn:
+                    from app.modules.inventory_ledger.facade import PostingPort
+
+                    reversal = await PostingPort(self.session, self.tenant_id).reverse(
+                        str(posted_txn),
+                        reason="landed cost reversed",
+                        idempotency_key=f"landed-cost:reverse:{document['id']}",
+                    )
+                    reversal_txn_id = str(reversal["transaction_id"])
+                else:
+                    reversal_txn_id = await self._post_landed_cost_value_document(
+                        document, allocations, reversal=True
+                    )
             await emit_outbox(
                 self.session,
                 event_type="landed_cost.reversed",
@@ -1157,7 +1261,9 @@ class CostingService:
         return await self.repo.update_elc_template(template_id, values, lines, expected_version=expected_version)
 
     # ---------------------------------------------------------------- COGS adjustments ----
-    async def create_cogs_adjustment(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+    async def create_cogs_adjustment(
+        self, payload: Mapping[str, Any], *, actor_id: str | UUID | None = None
+    ) -> dict[str, Any]:
         lines = e.cogs_adjustment_lines(payload.get("lines") or [])
         total = sum((Decimal(line["value_delta"]) for line in lines), Decimal("0"))
         document = await self.repo.create_cogs_adjustment(
@@ -1178,6 +1284,11 @@ class CostingService:
                 }
                 for line in lines
             ],
+        )
+        await self._audit(
+            "cogs_adjustment.created", "cogs_adjustment", document["id"],
+            {"adjustment_type": payload["adjustment_type"], "reason": payload["reason"], "total_value_base": str(total)},
+            actor_id,
         )
         return document
 
@@ -1236,7 +1347,9 @@ class CostingService:
         )
         return str(result["transaction_id"])
 
-    async def transition_cogs_adjustment(self, adjustment_id: str, target: str) -> dict[str, Any]:
+    async def transition_cogs_adjustment(
+        self, adjustment_id: str, target: str, *, actor_id: str | UUID | None = None
+    ) -> dict[str, Any]:
         document = await self.get_cogs_adjustment(adjustment_id)
         transitions = {
             "submit": ("DRAFT", "PENDING_APPROVAL"),
@@ -1281,7 +1394,20 @@ class CostingService:
                     "reversal_transaction_id": reversal_txn_id,
                 },
             )
-        return await self.repo.update_cogs_adjustment(adjustment_id, values)
+        updated = await self.repo.update_cogs_adjustment(adjustment_id, values)
+        await self._audit(
+            f"cogs_adjustment.{target}",
+            "cogs_adjustment",
+            adjustment_id,
+            {
+                "from_status": source,
+                "to_status": destination,
+                "total_value_base": str(document.get("total_value_base")),
+                "posted_transaction_id": str(values.get("posted_transaction_id")) if values.get("posted_transaction_id") else None,
+            },
+            actor_id,
+        )
+        return updated
 
     # ---------------------------------------------------------------- variances ------------
     async def list_variances(self, **filters: Any) -> dict[str, Any]:

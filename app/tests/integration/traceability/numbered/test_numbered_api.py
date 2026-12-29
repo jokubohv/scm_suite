@@ -8,7 +8,7 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import insert, update
+from sqlalchemy import insert, text, update
 
 from app.api.deps import get_current_principal
 from app.core.models import platform as platform_models
@@ -271,3 +271,29 @@ async def test_domain_flag_off_returns_domain_disabled(client: Any, db_session: 
     )
     assert disabled.status_code == 409
     assert disabled.json()["code"] == "DOMAIN_DISABLED"
+
+
+async def test_numbered_audit_event_persists_request_and_trace_correlation(
+    client: Any, db_session: Any, seeded: dict[str, Any]
+) -> None:
+    """BUG-035 / m1: traceability_numbered audit writer persists request_id + trace_id."""
+    from app.core.context import RequestContext, reset_request_context, set_request_context
+
+    request_id = f"req-numbered-{uuid4().hex[:10]}"
+    trace_id = uuid4().hex
+    token = set_request_context(RequestContext(correlation_id=request_id, trace_id=trace_id))
+    try:
+        lot = await _create_lot(client, seeded["lot_item"], number=f"LOT-CORR-{uuid4().hex[:6]}")
+    finally:
+        reset_request_context(token)
+    row = (
+        await db_session.execute(
+            text(
+                "SELECT request_id, trace_id FROM platform.audit_event "
+                "WHERE action = 'traceability.lot.created' AND resource_id = :rid"
+            ),
+            {"rid": lot["id"]},
+        )
+    ).mappings().one()
+    assert row["request_id"] == request_id
+    assert row["trace_id"] == trace_id

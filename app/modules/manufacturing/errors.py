@@ -65,6 +65,11 @@ class InvalidStateTransition(ManufacturingError):
     http_status = 409
 
 
+class DuplicateDocument(ManufacturingError):
+    code = "DUPLICATE_DOCUMENT"
+    http_status = 409
+
+
 class PolicyViolation(ManufacturingError):
     code = "POLICY_VIOLATION"
     http_status = 409

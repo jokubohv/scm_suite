@@ -26,7 +26,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import and_, func, select, update
+from sqlalchemy import and_, desc, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.models import platform as p
@@ -312,11 +312,15 @@ class ApprovalService:
     # ------------------------------------------------------------------ events/audit --------
     async def _audit(self, tenant_id: str, actor_id: str | None, action: str, request_id: str, diff: Mapping[str, Any]) -> None:
         event_id = uuid4()
+        from app.core.context import audit_correlation
+
+        correlation = audit_correlation()
         await self.session.execute(
             p.audit_event.insert().values(
                 id=event_id, tenant_id=tenant_id, event_id=event_id, actor_type="USER",
                 actor_id=actor_id, action=action, resource_type="approval_request", resource_id=request_id,
                 diff=_json_safe(dict(diff)), source="API",
+                request_id=correlation["request_id"], trace_id=correlation["trace_id"],
             )
         )
         await audit_recorded(
@@ -394,20 +398,46 @@ class ApprovalService:
         requested_by: str,
         amount_base: Decimal | int | float | str | None = None,
         context: Mapping[str, Any] | None = None,
+        allow_new_round: bool = False,
     ) -> dict[str, Any]:
-        """Create (or return the existing) approval request for a document. Domain-service entry point."""
+        """Create (or return the existing) approval request for a document. Domain-service entry point.
+
+        Round semantics (BUG-019, DM-PLAT-03 revised): the DB enforces **one active (PENDING) request
+        per document** via a partial unique index. Terminal requests are immutable and retained with
+        their append-only actions. A new request round is created when the prior request is
+        ``CANCELLED`` (FS-00) or, when the domain explicitly opts in with ``allow_new_round=True``,
+        after a ``REJECTED`` terminal round (count reject → recount → resubmit). An ``APPROVED``
+        decision is always reused. ``allow_new_round=False`` preserves legacy behaviour where a
+        terminal ``REJECTED`` request is returned to the caller unreused.
+        """
         if not await self._actor_is_member(tenant_id, requested_by):
             raise HTTPException(status_code=403, detail={"code": "REQUESTER_NOT_A_MEMBER", "message": "requester is not an active tenant member"})
         existing = await self.session.execute(
-            select(p.approval_request).where(
+            select(p.approval_request)
+            .where(
                 p.approval_request.c.tenant_id == tenant_id,
                 p.approval_request.c.document_type == document_type,
                 p.approval_request.c.document_id == document_id,
             )
+            .order_by(desc(p.approval_request.c.requested_at), desc(p.approval_request.c.id))
         )
-        existing_row = existing.mappings().first()
+        existing_rows = existing.mappings().all()
+        existing_row = existing_rows[0] if existing_rows else None
         if existing_row is not None:
-            return {"request": _row(existing_row), "definition": await self._load_definition(tenant_id, str(existing_row["definition_id"]) if existing_row["definition_id"] else None), "reused": True, "auto_approved": str(existing_row["status"]) == "APPROVED" and existing_row["definition_id"] is None}
+            latest_status = str(existing_row["status"])
+            if latest_status in {"PENDING", "APPROVED"} or not (
+                latest_status == "CANCELLED" or (latest_status == "REJECTED" and allow_new_round)
+            ):
+                return {
+                    "request": _row(existing_row),
+                    "definition": await self._load_definition(
+                        tenant_id, str(existing_row["definition_id"]) if existing_row["definition_id"] else None
+                    ),
+                    "reused": True,
+                    "auto_approved": latest_status == "APPROVED" and existing_row["definition_id"] is None,
+                }
+            # Prior terminal round (CANCELLED, or REJECTED with allow_new_round) is retained
+            # unchanged/append-only; fall through to create a fresh PENDING/APPROVED round.
         definitions = await self.session.execute(
             select(p.approval_definition)
             .where(
@@ -506,11 +536,14 @@ class ApprovalService:
 
     async def approval_ok(self, tenant_id: str, document_type: str, document_id: str) -> bool:
         result = await self.session.execute(
-            select(p.approval_request.c.status).where(
+            select(p.approval_request.c.status)
+            .where(
                 p.approval_request.c.tenant_id == tenant_id,
                 p.approval_request.c.document_type == document_type,
                 p.approval_request.c.document_id == document_id,
             )
+            .order_by(desc(p.approval_request.c.requested_at), desc(p.approval_request.c.id))
+            .limit(1)
         )
         return result.scalar_one_or_none() == "APPROVED"
 

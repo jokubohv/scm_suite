@@ -52,6 +52,9 @@ def parse_if_match(if_match: str | None) -> int | None:
     elif weak:
         # Weak ETags are only valid in the quoted ``W/"N"`` form.
         precondition_invalid()
+    from app.core.etag import strip_etag_encoding_suffix
+
+    raw = strip_etag_encoding_suffix(raw)
     if not _POSITIVE_INTEGER.fullmatch(raw):
         precondition_invalid()
     return int(raw)

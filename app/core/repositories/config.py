@@ -37,6 +37,7 @@ from sqlalchemy import and_, delete, func, insert, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.context import audit_correlation
 from app.core.models import platform as p
 
 # ----------------------------------------------------------------------------------------------
@@ -692,6 +693,7 @@ class ConfigRepository:
                 resource_id=str(resource_id) if resource_id is not None else None,
                 diff=dict(diff or {}),
                 source=source,
+                **audit_correlation(),
                 occurred_at=datetime.now(UTC),
             )
         )
@@ -1184,9 +1186,15 @@ def parse_if_match(header_value: str | None) -> int | None:
     """Parse an ``If-Match`` header (bare version or quoted ETag ``\"3\"``)."""
     if header_value is None or not str(header_value).strip():
         return None
-    raw = str(header_value).strip().strip('"')
+    raw = str(header_value).strip()
     if raw in {"*", "W/*"}:
         return None
+    if raw[:2].upper() == "W/":
+        raw = raw[2:].strip()
+    raw = raw.strip('"')
+    from app.core.etag import strip_etag_encoding_suffix
+
+    raw = strip_etag_encoding_suffix(raw)
     try:
         return int(raw)
     except ValueError as exc:

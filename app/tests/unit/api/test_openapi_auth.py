@@ -30,9 +30,12 @@ async def test_production_openapi_requires_api_key(monkeypatch: pytest.MonkeyPat
             no_key = await client.get("/api/v1/openapi.json")
             assert no_key.status_code == 401
             assert no_key.json()["code"] == "API_KEY_REQUIRED"
+            # BUG-043: the auth challenge header must survive the problem+json error handler.
+            assert no_key.headers.get("WWW-Authenticate") == "ApiKey"
 
             wrong = await client.get("/api/v1/openapi.json", headers={"X-API-Key": "wrong"})
             assert wrong.status_code == 401
+            assert wrong.headers.get("WWW-Authenticate") == "ApiKey"
 
             allowed = await client.get("/api/v1/openapi.json", headers={"X-API-Key": key})
             assert allowed.status_code == 200

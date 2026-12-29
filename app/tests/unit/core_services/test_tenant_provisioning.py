@@ -5,9 +5,11 @@ from __future__ import annotations
 from app.core.tenant_provisioning import (
     INVENTORY_COUNT_APPROVAL_DEFINITION,
     INVENTORY_WORKSHEET_APPROVAL_DEFINITION,
+    QUALITY_HOLD_APPROVAL_DEFINITION,
     TENANT_FLAG_DEFAULTS,
     TENANT_SEQUENCE_DEFAULTS,
     TENANT_SETTING_DEFAULTS,
+    WARRANTY_CLAIM_OVERRIDE_APPROVAL_DEFINITION,
     expected_default_counts,
 )
 from app.seed.constants import DOCUMENTED_NUMBER_SEQUENCES
@@ -21,9 +23,11 @@ ALLOWED_NAMESPACES = {
 
 def test_expected_counts_are_stable() -> None:
     counts = expected_default_counts()
-    assert counts == {"sequences": 38, "settings": 136, "flags": 26, "approval_definitions": 2}
+    assert counts == {
+        "sequences": 38, "settings": 137, "flags": 26, "approval_definitions": 4, "job_definitions": 59,
+    }
     assert len(TENANT_SEQUENCE_DEFAULTS) == 38
-    assert len(TENANT_SETTING_DEFAULTS) == 136
+    assert len(TENANT_SETTING_DEFAULTS) == 137
     assert len(TENANT_FLAG_DEFAULTS) == 26
 
 
@@ -50,6 +54,7 @@ def test_settings_cover_new_namespaces_and_prefixes() -> None:
         ("inventory", "wms.max_lines_per_wave"), ("inventory", "quality.hold_status_code"),
         ("inventory", "consigned.payment_trigger_default"), ("inventory", "extensions.upc.auto_assign"),
         ("manufacturing", "bom.max_depth"),
+        ("pricing", "allow_base_currency_fallback"),
     ):
         assert expected in keys, expected
 
@@ -100,3 +105,17 @@ def test_default_inventory_worksheet_approval_is_enabled_single_step() -> None:
     # a role that can actually approve (and admin is the documented SoD break-glass template).
     assert steps[0]["roles"] == ["admin"]
     assert INVENTORY_WORKSHEET_APPROVAL_DEFINITION != INVENTORY_COUNT_APPROVAL_DEFINITION
+
+
+def test_default_hold_and_claim_override_definitions_use_approver_capable_admin_role() -> None:
+    for definition in (QUALITY_HOLD_APPROVAL_DEFINITION, WARRANTY_CLAIM_OVERRIDE_APPROVAL_DEFINITION):
+        assert definition["is_enabled"] is True
+        assert definition["condition"] == {}
+        steps = definition["steps"]
+        assert len(steps) == 1
+        assert steps[0]["step"] == 1
+        assert steps[0]["mode"] == "SEQUENTIAL"
+        assert steps[0]["required_approvals"] == 1
+        # Only the admin template holds ``platform.approval.act`` (the approval-action route scope)
+        # together with the domain disposition scopes; requester != approver SoD is enforced.
+        assert steps[0]["roles"] == ["admin"]

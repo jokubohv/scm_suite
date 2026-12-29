@@ -676111,7 +676111,7 @@
       },
       "post": {
         "description": "Create a provenance link; duplicate natural keys return the existing row (idempotent).",
-        "operationId": "create_document_link_api_v1_document_links_post",
+        "operationId": "fs00_post_api-v1-document-links",
         "parameters": [
           {
             "in": "header",
@@ -677851,7 +677851,7 @@
         "x-feature-set": "FS-00",
         "x-implemented": true,
         "x-required-scopes": [
-          "platform.documentlink.read"
+          "platform.admin"
         ],
         "x-route-class": "scoped",
         "x-skeleton": false,
@@ -679538,7 +679538,7 @@
         "x-feature-set": "FS-00",
         "x-implemented": true,
         "x-required-scopes": [
-          "platform.documentlink.read"
+          "platform.admin"
         ],
         "x-route-class": "scoped",
         "x-skeleton": false,
@@ -913638,6 +913638,16 @@
               ],
               "title": "Inventory Status Id"
             }
+          },
+          {
+            "in": "query",
+            "name": "include_non_available",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Non Available",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -1132610,20 +1132620,14 @@
                     "title": "Sort Order"
                   },
                   "uom_id": {
-                    "anyOf": [
-                      {
-                        "format": "uuid",
-                        "type": "string"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
-                    "title": "Uom Id"
+                    "format": "uuid",
+                    "title": "Uom Id",
+                    "type": "string"
                   }
                 },
                 "required": [
-                  "member_item_id"
+                  "member_item_id",
+                  "uom_id"
                 ],
                 "title": "ItemKitMemberCreate",
                 "type": "object"
@@ -2100186,6 +2100190,7 @@
                   "base_uom": {
                     "anyOf": [
                       {
+                        "description": "Nested UoM definition inside ``POST /uom-types`` (BUG-037: no parent ``uom_type_id``).",
                         "properties": {
                           "code": {
                             "title": "Code",
@@ -2100238,18 +2100243,12 @@
                               }
                             ],
                             "title": "Rounding Precision"
-                          },
-                          "uom_type_id": {
-                            "format": "uuid",
-                            "title": "Uom Type Id",
-                            "type": "string"
                           }
                         },
                         "required": [
-                          "uom_type_id",
                           "code"
                         ],
-                        "title": "UomCreate",
+                        "title": "UomTypeUnitCreate",
                         "type": "object"
                       },
                       {
@@ -2100274,6 +2100273,7 @@
                   },
                   "units": {
                     "items": {
+                      "description": "Nested UoM definition inside ``POST /uom-types`` (BUG-037: no parent ``uom_type_id``).",
                       "properties": {
                         "code": {
                           "title": "Code",
@@ -2100326,18 +2100326,12 @@
                             }
                           ],
                           "title": "Rounding Precision"
-                        },
-                        "uom_type_id": {
-                          "format": "uuid",
-                          "title": "Uom Type Id",
-                          "type": "string"
                         }
                       },
                       "required": [
-                        "uom_type_id",
                         "code"
                       ],
-                      "title": "UomCreate",
+                      "title": "UomTypeUnitCreate",
                       "type": "object"
                     },
                     "title": "Units",
@@ -2545901,15 +2545895,15 @@
     "contracts": 21,
     "events": 159,
     "feature_sets": 16,
-    "implemented_additions": 330,
+    "implemented_additions": 328,
     "implemented_operations": 1282,
-    "implemented_overrides": 952,
-    "implemented_paths_added": 274,
+    "implemented_overrides": 954,
+    "implemented_paths_added": 273,
     "operations": 1282,
     "paths": 995,
     "skeleton_operations": 0,
-    "spec_operations": 952,
-    "spec_paths": 721
+    "spec_operations": 954,
+    "spec_paths": 722
   },
   "x-feature-sets": [
     {
@@ -2545935,7 +2545929,7 @@
           "version": "0.1.0"
         }
       ],
-      "endpoint_count": 110,
+      "endpoint_count": 112,
       "fragment": "contracts/openapi/fragments/FS-00.openapi.json",
       "id": "FS-00",
       "name": "Platform Core (tenancy, identity, audit, events, jobs, boundaries)",

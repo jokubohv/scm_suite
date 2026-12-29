@@ -9,7 +9,7 @@
 > It keeps the proven spines — tenant-first keys, append-only ledger, derived balances, numbered inventory,
 > snapshot counts, cost sub-ledger, ownership as a dimension — and makes their rules explicit.
 > It was originally reconciled to the runtime API at `8058075` and the 32-revision Alembic head
-> `0032_currency_global_writes`; **current as-built is head `0044_reporting_completeness` (44 revisions)** — see
+> `0032_currency_global_writes`; **current as-built is head `0045_defaults_approval_rounds` (45 revisions)** — see
 > [STATUS.md](STATUS.md), [README.md](README.md) and [phase4/PHASE4-STATUS.md](phase4/PHASE4-STATUS.md) for the
 > current counts and closure state. Where the product still needs a decision, the decision is in
 > [`GAP-REMEDIATION-PLAN.md`](GAP-REMEDIATION-PLAN.md), not hidden in a table.

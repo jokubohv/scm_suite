@@ -139,8 +139,13 @@ IdempotencyDep = Annotated[str | None, Depends(idempotency_key)]
 def _version(if_match: str | None) -> int | None:
     if not if_match:
         return None
+    from app.core.etag import strip_etag_encoding_suffix
+
+    raw = if_match.strip()
+    if raw[:2].upper() == "W/":
+        raw = raw[2:].strip()
     try:
-        return int(if_match.strip().strip('"'))
+        return int(strip_etag_encoding_suffix(raw.strip('"')))
     except ValueError as exc:
         raise item_error("If-Match must be an integer version", code="VALIDATION_FAILED", http_status=422) from exc
 

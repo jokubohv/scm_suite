@@ -160,6 +160,9 @@ def parse_version(if_match: str | None) -> int | None:
     if raw.startswith("W/"):
         raw = raw[2:].strip()
     raw = raw.strip('"')
+    from app.core.etag import strip_etag_encoding_suffix
+
+    raw = strip_etag_encoding_suffix(raw)
     try:
         version = int(raw)
     except ValueError as exc:
@@ -384,6 +387,8 @@ class PlatformExtrasRepository:
         source: str = "API",
     ) -> UUID:
         event_id = uuid4()
+        from app.core.context import audit_correlation
+
         await self.session.execute(
             insert(p.audit_event).values(
                 id=event_id,
@@ -396,6 +401,7 @@ class PlatformExtrasRepository:
                 resource_id=str(resource_id) if resource_id is not None else None,
                 diff=dict(diff or {}),
                 source=source,
+                **audit_correlation(),
                 occurred_at=_now(),
             )
         )

@@ -221,6 +221,48 @@ async def test_generic_tool_blocks_auth_and_admin_paths() -> None:
         assert "TOOL_ARGUMENT_ERROR" in result["content"][0]["text"]
 
 
+async def test_mcp_argument_type_and_invalid_envelope_error_shape() -> None:
+    """BUG-044/045: [] arguments are rejected and invalid envelopes keep a plain error message."""
+    app = _app()
+    async with await _client(app) as client:
+        empty_arguments = await client.post(
+            "/api/v1/mcp",
+            json={"jsonrpc": "2.0", "id": 7, "method": "tools/call",
+                  "params": {"name": "items_list", "arguments": []}},
+        )
+        assert empty_arguments.status_code == 200
+        body = empty_arguments.json()
+        assert "result" not in body
+        assert body["error"]["code"] == -32602
+        assert body["error"]["message"] == "tools/call requires name and object arguments"
+
+        non_empty_list = await client.post(
+            "/api/v1/mcp",
+            json={"jsonrpc": "2.0", "id": 8, "method": "tools/call",
+                  "params": {"name": "items_list", "arguments": ["x"]}},
+        )
+        assert non_empty_list.status_code == 200
+        assert non_empty_list.json()["error"]["code"] == -32602
+
+        invalid = await client.post(
+            "/api/v1/mcp", json={"jsonrpc": "1.0", "id": "env-1", "method": "ping"}
+        )
+        assert invalid.status_code == 400
+        invalid_body = invalid.json()
+        assert invalid_body["jsonrpc"] == "2.0"
+        assert invalid_body["id"] == "env-1"
+        assert invalid_body["error"]["code"] == -32600
+        assert invalid_body["error"]["message"] == "Invalid JSON-RPC request"
+        assert "{" not in invalid_body["error"]["message"]
+
+        not_object = await client.post(
+            "/api/v1/mcp", json={"jsonrpc": "2.0", "id": "env-2", "method": "ping", "params": []}
+        )
+        # Non-object params are rejected at the request-model boundary with a 422 validation error.
+        assert not_object.status_code == 422
+        assert not_object.json()["code"] == "VALIDATION_ERROR"
+
+
 async def test_mcp_rejects_jwt_bearer() -> None:
     app = create_app()  # no dependency override
     async with await _client(app) as client:

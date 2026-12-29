@@ -62,6 +62,8 @@ class NumberedRepository:
         resource_id: UUID | str | None,
         diff: Mapping[str, Any] | None = None,
     ) -> None:
+        from app.core.context import audit_correlation
+
         table = platform_models.metadata.tables["platform.audit_event"]
         await self.session.execute(
             table.insert().values(
@@ -75,6 +77,7 @@ class NumberedRepository:
                 resource_id=str(resource_id) if resource_id is not None else None,
                 diff=dict(diff or {}),
                 source="API",
+                **audit_correlation(),
                 occurred_at=utc_now(),
             )
         )

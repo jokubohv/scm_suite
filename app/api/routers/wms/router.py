@@ -155,7 +155,7 @@ def _route(method: str, path: str, scope: str) -> None:
 
 IdempotencyHeader = Annotated[str | None, Header(alias="Idempotency-Key")]
 IfMatch = Annotated[str | None, Header(alias="If-Match")]
-_IF_MATCH_RE = re.compile(r'^(?:W/)?(?:"([1-9][0-9]*)"|([1-9][0-9]*))$')
+_IF_MATCH_RE = re.compile(r'^(?:W/)?(?:"([1-9][0-9]*)(?:-(?:gzip|zstd|br|deflate))?"|([1-9][0-9]*)(?:-(?:gzip|zstd|br|deflate))?)$')
 
 
 def _parse_if_match(value: str | None) -> int | None:

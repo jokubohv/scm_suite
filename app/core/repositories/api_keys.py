@@ -18,6 +18,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import insert, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.context import audit_correlation
 from app.core.models import platform as p
 from app.core.security.errors import UnknownScope
 from app.core.security.scopes import ScopeRegistry, SodContext
@@ -135,6 +136,7 @@ class ApiKeyRepository:
                 resource_id=str(key_id) if key_id is not None else None,
                 diff=dict(diff or {}),
                 source="API",
+                **audit_correlation(),
                 occurred_at=self._clock(),
             )
         )

@@ -51,6 +51,22 @@ async def _create_manual_count(client: Any, *, item_ids: list[str] | None = None
     return response.json()
 
 
+async def test_list_counts_malformed_cursor_is_422_and_limit_zero_clamped(client: Any) -> None:
+    """BUG-036: malformed count cursor is 422 VALIDATION_FAILED (not a 500); limit=0 clamps."""
+    # base64url of "not-json" -> JSON decode failure inside decode_offset_cursor.
+    bad = await client.get("/api/v1/inventory-counts", params={"cursor": "bm90LWpzb24="})
+    assert bad.status_code == 422, bad.text
+    assert bad.json()["code"] == "VALIDATION_FAILED"
+    assert bad.headers["content-type"].startswith("application/problem+json")
+
+    negative = await client.get("/api/v1/inventory-counts", params={"cursor": "eyJvZmZzZXQiOiAtMX0="})
+    assert negative.status_code == 422, negative.text
+    assert negative.json()["code"] == "VALIDATION_FAILED"
+
+    clamped = await client.get("/api/v1/inventory-counts", params={"limit": 0})
+    assert clamped.status_code == 200, clamped.text
+
+
 async def _start_count(client: Any, count_id: str) -> dict[str, Any]:
     response = await client.post(f"/api/v1/inventory-counts/{count_id}/start", headers=idem())
     assert response.status_code == 200, response.text

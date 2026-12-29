@@ -46,7 +46,8 @@ DOCUMENTED_ROLE_SIZES: dict[str, int] = {
     "admin": 241,
     "planner": 50,
     "buyer": 71,
-    "warehouse_operator": 81,
+    # BUG-021/m8: dead traceability.numbered.manage removed from the template (80 scopes).
+    "warehouse_operator": 80,
     "cost_accountant": 57,
     "quality_inspector": 47,
     "readonly": 44,

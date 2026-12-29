@@ -506,11 +506,21 @@ class UomCreate(APIModel):
     rounding_precision: int | None = None
 
 
+class UomTypeUnitCreate(APIModel):
+    """Nested UoM definition inside ``POST /uom-types`` (BUG-037: no parent ``uom_type_id``)."""
+
+    code: str
+    name: str | None = None
+    conversion_factor: Decimal | None = None
+    is_base: bool | None = None
+    rounding_precision: int | None = None
+
+
 class UomTypeCreate(APIModel):
     code: str
     name: str | None = None
-    base_uom: UomCreate | None = None
-    units: list[UomCreate] = Field(default_factory=list)
+    base_uom: UomTypeUnitCreate | None = None
+    units: list[UomTypeUnitCreate] = Field(default_factory=list)
 
 
 class UomTypeUpdate(APIModel):
@@ -602,7 +612,9 @@ class MatrixChildLinkRequest(APIModel):
 class ItemKitMemberCreate(APIModel):
     member_item_id: UUID
     qty: Decimal | None = None
-    uom_id: UUID | None = None
+    # BUG-042: kit_group_member.uom_id is NOT NULL; require it in the contract so an omitted
+    # value is an explicit validation error rather than a mis-mapped DB constraint failure.
+    uom_id: UUID
     is_optional: bool | None = None
     sort_order: int | None = None
 

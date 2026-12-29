@@ -356,6 +356,10 @@ _ACTION_BODY_OPTIONAL_TAILS = frozenset({
     "logout", "select-tenant", "test", "evaluate", "generate", "recalculate", "reset", "confirm",
     "arrive", "depart", "receive", "dispatch", "deliver", "load", "unload", "pack", "ship", "pick",
     "putaway", "manifest", "collect", "move", "recount", "count", "transfer",
+    # BUG-033: documented optional/{} action bodies (OpenAPI body optional or default {}):
+    # shipment ready, device-session heartbeat/end, special-order fulfil. ``reset-counter`` stays
+    # *required* (its OpenAPI body marks qty required), so it is intentionally not listed here.
+    "ready", "heartbeat", "end", "fulfil",
 })
 
 

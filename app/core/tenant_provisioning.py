@@ -7,12 +7,19 @@ keep in sync when a migration adds a new seeded object (unit test asserts regist
 
 Configurable defaults: ``INVENTORY_COUNT_APPROVAL_DEFINITION`` and
 ``INVENTORY_WORKSHEET_APPROVAL_DEFINITION`` are the enabled single-step definitions inserted by
-provisioning (FS-07 count approvals and FS-04 worksheet approvals).  Override them per tenant by
-editing the definition row (``platform.approval_definition``) or pass explicit ``name/steps`` to
+provisioning (FS-07 count approvals and FS-04 worksheet approvals); ``QUALITY_HOLD`` and
+``WARRANTY_CLAIM_OVERRIDE`` definitions are provisioned for FS-12 hold approvals (BUG-024) and
+FS-14 claim overrides (BUG-026). Override them per tenant by editing the definition row
+(``platform.approval_definition``) or pass explicit ``name/steps`` to
 :func:`provision_tenant_defaults` (count definition); provisioning never overwrites an existing
-definition.  Existing tenants get the worksheet definition via the backfill CLI
+definition. Existing tenants get the defaults via migration ``0045`` / the backfill CLI
 (``python -m app.seed.backfill`` / :func:`backfill_tenant_defaults`) or by creating an enabled
-``INVENTORY_WORKSHEET`` definition through the platform approval-definition admin API.
+definition through the platform approval-definition admin API.
+
+Provisioning also clones the SYSTEM-seeded ``platform.job_definition`` catalogue into every tenant
+(BUG-003; the tenant admin job API is tenant-scoped) and normalises stored setting values to native
+JSON per ``value_type`` (legacy string-encoded booleans are still tolerated by the typed reader in
+``app.core.tenant_settings``).
 """
 
 from __future__ import annotations
@@ -25,6 +32,7 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.models import platform as p
+from app.core.tenant_settings import normalise_stored_setting
 
 SYSTEM_TENANT_ID = uuid.UUID("00000000-0000-0000-0000-000000000000")
 
@@ -57,6 +65,43 @@ INVENTORY_WORKSHEET_APPROVAL_DEFINITION: dict[str, Any] = {
             # Only the admin role template holds ``inventory.worksheet.approve`` (and the
             # worksheet.post scope pair is a break-glass admin exception in the catalogue), so
             # the default definition must authorize ``admin`` to be usable by a real token/role.
+            "roles": ["admin"],
+            "required_approvals": 1,
+        }
+    ],
+    "is_enabled": True,
+    "priority": 100,
+}
+
+#: Enabled single-step default approval definition for quality holds (FS-12 DM-QA-01 / C-11).
+#: The step names ``admin`` because only the admin role template holds ``platform.approval.act``
+#: (the route guard for ``POST /api/v1/approvals/{id}/actions``) together with
+#: ``quality.disposition``; requester != approver SoD is enforced by the approval service.
+QUALITY_HOLD_APPROVAL_DEFINITION: dict[str, Any] = {
+    "name": "Default quality hold approval",
+    "condition": {},
+    "steps": [
+        {
+            "step": 1,
+            "name": "Quality hold approval",
+            "mode": "SEQUENTIAL",
+            "roles": ["admin"],
+            "required_approvals": 1,
+        }
+    ],
+    "is_enabled": True,
+    "priority": 100,
+}
+
+#: Enabled single-step default approval definition for warranty claim overrides (FS-14 DM-EXT-02).
+WARRANTY_CLAIM_OVERRIDE_APPROVAL_DEFINITION: dict[str, Any] = {
+    "name": "Default warranty claim override approval",
+    "condition": {},
+    "steps": [
+        {
+            "step": 1,
+            "name": "Warranty claim override approval",
+            "mode": "SEQUENTIAL",
             "roles": ["admin"],
             "required_approvals": 1,
         }
@@ -176,6 +221,7 @@ TENANT_SETTING_DEFAULTS: tuple[tuple[str, str, object, str], ...] = (
     ('inventory', 'wms.abandon_hours', '24', 'number'),
     ('inventory', 'wms.ship_manifest_timeout_minutes', '60', 'number'),
     ('inventory', 'wms.device_session_retention_days', '30', 'number'),
+    ('pricing', 'allow_base_currency_fallback', False, 'BOOL'),
     ('inventory', 'quality.hold_status_code', 'HOLD', 'text'),
     ('inventory', 'quality.default_queue_code', 'DEFAULT', 'text'),
     ('inventory', 'quality.auto_coa', False, 'boolean'),
@@ -311,7 +357,8 @@ async def _insert_setting(session: AsyncSession, tenant_id: uuid.UUID, namespace
     await session.execute(
         p.tenant_settings.insert().values(
             id=uuid.uuid4(), tenant_id=tenant_id, namespace=namespace, key=key,
-            value=value, value_type=_normalise_value_type(value_type), is_default=True,
+            value=normalise_stored_setting(value, value_type),
+            value_type=_normalise_value_type(value_type), is_default=True,
         )
     )
     return True
@@ -412,6 +459,73 @@ async def _insert_worksheet_approval(
     )
 
 
+async def _insert_quality_hold_approval(session: AsyncSession, tenant_id: uuid.UUID) -> bool:
+    return await _insert_approval_definition(
+        session,
+        tenant_id,
+        document_type="QUALITY_HOLD",
+        definition=QUALITY_HOLD_APPROVAL_DEFINITION,
+    )
+
+
+async def _insert_warranty_claim_override_approval(session: AsyncSession, tenant_id: uuid.UUID) -> bool:
+    return await _insert_approval_definition(
+        session,
+        tenant_id,
+        document_type="WARRANTY_CLAIM_OVERRIDE",
+        definition=WARRANTY_CLAIM_OVERRIDE_APPROVAL_DEFINITION,
+    )
+
+
+async def _clone_job_definitions(session: AsyncSession, tenant_id: uuid.UUID) -> int:
+    """Clone the SYSTEM-seeded ``platform.job_definition`` catalogue into a tenant (BUG-003).
+
+    Migrations seed the job catalogue only under ``SYSTEM_TENANT_ID`` while the tenant admin ops
+    API lists/enqueues definitions scoped to the caller's tenant. Cloning preserves name/queue/
+    handler/cron/timeout/attempt/singleton/payload schema/enabled flags exactly; existing tenant
+    rows (including operator customisations) are never overwritten. Idempotent.
+    """
+    system_rows = (
+        await session.execute(
+            select(p.job_definition).where(p.job_definition.c.tenant_id == SYSTEM_TENANT_ID)
+        )
+    ).mappings().all()
+    if not system_rows:
+        return 0
+    existing_names = set(
+        (
+            await session.execute(
+                select(p.job_definition.c.name).where(p.job_definition.c.tenant_id == tenant_id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    inserted = 0
+    for row in system_rows:
+        name = str(row["name"])
+        if name in existing_names:
+            continue
+        await session.execute(
+            p.job_definition.insert().values(
+                id=uuid.uuid4(),
+                tenant_id=tenant_id,
+                name=name,
+                queue=row["queue"],
+                handler=row["handler"],
+                cron_expr=row["cron_expr"],
+                timeout_seconds=int(row["timeout_seconds"]),
+                max_attempts=int(row["max_attempts"]),
+                singleton=bool(row["singleton"]),
+                payload_schema=row["payload_schema"],
+                is_enabled=bool(row["is_enabled"]),
+            )
+        )
+        existing_names.add(name)
+        inserted += 1
+    return inserted
+
+
 async def provision_tenant_defaults(
     session: AsyncSession,
     tenant_id: uuid.UUID | str,
@@ -421,6 +535,9 @@ async def provision_tenant_defaults(
     include_flags: bool = True,
     include_count_approval: bool = True,
     include_worksheet_approval: bool = True,
+    include_hold_approval: bool = True,
+    include_claim_override_approval: bool = True,
+    include_job_definitions: bool = True,
     approval_name: str | None = None,
     approval_steps: Sequence[Mapping[str, Any]] | None = None,
     approval_condition: Mapping[str, Any] | None = None,
@@ -432,10 +549,10 @@ async def provision_tenant_defaults(
     """
     tenant_uuid = tenant_id if isinstance(tenant_id, uuid.UUID) else uuid.UUID(str(tenant_id))
     if tenant_uuid == SYSTEM_TENANT_ID:
-        return {"sequences": 0, "settings": 0, "flags": 0, "approval_definitions": 0}
+        return {"sequences": 0, "settings": 0, "flags": 0, "approval_definitions": 0, "job_definitions": 0}
     # Serialise concurrent provisioning attempts for the same tenant.
     await session.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"), {"key": f"tenant-provision:{tenant_uuid}"})
-    counts = {"sequences": 0, "settings": 0, "flags": 0, "approval_definitions": 0}
+    counts = {"sequences": 0, "settings": 0, "flags": 0, "approval_definitions": 0, "job_definitions": 0}
     if include_sequences:
         for doc_type, prefix, padding in TENANT_SEQUENCE_DEFAULTS:
             counts["sequences"] += int(await _insert_sequence(session, tenant_uuid, doc_type, prefix, padding))
@@ -455,6 +572,16 @@ async def provision_tenant_defaults(
         counts["approval_definitions"] += int(
             await _insert_worksheet_approval(session, tenant_uuid)
         )
+    if include_hold_approval:
+        counts["approval_definitions"] += int(
+            await _insert_quality_hold_approval(session, tenant_uuid)
+        )
+    if include_claim_override_approval:
+        counts["approval_definitions"] += int(
+            await _insert_warranty_claim_override_approval(session, tenant_uuid)
+        )
+    if include_job_definitions:
+        counts["job_definitions"] += int(await _clone_job_definitions(session, tenant_uuid))
     return counts
 
 
@@ -474,21 +601,26 @@ async def provision_all_tenants(session: AsyncSession) -> dict[str, dict[str, in
 
 def expected_default_counts() -> dict[str, int]:
     """Canonical full-clone counts used by provisioning tests/reporting."""
+    from app.core.jobs.seeded import SEEDED_JOB_NAMES
+
     return {
         "sequences": len(TENANT_SEQUENCE_DEFAULTS),
         "settings": len(TENANT_SETTING_DEFAULTS),
         "flags": len(TENANT_FLAG_DEFAULTS),
-        "approval_definitions": 2,
+        "approval_definitions": 4,
+        "job_definitions": len(SEEDED_JOB_NAMES),
     }
 
 
 __all__ = [
+    "QUALITY_HOLD_APPROVAL_DEFINITION",
     "INVENTORY_COUNT_APPROVAL_DEFINITION",
     "INVENTORY_WORKSHEET_APPROVAL_DEFINITION",
     "SYSTEM_TENANT_ID",
     "TENANT_FLAG_DEFAULTS",
     "TENANT_SEQUENCE_DEFAULTS",
     "TENANT_SETTING_DEFAULTS",
+    "WARRANTY_CLAIM_OVERRIDE_APPROVAL_DEFINITION",
     "backfill_tenant_defaults",
     "expected_default_counts",
     "provision_all_tenants",

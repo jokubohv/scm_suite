@@ -49,7 +49,7 @@ async def test_cli_auto_selects_sqlalchemy_and_loads_twice(
     counts = {dataset["name"]: dataset for dataset in second["datasets"]}
     assert counts["permissions"]["total"] == 255
     assert counts["role_templates"]["total"] == 7
-    assert counts["role_permissions"]["total"] == 591
+    assert counts["role_permissions"]["total"] == 590
     assert counts["feature_flags"]["total"] == 17
     assert counts["number_sequences"]["total"] == 27
     assert counts["tenant_settings"]["total"] == 8

@@ -179719,7 +179719,7 @@
       },
       "post": {
         "description": "Create a provenance link; duplicate natural keys return the existing row (idempotent).",
-        "operationId": "create_document_link_api_v1_document_links_post",
+        "operationId": "fs00_post_api-v1-document-links",
         "parameters": [
           {
             "in": "header",
@@ -181459,7 +181459,7 @@
         "x-feature-set": "FS-00",
         "x-implemented": true,
         "x-required-scopes": [
-          "platform.documentlink.read"
+          "platform.admin"
         ],
         "x-route-class": "scoped",
         "x-skeleton": false,
@@ -183146,7 +183146,7 @@
         "x-feature-set": "FS-00",
         "x-implemented": true,
         "x-required-scopes": [
-          "platform.documentlink.read"
+          "platform.admin"
         ],
         "x-route-class": "scoped",
         "x-skeleton": false,

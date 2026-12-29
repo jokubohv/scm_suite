@@ -140,6 +140,16 @@ class PlanningService:
 
     async def create_rule(self, payload: Mapping[str, Any]) -> dict[str, Any]:
         await self._require_enabled()
+        code = str(payload.get("code") or "").strip().upper()
+        name = str(payload.get("name") or "").strip()
+        if not code or not name:
+            raise PlanningError("planning rule code and name are required", code="VALIDATION_FAILED")
+        if await self.repo.get_rule_by_code(code) is not None:
+            # BUG-036: duplicate rule code is a 409 conflict (no DB 500).
+            raise PlanningError(
+                "planning rule code already exists", code="DUPLICATE_DOCUMENT", status_code=409,
+                details={"field": "code", "code": code},
+            )
         engine_name = str(payload.get("engine", "MRP")).upper()
         if engine_name not in ("MRP", "DRP_BOD"):
             raise PlanningError("engine must be MRP or DRP_BOD", code="VALIDATION_FAILED")
@@ -153,8 +163,8 @@ class PlanningService:
             raise PlanningError("FIXED_QTY requires fixed_order_qty", code="VALIDATION_FAILED")
         rule = await self.repo.create_rule(
             {
-                "code": str(payload["code"]).strip().upper(),
-                "name": str(payload["name"]).strip(),
+                "code": code,
+                "name": name,
                 "engine": engine_name,
                 "allowed_supply_types": allowed,
                 "lot_sizing": lot_sizing,
@@ -241,9 +251,35 @@ class PlanningService:
 
     async def ingest_demand_history(self, payload: Mapping[str, Any]) -> dict[str, Any]:
         await self._require_enabled()
+        rows = list(payload.get("rows") or [])
+        valid_sources = {"SALES_ISSUE", "FULFILLMENT", "ADJUSTMENT", "FORECAST", "EXTERNAL"}
+        valid_granularities = {"DAY", "WEEK", "MONTH"}
+        # BUG-036: per-item enums are validated up-front so an invalid source/granularity returns
+        # 422 VALIDATION_FAILED (no partial write) instead of a DB check violation surfacing as 500.
+        for index, row in enumerate(rows, start=1):
+            source = str(row.get("source") or "").strip().upper()
+            if source not in valid_sources:
+                raise PlanningError(
+                    "invalid demand history source",
+                    code="VALIDATION_FAILED",
+                    details={"row": index, "field": "source", "allowed": sorted(valid_sources)},
+                )
+            granularity = str(row.get("bucket_granularity", "DAY")).strip().upper()
+            if granularity not in valid_granularities:
+                raise PlanningError(
+                    "invalid demand history bucket_granularity",
+                    code="VALIDATION_FAILED",
+                    details={"row": index, "field": "bucket_granularity", "allowed": sorted(valid_granularities)},
+                )
+            if not row.get("item_id") or not row.get("location_id") or not row.get("bucket_date") or row.get("qty") is None:
+                raise PlanningError(
+                    "demand history row requires item_id, location_id, bucket_date and qty",
+                    code="VALIDATION_FAILED",
+                    details={"row": index},
+                )
         accepted: list[dict[str, Any]] = []
         rejected: list[dict[str, Any]] = []
-        for row in payload.get("rows") or []:
+        for row in rows:
             try:
                 if _dec(row["qty"]) < 0:
                     raise PlanningError("demand qty must be non-negative", code="VALIDATION_FAILED")
@@ -906,13 +942,18 @@ class PlanningService:
             skipped_manual = 0
             for state in states:
                 item_history = [Decimal(str(row["qty"])) for row in history if row["item_id"] == state["item_id"] and row["location_id"] == state["location_id"]]
+                # BUG-015 / AIM-FIX-06: per-item auto_calculate_planning overrides the tenant default.
+                item_auto = state.get("auto_calculate_planning")
+                auto_calculate = (
+                    bool(item_auto) if item_auto is not None else cfg.auto_calculate_planning
+                )
                 result = e.compute_aim(
                     demand_by_day=[],
                     lead_time_days=int(state.get("lead_time_days") or cfg.aim_default_lead_time_days),
                     safety_stock=_dec(state.get("safety_stock", 0)),
                     quantity_available=_dec(state.get("qty_on_hand", 0)),
                     policy=policy,
-                    auto_calculate_planning=cfg.auto_calculate_planning,
+                    auto_calculate_planning=auto_calculate,
                 )
                 result["avg_daily_demand"] = e.moving_average(item_history, cfg.aim_analysis_interval_days)
                 lead = result["lead_time_days_used"]
@@ -920,7 +961,7 @@ class PlanningService:
                 rop = e.q12(result["avg_daily_demand"] * result["seasonal_factor"] * Decimal(lead) + safety)
                 preferred = e.q12(result["avg_daily_demand"] * result["seasonal_factor"] * Decimal(lead + policy.order_interval_days) + safety)
                 qty_to_order = max(Decimal("0"), e.q12(preferred - _dec(state.get("qty_on_hand", 0))))
-                action = "APPLY" if cfg.auto_calculate_planning else "SKIP_MANUAL"
+                action = "APPLY" if auto_calculate else "SKIP_MANUAL"
                 if action == "APPLY":
                     applied_count += 1
                 else:
@@ -997,7 +1038,8 @@ class PlanningService:
 
     async def reorder_reminders(self, **filters: Any) -> dict[str, Any]:
         order_items = await self.order_items(**filters)
-        return {"items": [item for item in order_items["items"] if item["status"] == "BELOW_REORDER_POINT"], "count": 0}
+        items = [item for item in order_items["items"] if item["status"] == "BELOW_REORDER_POINT"]
+        return {"items": items, "count": len(items)}
 
     # ------------------------------------------------------------------ ATP -----------------
     async def atp_query(self, *, item_id: str, location_id: str, qty: Decimal | None = None, required_by: date | None = None, method: str | None = None, settings: PlanningSettings | None = None) -> dict[str, Any]:
@@ -1220,6 +1262,7 @@ class PlanningService:
 def _to_projection_row(row: Mapping[str, Any]) -> dict[str, Any]:
     return {
         "bucket_date": _date(row["bucket_date"]) if isinstance(row["bucket_date"], str) else row["bucket_date"],
+        "begin_qty": _dec(row.get("begin_qty", 0)),
         "supply_qty": _dec(row.get("supply_qty", 0)), "demand_qty": _dec(row.get("demand_qty", 0)),
         "projected_available": _dec(row.get("projected_available", 0)),
         "shortage_qty": _dec(row.get("shortage_qty", 0)),

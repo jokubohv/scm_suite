@@ -14,7 +14,7 @@ import uuid
 from collections.abc import Mapping
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import approvals as fs00
@@ -52,14 +52,24 @@ async def find_linked_request(
     session: AsyncSession, tenant_id: uuid.UUID | str, worksheet_id: uuid.UUID | str
 ) -> str | None:
     table = p.metadata.tables["platform.document_link"]
+    requests = p.metadata.tables["platform.approval_request"]
     result = await session.execute(
-        select(table.c.to_id).where(
+        select(table.c.to_id)
+        .select_from(
+            table.join(
+                requests,
+                and_(requests.c.tenant_id == table.c.tenant_id, requests.c.id == table.c.to_id),
+            )
+        )
+        .where(
             table.c.tenant_id == _tenant_uuid(tenant_id),
             table.c.link_type == LINK_TYPE,
             table.c.from_type == DOCUMENT_TYPE,
             table.c.from_id == _id_uuid(worksheet_id),
             table.c.to_type == "APPROVAL_REQUEST",
         )
+        .order_by(requests.c.requested_at.desc(), table.c.created_at.desc(), table.c.id.desc())
+        .limit(1)
     )
     value = result.scalar_one_or_none()
     return str(value) if value is not None else None

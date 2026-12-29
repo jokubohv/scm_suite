@@ -212,6 +212,8 @@ class LedgerCostingAdapter:
         qty_class: str | None = None,
         fiscal_period_id: uuid.UUID | str | None = None,
         period_shifted: bool = False,
+        reversal_of_transaction_id: uuid.UUID | str | None = None,
+        reversal_of_line_id: uuid.UUID | str | None = None,
     ) -> dict[str, Any]:
         from app.modules.costing.engine import ValueMovement, assert_group_worksheet_allowed, q12
 
@@ -236,6 +238,18 @@ class LedgerCostingAdapter:
         )
         settings = await self.settings()
         self.port.assert_postable(ctx, state, settings, as_of=transaction_date)
+        # BUG-009: STANDARD-cost objects value every movement from the active standard-cost window
+        # as of the transaction date; the ledger adapter must resolve it (the engine never reads
+        # costing tables itself). F1 edge: a T-02 REVERSAL must instead use the *current* ACTIVE
+        # standard (the carrying value after any T-24 revaluation), because the original receipt
+        # date may lie inside a now-SUPERSEDED standard window.
+        standard_unit_cost: Decimal | None = None
+        is_standard = str(ctx.costing_method).upper() == "STANDARD"
+        if is_standard:
+            if raw_type == "REVERSAL":
+                standard_unit_cost = await self._current_active_standard_cost(item_id)
+            if standard_unit_cost is None:
+                standard_unit_cost = await self._active_standard_cost(item_id, transaction_date)
 
         # Paired transfer legs: value the inbound leg at the outbound leg's cost (value conservation).
         transfer_key = (
@@ -243,6 +257,56 @@ class LedgerCostingAdapter:
         )
         exact_inbound_value: Decimal | None = None
         exact_inbound_estimated = False
+        exact_outbound_value: Decimal | None = None
+        actual_unit_cost: Decimal | None = None
+        variance_override: Decimal | None = None
+        reversal_layer_ids: tuple[str, ...] = ()
+        if is_standard and raw_type == "RECEIPT" and mapped_type == "IN" and qty > 0 and unit_cost is not None:
+            # BUG-009/F2: pass the actual receipt cost so the engine records PURCHASE_PRICE PPV
+            # (actual - active standard) x qty while inventory is valued at standard.
+            actual_unit_cost = q12(unit_cost)
+        if raw_type == "REVERSAL" and qty < 0 and (reversal_of_line_id or reversal_of_transaction_id):
+            # BUG-007 / T-02 value_reverse: replay the original receipt cost. The original line's
+            # cost ledger entries identify the exact inbound value and any layers to restore.
+            original_entries = await self._original_cost_entries(
+                reversal_of_transaction_id=reversal_of_transaction_id,
+                reversal_of_line_id=reversal_of_line_id,
+                item_id=item_id,
+                location_id=location_id,
+                lot_id=lot_id,
+                serial_id=serial_id,
+            )
+            if original_entries:
+                inbound_value = sum(
+                    (q12(entry["value_delta"]) for entry in original_entries if str(entry["movement_type"]) == "IN"),
+                    Decimal("0"),
+                )
+                original_ppv = sum(
+                    (
+                        q12(entry["value_delta"])
+                        for entry in original_entries
+                        if str(entry["movement_type"]) == "VARIANCE"
+                    ),
+                    Decimal("0"),
+                )
+                if is_standard:
+                    # F1: a STANDARD reversal is valued by the engine at the current standard
+                    # (including any T-24 revaluation), so only the PPV variance is replayed here.
+                    if original_ppv != 0:
+                        variance_override = q12(-original_ppv)
+                else:
+                    if inbound_value > 0:
+                        exact_outbound_value = q12(inbound_value)
+                    elif value_delta is not None:
+                        exact_outbound_value = q12(abs(value_delta))
+                layer_ids: list[str] = []
+                for entry in original_entries:
+                    layer_id = entry.get("layer_id")
+                    if layer_id is not None and str(layer_id) not in layer_ids:
+                        layer_ids.append(str(layer_id))
+                reversal_layer_ids = tuple(layer_ids)
+            elif value_delta is not None and not is_standard:
+                exact_outbound_value = q12(abs(value_delta))
         if mapped_type == "TRANSFER":
             if qty > 0 and unit_cost is None:
                 paired = self._transfer_units.pop(transfer_key, None)
@@ -274,8 +338,13 @@ class LedgerCostingAdapter:
                 transaction_date=transaction_date, location_id=str(location_id),
                 lot_id=str(lot_id) if lot_id else None, serial_id=str(serial_id) if serial_id else None,
                 source_line_id=str(line_id), unit_cost=unit_cost, value_delta=value_delta,
+                standard_unit_cost=standard_unit_cost,
+                actual_unit_cost=actual_unit_cost,
                 exact_inbound_value=exact_inbound_value,
                 exact_inbound_estimated=exact_inbound_estimated,
+                exact_outbound_value=exact_outbound_value,
+                reversal_layer_ids=reversal_layer_ids,
+                variance_override=variance_override,
                 worksheet_average_layers=(
                     raw_type == "WORKSHEET" and ctx.costing_method in {"FIFO", "LIFO"}
                 ),
@@ -287,6 +356,10 @@ class LedgerCostingAdapter:
             inventory_transaction_line_id=str(line_id), result=result, effective_date=transaction_date,
             fiscal_period_id=str(fiscal_period_id) if fiscal_period_id else None,
             period_shifted=bool(period_shifted),
+            reversal_of_transaction_id=(
+                str(reversal_of_transaction_id) if reversal_of_transaction_id is not None else None
+            ),
+            reversal_of_line_id=str(reversal_of_line_id) if reversal_of_line_id is not None else None,
         )
         if mapped_type == "TRANSFER" and qty < 0 and result.unit_cost > 0:
             self._transfer_units[transfer_key] = (
@@ -295,6 +368,131 @@ class LedgerCostingAdapter:
                 bool(result.estimated),
             )
         return {"unit_cost": result.unit_cost, "value_delta": result.value_delta, "persisted": persisted, "estimated": result.estimated}
+
+    async def _current_active_standard_cost(self, item_id: uuid.UUID) -> Decimal | None:
+        """Sum the latest ACTIVE cost version's standard costs, ignoring as-of windows.
+
+        Used for STANDARD-cost REVERSALs: an item's carrying value after T-24 is
+        ``qty × current active standard`` regardless of which historical window the original
+        transaction date falls in. The latest ACTIVE version (by ``effective_from``) wins and
+        its cost categories are summed.
+        """
+        result = await self.session.execute(
+            text(
+                "SELECT sc.cost_version_id, sc.unit_cost, sc.effective_from, cv.status "
+                "FROM costing.standard_cost sc "
+                "JOIN costing.cost_version cv "
+                "  ON cv.tenant_id = sc.tenant_id AND cv.id = sc.cost_version_id "
+                "WHERE sc.tenant_id = :tenant AND sc.item_id = :item "
+                "  AND upper(cv.status) = 'ACTIVE' "
+                "ORDER BY sc.effective_from DESC, sc.created_at DESC"
+            ),
+            {"tenant": self.tenant_id, "item": item_id},
+        )
+        rows = [dict(row) for row in result.mappings().all()]
+        if not rows:
+            return None
+        version_id = rows[0]["cost_version_id"]
+        total = sum(
+            (Decimal(str(row["unit_cost"])) for row in rows if row["cost_version_id"] == version_id),
+            Decimal("0"),
+        )
+        return total
+
+    async def _active_standard_cost(self, item_id: uuid.UUID, as_of: date) -> Decimal | None:
+        """Sum the effective standard costs of the active (or latest effective) cost version."""
+        result = await self.session.execute(
+            text(
+                "SELECT sc.cost_version_id, sc.unit_cost, sc.effective_from, cv.status "
+                "FROM costing.standard_cost sc "
+                "JOIN costing.cost_version cv "
+                "  ON cv.tenant_id = sc.tenant_id AND cv.id = sc.cost_version_id "
+                "WHERE sc.tenant_id = :tenant AND sc.item_id = :item "
+                "  AND sc.effective_from <= :as_of "
+                "  AND (sc.effective_to IS NULL OR sc.effective_to >= :as_of) "
+                "ORDER BY sc.effective_from DESC, sc.created_at DESC"
+            ),
+            {"tenant": self.tenant_id, "item": item_id, "as_of": as_of},
+        )
+        rows = [dict(row) for row in result.mappings().all()]
+        if not rows:
+            # Backdated postings: activation stamps standard_cost.effective_from = activation day
+            # even when the version's effective_from is earlier, so fall back to the current ACTIVE
+            # version's standard rows when no window covers the transaction date.
+            fallback = await self.session.execute(
+                text(
+                    "SELECT sc.cost_version_id, sc.unit_cost, sc.effective_from, cv.status "
+                    "FROM costing.standard_cost sc "
+                    "JOIN costing.cost_version cv "
+                    "  ON cv.tenant_id = sc.tenant_id AND cv.id = sc.cost_version_id "
+                    "WHERE sc.tenant_id = :tenant AND sc.item_id = :item "
+                    "  AND upper(cv.status) = 'ACTIVE' "
+                    "ORDER BY sc.effective_from DESC, sc.created_at DESC"
+                ),
+                {"tenant": self.tenant_id, "item": item_id},
+            )
+            rows = [dict(row) for row in fallback.mappings().all()]
+        if not rows:
+            return None
+        active = [row for row in rows if str(row.get("status") or "").upper() == "ACTIVE"]
+        chosen_pool = active or rows
+        chosen = chosen_pool[0]
+        version_id = chosen["cost_version_id"]
+        total = sum(
+            (Decimal(str(row["unit_cost"])) for row in rows if row["cost_version_id"] == version_id),
+            Decimal("0"),
+        )
+        return total
+
+    async def _original_cost_entries(
+        self,
+        *,
+        reversal_of_transaction_id: uuid.UUID | str | None,
+        reversal_of_line_id: uuid.UUID | str | None,
+        item_id: uuid.UUID,
+        location_id: uuid.UUID,
+        lot_id: uuid.UUID | None,
+        serial_id: uuid.UUID | None,
+    ) -> list[dict[str, Any]]:
+        """Cost entries of the reversed line (T-02 ``value_reverse(original)`` replay)."""
+        if reversal_of_line_id is not None:
+            result = await self.session.execute(
+                text(
+                    "SELECT movement_type, qty_delta, unit_cost, value_delta, layer_id "
+                    "FROM costing.cost_ledger_entry "
+                    "WHERE tenant_id = :tenant AND inventory_transaction_line_id = :line "
+                    "ORDER BY entry_seq"
+                ),
+                {"tenant": self.tenant_id, "line": uuid.UUID(str(reversal_of_line_id))},
+            )
+            rows = [dict(row) for row in result.mappings().all()]
+            if rows:
+                return rows
+        # Fallback when only the original transaction id is known (e.g. generic PostingPort T-02):
+        # match the original line by item/location/lot/serial.
+        if reversal_of_transaction_id is None:
+            return []
+        result = await self.session.execute(
+            text(
+                "SELECT e.movement_type, e.qty_delta, e.unit_cost, e.value_delta, e.layer_id "
+                "FROM costing.cost_ledger_entry e "
+                "JOIN inventory_ledger.inventory_transaction_line l "
+                "  ON l.tenant_id = e.tenant_id AND l.id = e.inventory_transaction_line_id "
+                "WHERE e.tenant_id = :tenant AND l.inventory_transaction_id = :txn "
+                "  AND l.item_id = :item AND l.location_id = :location "
+                "  AND l.lot_id IS NOT DISTINCT FROM :lot AND l.serial_id IS NOT DISTINCT FROM :serial "
+                "ORDER BY e.entry_seq"
+            ),
+            {
+                "tenant": self.tenant_id,
+                "txn": uuid.UUID(str(reversal_of_transaction_id)),
+                "item": item_id,
+                "location": location_id,
+                "lot": lot_id,
+                "serial": serial_id,
+            },
+        )
+        return [dict(row) for row in result.mappings().all()]
 
     # ------------------------------------------------------------------ value documents -------
     async def record_value_document(

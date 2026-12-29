@@ -940,10 +940,20 @@ class PricingService:
             ),
             include_trace=bool(payload.get("include_trace", await self.repo.setting(tenant_id, "resolve.trace", True))),
         )
+        # BUG-028 / FS-02 §5.1 step 1: the document currency must exist (422 UNKNOWN_CURRENCY).
+        if not await self.repo.currency_exists(request.currency_code):
+            raise PricingServiceError(
+                "UNKNOWN_CURRENCY",
+                f"currency {request.currency_code!r} does not exist",
+                status_code=422,
+                details={"currency_code": request.currency_code},
+            )
         try:
             return await self.repo.resolve(tenant_id=tenant_id, request=request)
         except EngineError as exc:
-            raise PricingServiceError(exc.code, exc.message, status_code=422, details=exc.details) from exc
+            raise PricingServiceError(
+                exc.code, exc.message, status_code=getattr(exc, "status_code", 422), details=exc.details
+            ) from exc
 
     async def effective_price(self, *, tenant_id: str, payload: Mapping[str, Any]) -> dict[str, Any]:
         return await self.repo.effective_price(

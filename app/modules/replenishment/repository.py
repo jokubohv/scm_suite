@@ -78,9 +78,17 @@ class PlanningRepository:
         return _one(result.mappings().first())
 
     async def _insert(self, table: Any, values: Mapping[str, Any]) -> dict[str, Any]:
-        row_id = values.get("id") or uuid4()
-        await self.session.execute(insert(table).values({"id": row_id, "tenant_id": self.tenant_id, **dict(values)}))
+        # BUG-018: composite-key tables (e.g. distribution_category_member) have no ``id`` column;
+        # only inject/project an id when the table actually declares one.
+        payload: dict[str, Any] = {"tenant_id": self.tenant_id, **dict(values)}
+        has_id = "id" in table.c
+        if has_id:
+            row_id = payload.get("id") or uuid4()
+            payload["id"] = row_id
+        await self.session.execute(insert(table).values(payload))
         await self.session.flush()
+        if not has_id:
+            return dict(payload)
         row = await self._get(table, row_id)
         if row is None:  # pragma: no cover
             raise PlanningError("inserted row could not be read back")
@@ -192,6 +200,13 @@ class PlanningRepository:
         rule = await self._get(t.planning_rule, rule_id)
         if rule is not None:
             rule["scopes"] = await self.list_rule_scopes(rule_id)
+        return rule
+
+    async def get_rule_by_code(self, code: str) -> dict[str, Any] | None:
+        rows = await self._select(t.planning_rule, t.planning_rule.c.code == str(code).strip().upper())
+        rule = rows[0] if rows else None
+        if rule is not None:
+            rule["scopes"] = await self.list_rule_scopes(rule["id"])
         return rule
 
     async def create_rule(self, values: Mapping[str, Any], scopes: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
@@ -628,6 +643,7 @@ class PlanningRepository:
                     "item_id": item_id, "location_id": location_id, "qty_on_hand": Decimal("0"),
                     "qty_committed": Decimal("0"), "qty_on_order": Decimal("0"),
                     "safety_stock": Decimal("0"), "lead_time_days": 0, "uom_id": None,
+                    "auto_calculate_planning": None,
                 },
             )
             entry["qty_on_hand"] = q12(Decimal(str(entry["qty_on_hand"])) + Decimal(str(balance.get("qty_on_hand") or 0)))
@@ -636,6 +652,8 @@ class PlanningRepository:
             entry["safety_stock"] = q12(settings.get("safety_stock") or entry["safety_stock"])
             entry["lead_time_days"] = int(settings.get("lead_time_days") or entry["lead_time_days"])
             entry["uom_id"] = str(settings.get("stock_uom_id") or entry["uom_id"] or "") or None
+            if settings.get("auto_calculate_planning") is not None:
+                entry["auto_calculate_planning"] = bool(settings.get("auto_calculate_planning"))
         return list(states.values())
 
     async def open_purchase_supply(self, *, item_id: str, location_id: str) -> Decimal:

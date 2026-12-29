@@ -95,6 +95,9 @@ def _parse_if_match(if_match: str | None) -> int | None:
         if len(raw) < 2 or not (raw.startswith('"') and raw.endswith('"')):
             raise _precondition_invalid("If-Match must be a positive version or quoted ETag")
         raw = raw[1:-1]
+    from app.core.etag import strip_etag_encoding_suffix
+
+    raw = strip_etag_encoding_suffix(raw)
     if not re.fullmatch(r"[1-9][0-9]*", raw):
         raise _precondition_invalid("If-Match must be a positive version or quoted ETag")
     return int(raw)
@@ -290,10 +293,13 @@ async def list_counts(
     plan_id: str | None = None, count_date_from: date | None = None, count_date_to: date | None = None,
     limit: int = 100, cursor: str | None = None,
 ) -> dict[str, Any]:
-    return await _service(db, principal).list_counts(
-        status=status, count_type=count_type, plan_id=plan_id,
-        count_date_from=count_date_from, count_date_to=count_date_to, limit=_limit(limit), cursor=cursor,
-    )
+    try:
+        return await _service(db, principal).list_counts(
+            status=status, count_type=count_type, plan_id=plan_id,
+            count_date_from=count_date_from, count_date_to=count_date_to, limit=_limit(limit), cursor=cursor,
+        )
+    except Exception as exc:  # noqa: BLE001 - map malformed cursor to 422 VALIDATION_FAILED
+        _raise(exc)
 
 
 @router.post("/inventory-counts", status_code=201, response_model=CountCreateOut,

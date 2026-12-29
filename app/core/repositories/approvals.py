@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from typing import Any
+from uuid import UUID, uuid4
 
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.context import audit_correlation
 from app.core.models import platform as models
 
 
@@ -32,20 +34,57 @@ async def list_definitions(session: AsyncSession, tenant_id: str, document_type:
 
 
 async def create_definition(session: AsyncSession, tenant_id: str, payload: dict[str, Any], created_by: str) -> dict[str, Any]:
+    """Insert an approval definition (BUG-004).
+
+    ``platform.approval_definition`` has an application-generated UUID primary key, no
+    ``created_by``/``updated_by`` columns and a NOT NULL ``condition`` (default ``{}``). ``created_by``
+    is kept in the signature for callers but is not persisted (audit records the actor).
+    """
     table = models.metadata.tables["platform.approval_definition"]
     stmt = table.insert().values(
+        id=uuid4(),
         tenant_id=tenant_id,
         document_type=payload["document_type"],
         name=payload["name"],
-        condition=payload.get("condition"),
-        steps=payload.get("steps", []),
+        condition=dict(payload.get("condition") or {}),
+        steps=list(payload.get("steps") or []),
         priority=payload.get("priority", 100),
         is_enabled=payload.get("is_enabled", True),
-        created_by=created_by,
-        updated_by=created_by,
     ).returning(table)
     result = await session.execute(stmt)
-    return _row(result.one())
+    created = _row(result.one())
+    # RULE-PLAT-01 / m9: creating an approval definition is a configuration write and must leave an
+    # audit trail (resource_type ``approval_definition``), in the same transaction as the insert.
+    audit_table = models.metadata.tables["platform.audit_event"]
+    event_id = uuid4()
+    actor_id = None
+    if created_by:
+        try:
+            actor_id = created_by if isinstance(created_by, UUID) else UUID(str(created_by))
+        except (TypeError, ValueError):
+            actor_id = None
+    await session.execute(
+        audit_table.insert().values(
+            id=event_id,
+            tenant_id=tenant_id,
+            event_id=event_id,
+            actor_type="USER" if actor_id else "SYSTEM",
+            actor_id=actor_id,
+            action="approval_definition.created",
+            resource_type="approval_definition",
+            resource_id=str(created["id"]),
+            diff={
+                "document_type": created["document_type"],
+                "name": created["name"],
+                "priority": created["priority"],
+                "is_enabled": created["is_enabled"],
+                "step_count": len(created.get("steps") or []),
+            },
+            source="API",
+            **audit_correlation(),
+        )
+    )
+    return created
 
 
 async def list_requests(
