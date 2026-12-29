@@ -252,7 +252,10 @@ async def test_app_role_can_refresh_and_feed_revenue_into_profitability() -> Non
                         await session.execute(
                             text("REFRESH MATERIALIZED VIEW reporting.v_inventory_profitability_inputs")
                         )
-                assert "permission denied" in str(denied.value).lower()
+                # PG17: "permission denied for materialized view ..."; PG16: "must be owner of
+                # materialized view ..." (both deny the non-owner app login).
+                denied_text = str(denied.value).lower()
+                assert "permission denied" in denied_text or "must be owner of materialized view" in denied_text
                 # Both refresh modes of the job wrapper succeed through the SECURITY DEFINER function.
                 for concurrent in (False, True):
                     rows = await refresh_materialized_views(session, concurrent=concurrent)
