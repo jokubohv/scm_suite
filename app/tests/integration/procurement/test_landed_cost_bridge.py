@@ -99,6 +99,35 @@ async def test_receipt_landed_cost_charges_post_t27_value_only(client, world, db
     assert len(ledger) == 2
     assert sum((Decimal(str(row["qty_base"])) for row in ledger), Decimal("0")) == 0
     assert sum((Decimal(str(row["value_base"])) for row in ledger), Decimal("0")) == Decimal("25")
+    # P4-3b: the estimate bridge link is written through the shared helper/registry validation
+    # (ITEM_RECEIPT is a registered source code) and retains its original shape/amount.
+    estimate_link = (
+        await db_session.execute(
+            text(
+                "SELECT link_type, from_type, from_id, to_type, to_id, amount_base FROM platform.document_link "
+                "WHERE tenant_id = :t AND link_type = 'LANDED_COST_ESTIMATE' AND from_type = 'ITEM_RECEIPT'"
+            ),
+            {"t": world["tenant_id"]},
+        )
+    ).mappings().all()
+    assert len(estimate_link) == 1
+    assert str(estimate_link[0]["from_id"]) == receipt_id
+    assert estimate_link[0]["to_type"] == "COSTING_LANDED_COST"
+    assert str(estimate_link[0]["to_id"]) == str(rows[0]["id"])
+    assert Decimal(str(estimate_link[0]["amount_base"])) == Decimal("25")
+    # The T-27 value-only posting also carries LEDGER_SOURCE from the receipt.
+    t27_sources = (
+        await db_session.execute(
+            text(
+                "SELECT l.to_id, l.amount_base FROM platform.document_link l "
+                "JOIN inventory_ledger.inventory_transaction t ON t.tenant_id = l.tenant_id AND t.id = l.to_id "
+                "WHERE l.tenant_id = :t AND l.link_type = 'LEDGER_SOURCE' AND l.from_type = 'ITEM_RECEIPT' "
+                "AND l.from_id = :r AND t.transaction_type = 'T-27'"
+            ),
+            {"t": world["tenant_id"], "r": uuid.UUID(receipt_id)},
+        )
+    ).mappings().all()
+    assert len(t27_sources) == 1 and Decimal(str(t27_sources[0]["amount_base"])) == Decimal("25")
     on_hand = await db_session.execute(
         text("SELECT coalesce(sum(qty_on_hand),0) FROM inventory_ledger.inventory_balance WHERE tenant_id=:t AND item_id=:i"),
         {"t": world["tenant_id"], "i": world["item_id"]},
@@ -148,6 +177,44 @@ async def test_bill_landed_cost_line_posts_t26_value_only(client, world, db_sess
     assert len(ledger) == 2
     assert sum((Decimal(str(row["qty_base"])) for row in ledger), Decimal("0")) == 0
     assert sum((Decimal(str(row["value_base"])) for row in ledger), Decimal("0")) == Decimal("32")
+    # D-09/P4-3 provenance: the vendor bill is the registered source for BOTH its T-04 bill value
+    # and the bridged T-26 landed-cost value-only transaction (abs value 20 + 12 = 32, qty 0).
+    bill_links = (
+        await db_session.execute(
+            text(
+                "SELECT l.from_type, l.from_id, l.to_type, l.to_id, l.link_type, l.qty, l.amount_base, "
+                "t.transaction_type, t.total_value_base FROM platform.document_link l "
+                "JOIN inventory_ledger.inventory_transaction t "
+                "  ON t.tenant_id = l.tenant_id AND t.id = l.to_id "
+                "WHERE l.tenant_id = :t AND l.link_type = 'LEDGER_SOURCE' "
+                "  AND l.from_type = 'VENDOR_BILL' AND l.from_id = :b ORDER BY t.transaction_type"
+            ),
+            {"t": world["tenant_id"], "b": uuid.UUID(bill_id)},
+        )
+    ).mappings().all()
+    assert [row["transaction_type"] for row in bill_links] == ["T-04", "T-26"]
+    assert all(row["from_type"] == "VENDOR_BILL" and str(row["from_id"]) == bill_id for row in bill_links)
+    assert all(row["to_type"] == "INVENTORY_TRANSACTION" for row in bill_links)
+    assert all(Decimal(str(row["qty"])) == Decimal("0") for row in bill_links)
+    assert sum((Decimal(str(row["amount_base"])) for row in bill_links), Decimal("0")) == Decimal("32")
+    assert all(
+        Decimal(str(row["amount_base"])) == abs(Decimal(str(row["total_value_base"]))) for row in bill_links
+    )
+    # The T-26 actual landed-cost bridge link is also written through the shared helper.
+    actual_link = (
+        await db_session.execute(
+            text(
+                "SELECT link_type, from_type, from_id, to_type, to_id, amount_base FROM platform.document_link "
+                "WHERE tenant_id = :t AND link_type = 'LANDED_COST_ACTUAL' AND from_type = 'VENDOR_BILL'"
+            ),
+            {"t": world["tenant_id"]},
+        )
+    ).mappings().all()
+    assert len(actual_link) == 1
+    assert str(actual_link[0]["from_id"]) == bill_id
+    assert actual_link[0]["to_type"] == "COSTING_LANDED_COST"
+    assert str(actual_link[0]["to_id"]) == str(actual[0]["id"])
+    assert Decimal(str(actual_link[0]["amount_base"])) == Decimal("12")
     on_hand = await db_session.execute(
         text("SELECT coalesce(sum(qty_on_hand),0) FROM inventory_ledger.inventory_balance WHERE tenant_id=:t AND item_id=:i"),
         {"t": world["tenant_id"], "i": world["item_id"]},

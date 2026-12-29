@@ -1,0 +1,165 @@
+{
+  "external_generators": {
+    "python": "no full SDK generator installed offline (openapi-python-client/datamodel-code-generator absent); deterministic in-repo TypedDict/Protocol subset generator used",
+    "typescript": "openapi-typescript 7.13.0 (vendored offline under web/node_modules)"
+  },
+  "generated_at": "2026-12-29T00:41:41+00:00",
+  "network_used": false,
+  "ok": true,
+  "parity": {
+    "contract_only": [],
+    "contract_operations": 1282,
+    "contract_skeletons": [],
+    "ok": true,
+    "runtime_only": [],
+    "runtime_operations": 1282
+  },
+  "python_models": {
+    "files": [
+      "verification/evidence/RESIDUALS/sdk-smoke/python_models.py",
+      "verification/evidence/RESIDUALS/sdk-smoke/python_client.py",
+      "verification/evidence/RESIDUALS/sdk-smoke/python_consumer.py",
+      "verification/evidence/RESIDUALS/sdk-smoke/python_consumer_negative.py"
+    ],
+    "models": [
+      "BalanceOut",
+      "BalancePage",
+      "CostRevaluationOut",
+      "FreshnessOut",
+      "PlatformObject",
+      "Problem",
+      "StockLedgerPage",
+      "StockLedgerRow",
+      "TenantCreateIn"
+    ],
+    "mypy_negative": {
+      "expected_failure": true,
+      "output": "python_consumer_negative.py:7: error: Incompatible return value type (got \"str\", expected \"int\")  [return-value]",
+      "returncode": 1
+    },
+    "mypy_positive": {
+      "output": "",
+      "returncode": 0
+    },
+    "operations": [
+      {
+        "method": "balances_api_v1_inventory_balances_get",
+        "operation": "GET /api/v1/inventory/balances",
+        "returns": "\"BalancePage\""
+      },
+      {
+        "method": "stock_ledger_api_v1_reports_stock_ledger_get",
+        "operation": "GET /api/v1/reports/stock-ledger",
+        "returns": "\"StockLedgerPage\""
+      },
+      {
+        "method": "get_revaluation_api_v1_cost_revaluations__revaluation_id__get",
+        "operation": "GET /api/v1/cost-revaluations/{revaluation_id}",
+        "returns": "\"CostRevaluationOut\""
+      },
+      {
+        "method": "list_source_document_type_codes_api_v1_source_document_types_get",
+        "operation": "GET /api/v1/source-document-types",
+        "returns": "\"PlatformObject\""
+      },
+      {
+        "method": "create_tenant_api_v1_platform_tenants_post",
+        "operation": "POST /api/v1/platform/tenants",
+        "returns": "\"PlatformObject\""
+      }
+    ],
+    "required_keys": {
+      "actual": {
+        "BalancePage": [
+          "items"
+        ],
+        "Problem": [
+          "code",
+          "message",
+          "status"
+        ],
+        "TenantCreateIn": [
+          "code",
+          "name"
+        ]
+      },
+      "expected": {
+        "BalancePage": [
+          "items"
+        ],
+        "Problem": [
+          "code",
+          "message",
+          "status"
+        ],
+        "TenantCreateIn": [
+          "code",
+          "name"
+        ]
+      },
+      "ok": true,
+      "output": "{\"BalancePage\": [\"items\"], \"Problem\": [\"code\", \"message\", \"status\"], \"TenantCreateIn\": [\"code\", \"name\"]}"
+    },
+    "status": "pass"
+  },
+  "specs": {
+    "contract": "contracts/openapi/openapi.json",
+    "runtime": "deployment/runtime.openapi.json"
+  },
+  "tool": "tools/sdk_smoke.py",
+  "typescript": {
+    "runtime": {
+      "binaries": {
+        "available": true,
+        "node": "/Users/jokubo/.nvm/versions/node/v22.23.2/bin/node",
+        "openapi_typescript": "/Users/jokubo/Documents/hive/scm_suite/web/node_modules/openapi-typescript/bin/cli.js",
+        "tsc": "/Users/jokubo/Documents/hive/scm_suite/web/node_modules/.bin/tsc"
+      },
+      "files": [
+        "verification/evidence/RESIDUALS/sdk-smoke/runtime.consumer.ts",
+        "verification/evidence/RESIDUALS/sdk-smoke/runtime.negative.ts"
+      ],
+      "generation": {
+        "bytes": 7174133,
+        "dts_removed_after_typecheck": true,
+        "output": "\u2728 openapi-typescript 7.13.0\n\ud83d\ude80 /Users/jokubo/Documents/hive/scm_suite/deployment/runtime.openapi.json \u2192 /Users/jokubo/Documents/hive/scm_suite/verification/evidence/RESIDUALS/sdk-smoke/runtime.d.ts [2.7s]",
+        "returncode": 0,
+        "seconds": 3.15,
+        "sha256": "2aa234ef99e812c073ee6ae83ae82ff4881c8249d265907693f9a69be99e176d"
+      },
+      "spec": "deployment/runtime.openapi.json",
+      "status": "pass",
+      "typecheck": {
+        "negative": {
+          "expected_failure": true,
+          "output": "runtime.negative.ts(4,7): error TS2322: Type 'string' is not assignable to type 'number'.",
+          "returncode": 2
+        },
+        "positive": {
+          "output": "",
+          "returncode": 0,
+          "seconds": 0.98
+        }
+      }
+    },
+    "status": "pass"
+  },
+  "validation": {
+    "contract": {
+      "label": "contract",
+      "operation_ids": 1282,
+      "operations": 1282,
+      "paths": 995,
+      "problems": [],
+      "schemas": 1
+    },
+    "runtime": {
+      "label": "runtime",
+      "operation_ids": 1282,
+      "operations": 1282,
+      "paths": 995,
+      "problems": [],
+      "schemas": 931
+    }
+  }
+}

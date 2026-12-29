@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Header
@@ -11,6 +12,7 @@ from app.api.deps import DbDep, PrincipalDep, require_scope
 from app.api.routing import SCMAPIRoute
 from app.api.schemas import extensions as extensions_dto
 from app.api.schemas.common import PROBLEM_RESPONSES
+from app.modules.extensions.errors import PreconditionInvalid
 from app.modules.extensions.service import ExtensionService
 
 router = APIRouter(prefix="/api/v1", responses=PROBLEM_RESPONSES, tags=["extensions"], route_class=SCMAPIRoute)
@@ -62,6 +64,48 @@ ROUTE_SCOPES: dict[tuple[str, str], str] = {
     ("PATCH", "/api/v1/extensions/settings"): SETTINGS,
 }
 Idem = Annotated[str | None, Header(alias="Idempotency-Key")]
+IfMatch = Annotated[str | None, Header(alias="If-Match")]
+_IF_MATCH_RE = re.compile(r'^(?:W/)?(?:"([1-9][0-9]*)"|([1-9][0-9]*))$')
+
+
+def _parse_if_match(value: str | None) -> int | None:
+    """Parse an optional ``If-Match`` header (bare integer, ``"3"`` or ``W/"3"``)."""
+    if value is None:
+        return None
+    match = _IF_MATCH_RE.fullmatch(value.strip())
+    if match is None:
+        raise PreconditionInvalid(
+            'If-Match must be a positive integer version or quoted ETag (e.g. 3, "3", W/"3")'
+        )
+    return int(match.group(1) or match.group(2))
+
+
+def _body_version(value: Any) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        raise PreconditionInvalid("body version must be a positive integer")
+    if isinstance(value, int):
+        parsed = value
+    elif isinstance(value, str) and re.fullmatch(r"[1-9][0-9]*", value.strip()):
+        parsed = int(value.strip())
+    else:
+        raise PreconditionInvalid("body version must be a positive integer")
+    if parsed < 1:
+        raise PreconditionInvalid("body version must be a positive integer")
+    return parsed
+
+
+def _expected_version(if_match: str | None, body_version: Any = None) -> int | None:
+    """Merge ``If-Match`` and optional body ``version``; mismatches are a 422 precondition error."""
+    header = _parse_if_match(if_match)
+    body = _body_version(body_version)
+    if header is not None and body is not None and header != body:
+        raise PreconditionInvalid(
+            "If-Match version does not match body version",
+            details={"if_match": header, "body_version": body},
+        )
+    return header if header is not None else body
 
 
 def _svc(db: DbDep, principal: PrincipalDep) -> ExtensionService:
@@ -437,10 +481,17 @@ async def create_repair_order(
     response_model=extensions_dto.WarrantyRepairOrderOut,
 )
 async def patch_repair_order(
-    repair_id: str, db: DbDep, principal: PrincipalDep, payload: extensions_dto.ExtensionsPatchRepairOrderIn
+    repair_id: str,
+    db: DbDep,
+    principal: PrincipalDep,
+    payload: extensions_dto.ExtensionsPatchRepairOrderIn,
+    if_match: IfMatch = None,
 ) -> dict[str, Any]:
     payload = payload.model_dump(exclude_unset=True)
-    return await _svc(db, principal).update_repair_order(repair_id, payload, actor_id=principal.app_user_id)
+    expected = _expected_version(if_match, payload.get("version"))
+    return await _svc(db, principal).update_repair_order(
+        repair_id, payload, actor_id=principal.app_user_id, expected_version=expected
+    )
 
 
 @router.get(
@@ -492,10 +543,17 @@ async def get_customer_part(mapping_id: str, db: DbDep, principal: PrincipalDep)
     response_model=extensions_dto.CustomerPartOut,
 )
 async def patch_customer_part(
-    mapping_id: str, db: DbDep, principal: PrincipalDep, payload: extensions_dto.ExtensionsPatchCustomerPartIn
+    mapping_id: str,
+    db: DbDep,
+    principal: PrincipalDep,
+    payload: extensions_dto.ExtensionsPatchCustomerPartIn,
+    if_match: IfMatch = None,
 ) -> dict[str, Any]:
     payload = payload.model_dump(exclude_unset=True)
-    return await _svc(db, principal).update_customer_part(mapping_id, payload, actor_id=principal.app_user_id)
+    expected = _expected_version(if_match, payload.get("version"))
+    return await _svc(db, principal).update_customer_part(
+        mapping_id, payload, actor_id=principal.app_user_id, expected_version=expected
+    )
 
 
 @router.get(
@@ -569,10 +627,18 @@ async def get_settings(db: DbDep, principal: PrincipalDep) -> dict[str, Any]:
     response_model=extensions_dto.ExtensionSettingsOut,
 )
 async def patch_settings(
-    db: DbDep, principal: PrincipalDep, payload: extensions_dto.ExtensionsPatchSettingsIn, idempotency_key: Idem = None
+    db: DbDep,
+    principal: PrincipalDep,
+    payload: extensions_dto.ExtensionsPatchSettingsIn,
+    idempotency_key: Idem = None,
+    if_match: IfMatch = None,
 ) -> dict[str, Any]:
     payload = payload.model_dump(exclude_unset=True)
-    return await _svc(db, principal).patch_settings(payload, actor_id=principal.app_user_id)
+    expected = _expected_version(if_match, payload.get("version"))
+    payload.pop("version", None)
+    return await _svc(db, principal).patch_settings(
+        payload, actor_id=principal.app_user_id, expected_version=expected
+    )
 
 
 # ===================================================== collection-level repair-order update =====
@@ -584,7 +650,10 @@ async def patch_settings(
     response_model=extensions_dto.WarrantyRepairOrderOut,
 )
 async def patch_repair_order_collection(
-    db: DbDep, principal: PrincipalDep, payload: extensions_dto.ExtensionsPatchRepairOrderCollectionIn
+    db: DbDep,
+    principal: PrincipalDep,
+    payload: extensions_dto.ExtensionsPatchRepairOrderCollectionIn,
+    if_match: IfMatch = None,
 ) -> dict[str, Any]:
     payload = payload.model_dump(exclude_unset=True)
     repair_id = payload.get("id") or payload.get("repair_id")
@@ -595,7 +664,10 @@ async def patch_repair_order_collection(
             status_code=422,
             detail={"code": "VALIDATION_FAILED", "message": "id or repair_id is required", "details": []},
         )
-    return await _svc(db, principal).update_repair_order(str(repair_id), payload, actor_id=principal.app_user_id)
+    expected = _expected_version(if_match, payload.get("version"))
+    return await _svc(db, principal).update_repair_order(
+        str(repair_id), payload, actor_id=principal.app_user_id, expected_version=expected
+    )
 
 
 # ------------------------------------------------------------------ canonical {id} aliases ----

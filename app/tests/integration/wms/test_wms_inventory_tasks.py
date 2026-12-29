@@ -29,7 +29,7 @@ async def _status_on_hand(db_session: Any, item_id: Any, status_id: Any) -> str:
 async def test_status_change_task_posts_t30(
     client: Any, db_session: Any, seeded: dict[str, Any]
 ) -> None:
-    from app.tests.integration.wms.conftest import seed_stock
+    from app.tests.integration.wms.conftest import assert_ledger_source_edge, seed_stock
 
     await seed_stock(db_session, item_id=seeded["item_id"], bin_id=seeded["storage_bin"], qty="10")
     created = await client.post(
@@ -54,6 +54,13 @@ async def test_status_change_task_posts_t30(
     assert completed.status_code == 200, completed.text
     assert completed.json()["status"] == "COMPLETED"
     assert completed.json()["posted_transaction_id"]
+    await assert_ledger_source_edge(
+        db_session,
+        tenant_id=seeded["tenant_id"],
+        source_type="WMS_STATUS_CHANGE_TASK",
+        source_id=task_id,
+        transaction_id=completed.json()["posted_transaction_id"],
+    )
     assert await _status_on_hand(db_session, seeded["item_id"], seeded["status_available"]) == "6.000000000000"
     assert await _status_on_hand(db_session, seeded["item_id"], seeded["status_hold"]) == "4.000000000000"
 
@@ -61,7 +68,7 @@ async def test_status_change_task_posts_t30(
 async def test_replenishment_plan_generates_and_completes_t29(
     client: Any, db_session: Any, seeded: dict[str, Any]
 ) -> None:
-    from app.tests.integration.wms.conftest import bin_on_hand, seed_stock
+    from app.tests.integration.wms.conftest import assert_ledger_source_edge, bin_on_hand, seed_stock
 
     await seed_stock(db_session, item_id=seeded["item_id"], bin_id=seeded["storage_bin"], qty="10")
     rule = await client.post(
@@ -102,5 +109,12 @@ async def test_replenishment_plan_generates_and_completes_t29(
     assert completed.status_code == 200, completed.text
     assert completed.json()["status"] == "COMPLETED"
     assert completed.json()["posted_transaction_id"]
+    await assert_ledger_source_edge(
+        db_session,
+        tenant_id=seeded["tenant_id"],
+        source_type="WMS_REPLENISHMENT_TASK",
+        source_id=task_ids[0],
+        transaction_id=completed.json()["posted_transaction_id"],
+    )
     assert await bin_on_hand(db_session, seeded["storage_bin"]) == "2.000000000000"
     assert await bin_on_hand(db_session, seeded["pick_bin"]) == "8.000000000000"

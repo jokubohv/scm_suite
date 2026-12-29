@@ -1833,16 +1833,6 @@
               "title": "Idempotency-Key",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "type": "string"
-            }
           }
         ],
         "requestBody": {
@@ -5487,16 +5477,6 @@
               "title": "Idempotency-Key",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "type": "string"
-            }
           }
         ],
         "responses": {
@@ -7278,16 +7258,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -9073,16 +9043,6 @@
               "title": "Idempotency-Key",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "type": "string"
-            }
           }
         ],
         "responses": {
@@ -10866,16 +10826,6 @@
               "title": "Idempotency-Key",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "type": "string"
-            }
           }
         ],
         "responses": {
@@ -12640,6 +12590,7 @@
     },
     "/api/v1/cogs-adjustments/{id}": {
       "get": {
+        "deprecated": true,
         "operationId": "fs05_get_api_v1_cogs-adjustments_id",
         "parameters": [
           {
@@ -14414,6 +14365,7 @@
     },
     "/api/v1/cogs-adjustments/{id}/approve": {
       "post": {
+        "deprecated": true,
         "operationId": "fs05_post_api_v1_cogs-adjustments_id_approve",
         "parameters": [
           {
@@ -14431,16 +14383,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -16207,6 +16149,7 @@
     },
     "/api/v1/cogs-adjustments/{id}/post": {
       "post": {
+        "deprecated": true,
         "operationId": "fs05_post_api_v1_cogs-adjustments_id_post",
         "parameters": [
           {
@@ -16224,16 +16167,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -18000,6 +17933,7 @@
     },
     "/api/v1/cogs-adjustments/{id}/reverse": {
       "post": {
+        "deprecated": true,
         "operationId": "fs05_post_api_v1_cogs-adjustments_id_reverse",
         "parameters": [
           {
@@ -18017,16 +17951,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -21602,16 +21526,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -25198,12 +25112,18 @@
           },
           {
             "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
+            "name": "If-Match",
+            "required": false,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "type": "string"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
             }
           }
         ],
@@ -27015,6 +26935,7 @@
     },
     "/api/v1/cost-categories/{id}": {
       "patch": {
+        "deprecated": true,
         "operationId": "fs05_patch_api_v1_cost-categories_id",
         "parameters": [
           {
@@ -27037,12 +26958,18 @@
           },
           {
             "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
+            "name": "If-Match",
+            "required": false,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "type": "string"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
             }
           }
         ],
@@ -28862,16 +28789,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -33055,16 +32972,6 @@
               "title": "Idempotency-Key",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "type": "string"
-            }
           }
         ],
         "requestBody": {
@@ -34927,6 +34834,7 @@
     },
     "/api/v1/cost-revaluations/{id}": {
       "get": {
+        "deprecated": true,
         "operationId": "fs05_get_api_v1_cost-revaluations_id",
         "parameters": [
           {
@@ -36698,6 +36606,7 @@
     },
     "/api/v1/cost-revaluations/{id}/approve": {
       "post": {
+        "deprecated": true,
         "operationId": "fs05_post_api_v1_cost-revaluations_id_approve",
         "parameters": [
           {
@@ -36715,16 +36624,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -38488,6 +38387,7 @@
     },
     "/api/v1/cost-revaluations/{id}/post": {
       "post": {
+        "deprecated": true,
         "operationId": "fs05_post_api_v1_cost-revaluations_id_post",
         "parameters": [
           {
@@ -38505,16 +38405,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -40278,6 +40168,7 @@
     },
     "/api/v1/cost-revaluations/{id}/reverse": {
       "post": {
+        "deprecated": true,
         "operationId": "fs05_post_api_v1_cost-revaluations_id_reverse",
         "parameters": [
           {
@@ -40295,16 +40186,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -43858,16 +43739,6 @@
               "title": "Idempotency-Key",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "type": "string"
-            }
           }
         ],
         "responses": {
@@ -45646,16 +45517,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -47438,16 +47299,6 @@
               "title": "Idempotency-Key",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "type": "string"
-            }
           }
         ],
         "responses": {
@@ -49226,16 +49077,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -52860,16 +52701,6 @@
               "title": "Idempotency-Key",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "type": "string"
-            }
           }
         ],
         "requestBody": {
@@ -54544,6 +54375,7 @@
     },
     "/api/v1/cost-rollups/{id}": {
       "get": {
+        "deprecated": true,
         "operationId": "fs05_get_api_v1_cost-rollups_id",
         "parameters": [
           {
@@ -56338,6 +56170,7 @@
     },
     "/api/v1/cost-rollups/{id}/lines": {
       "get": {
+        "deprecated": true,
         "operationId": "fs05_get_api_v1_cost-rollups_id_lines",
         "parameters": [
           {
@@ -63674,16 +63507,6 @@
               "title": "Idempotency-Key",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "type": "string"
-            }
           }
         ],
         "requestBody": {
@@ -65521,6 +65344,7 @@
     },
     "/api/v1/cost-templates/{id}": {
       "patch": {
+        "deprecated": true,
         "operationId": "fs05_patch_api_v1_cost-templates_id",
         "parameters": [
           {
@@ -65543,12 +65367,18 @@
           },
           {
             "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
+            "name": "If-Match",
+            "required": false,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "type": "string"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
             }
           }
         ],
@@ -69787,12 +69617,18 @@
           },
           {
             "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
+            "name": "If-Match",
+            "required": false,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "type": "string"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
             }
           }
         ],
@@ -76023,16 +75859,6 @@
               "title": "Idempotency-Key",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "type": "string"
-            }
           }
         ],
         "requestBody": {
@@ -77845,6 +77671,7 @@
     },
     "/api/v1/cost-versions/{id}": {
       "get": {
+        "deprecated": true,
         "operationId": "fs05_get_api_v1_cost-versions_id",
         "parameters": [
           {
@@ -79620,6 +79447,7 @@
     },
     "/api/v1/cost-versions/{id}/activate": {
       "post": {
+        "deprecated": true,
         "operationId": "fs05_post_api_v1_cost-versions_id_activate",
         "parameters": [
           {
@@ -79637,16 +79465,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -81414,6 +81232,7 @@
     },
     "/api/v1/cost-versions/{id}/approve": {
       "post": {
+        "deprecated": true,
         "operationId": "fs05_post_api_v1_cost-versions_id_approve",
         "parameters": [
           {
@@ -81431,16 +81250,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -83940,6 +83749,7 @@
     },
     "/api/v1/cost-versions/{id}/planned-standards": {
       "get": {
+        "deprecated": true,
         "operationId": "fs05_get_api_v1_cost-versions_id_planned-standards",
         "parameters": [
           {
@@ -85766,6 +85576,7 @@
         "x-skeleton": false
       },
       "post": {
+        "deprecated": true,
         "operationId": "fs05_post_api_v1_cost-versions_id_planned-standards",
         "parameters": [
           {
@@ -85783,16 +85594,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -89435,16 +89236,6 @@
               "title": "Idempotency-Key",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "type": "string"
-            }
           }
         ],
         "responses": {
@@ -91227,16 +91018,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -95581,16 +95362,6 @@
               "title": "Idempotency-Key",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "type": "string"
-            }
           }
         ],
         "requestBody": {
@@ -97610,13 +97381,23 @@
                           "costing_method": {
                             "anyOf": [
                               {
+                                "description": "Canonical costing-method codes shared by item master and costing (D-08).",
+                                "enum": [
+                                  "AVERAGE",
+                                  "FIFO",
+                                  "GROUP_AVERAGE",
+                                  "LIFO",
+                                  "LOT",
+                                  "SPECIFIC",
+                                  "STANDARD"
+                                ],
+                                "title": "CostingMethod",
                                 "type": "string"
                               },
                               {
                                 "type": "null"
                               }
-                            ],
-                            "title": "Costing Method"
+                            ]
                           },
                           "created_at": {
                             "anyOf": [
@@ -99432,6 +99213,7 @@
     },
     "/api/v1/costs/item-costs/{id}": {
       "get": {
+        "deprecated": true,
         "operationId": "fs05_get_api_v1_costs_item-costs_id",
         "parameters": [
           {
@@ -99477,13 +99259,23 @@
                     "costing_method": {
                       "anyOf": [
                         {
+                          "description": "Canonical costing-method codes shared by item master and costing (D-08).",
+                          "enum": [
+                            "AVERAGE",
+                            "FIFO",
+                            "GROUP_AVERAGE",
+                            "LIFO",
+                            "LOT",
+                            "SPECIFIC",
+                            "STANDARD"
+                          ],
+                          "title": "CostingMethod",
                           "type": "string"
                         },
                         {
                           "type": "null"
                         }
-                      ],
-                      "title": "Costing Method"
+                      ]
                     },
                     "created_at": {
                       "anyOf": [
@@ -101278,6 +101070,7 @@
     },
     "/api/v1/costs/item-costs/{id}/layers": {
       "get": {
+        "deprecated": true,
         "operationId": "fs05_get_api_v1_costs_item-costs_id_layers",
         "parameters": [
           {
@@ -103215,13 +103008,23 @@
                     "costing_method": {
                       "anyOf": [
                         {
+                          "description": "Canonical costing-method codes shared by item master and costing (D-08).",
+                          "enum": [
+                            "AVERAGE",
+                            "FIFO",
+                            "GROUP_AVERAGE",
+                            "LIFO",
+                            "LOT",
+                            "SPECIFIC",
+                            "STANDARD"
+                          ],
+                          "title": "CostingMethod",
                           "type": "string"
                         },
                         {
                           "type": "null"
                         }
-                      ],
-                      "title": "Costing Method"
+                      ]
                     },
                     "created_at": {
                       "anyOf": [
@@ -110313,16 +110116,6 @@
               "title": "Idempotency-Key",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "type": "string"
-            }
           }
         ],
         "requestBody": {
@@ -112683,18 +112476,6 @@
     "/api/v1/costs/reconcile": {
       "post": {
         "operationId": "fs05_post_api_v1_costs_reconcile",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "type": "string"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -115166,13 +114947,23 @@
                               "costing_method": {
                                 "anyOf": [
                                   {
+                                    "description": "Canonical costing-method codes shared by item master and costing (D-08).",
+                                    "enum": [
+                                      "AVERAGE",
+                                      "FIFO",
+                                      "GROUP_AVERAGE",
+                                      "LIFO",
+                                      "LOT",
+                                      "SPECIFIC",
+                                      "STANDARD"
+                                    ],
+                                    "title": "CostingMethod",
                                     "type": "string"
                                   },
                                   {
                                     "type": "null"
                                   }
-                                ],
-                                "title": "Costing Method"
+                                ]
                               },
                               "created_at": {
                                 "anyOf": [
@@ -120654,16 +120445,6 @@
               "title": "Idempotency-Key",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "type": "string"
-            }
           }
         ],
         "requestBody": {
@@ -122500,6 +122281,7 @@
     },
     "/api/v1/estimated-landed-cost-templates/{id}": {
       "patch": {
+        "deprecated": true,
         "operationId": "fs05_patch_api_v1_estimated-landed-cost-templates_id",
         "parameters": [
           {
@@ -122522,12 +122304,18 @@
           },
           {
             "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
+            "name": "If-Match",
+            "required": false,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "type": "string"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
             }
           }
         ],
@@ -126762,12 +126550,18 @@
           },
           {
             "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
+            "name": "If-Match",
+            "required": false,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "type": "string"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
             }
           }
         ],
@@ -132953,16 +132747,6 @@
               "title": "Idempotency-Key",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "type": "string"
-            }
           }
         ],
         "requestBody": {
@@ -134919,6 +134703,7 @@
     },
     "/api/v1/landed-costs/{id}": {
       "get": {
+        "deprecated": true,
         "operationId": "fs05_get_api_v1_landed-costs_id",
         "parameters": [
           {
@@ -136753,6 +136538,7 @@
     },
     "/api/v1/landed-costs/{id}/allocations": {
       "get": {
+        "deprecated": true,
         "operationId": "fs05_get_api_v1_landed-costs_id_allocations",
         "parameters": [
           {
@@ -138619,6 +138405,7 @@
     },
     "/api/v1/landed-costs/{id}/allocations/approve": {
       "post": {
+        "deprecated": true,
         "operationId": "fs05_post_api_v1_landed-costs_id_allocations_approve",
         "parameters": [
           {
@@ -138636,16 +138423,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -140472,6 +140249,7 @@
     },
     "/api/v1/landed-costs/{id}/post": {
       "post": {
+        "deprecated": true,
         "operationId": "fs05_post_api_v1_landed-costs_id_post",
         "parameters": [
           {
@@ -140489,16 +140267,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -142325,6 +142093,7 @@
     },
     "/api/v1/landed-costs/{id}/reverse": {
       "post": {
+        "deprecated": true,
         "operationId": "fs05_post_api_v1_landed-costs_id_reverse",
         "parameters": [
           {
@@ -142342,16 +142111,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -147897,16 +147656,6 @@
               "title": "Idempotency-Key",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "type": "string"
-            }
           }
         ],
         "responses": {
@@ -149748,16 +149497,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -152337,16 +152076,6 @@
               "title": "Idempotency-Key",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "type": "string"
-            }
           }
         ],
         "responses": {
@@ -154188,16 +153917,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -156043,16 +155762,6 @@
               "title": "Idempotency-Key",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "type": "string"
-            }
           }
         ],
         "responses": {
@@ -157894,16 +157603,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -161541,16 +161240,6 @@
               "title": "Idempotency-Key",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "type": "string"
-            }
           }
         ],
         "requestBody": {
@@ -165139,12 +164828,18 @@
           },
           {
             "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
+            "name": "If-Match",
+            "required": false,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "type": "string"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
             }
           }
         ],
@@ -166963,16 +166658,6 @@
               "title": "Idempotency-Key",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "type": "string"
-            }
           }
         ],
         "responses": {
@@ -168740,16 +168425,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -171255,16 +170930,6 @@
               "title": "Idempotency-Key",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "type": "string"
-            }
           }
         ],
         "responses": {
@@ -173015,6 +172680,7 @@
     },
     "/api/v1/location-costing-groups/{id}": {
       "get": {
+        "deprecated": true,
         "operationId": "fs05_get_api_v1_location-costing-groups_id",
         "parameters": [
           {
@@ -174775,6 +174441,7 @@
     },
     "/api/v1/location-costing-groups/{id}/inactivate": {
       "post": {
+        "deprecated": true,
         "operationId": "fs05_post_api_v1_location-costing-groups_id_inactivate",
         "parameters": [
           {
@@ -174792,16 +174459,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -176554,6 +176211,7 @@
     },
     "/api/v1/location-costing-groups/{id}/members": {
       "post": {
+        "deprecated": true,
         "operationId": "fs05_post_api_v1_location-costing-groups_id_members",
         "parameters": [
           {
@@ -176571,16 +176229,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -179058,6 +178706,7 @@
     },
     "/api/v1/location-costing-groups/{id}/members/{location_id}": {
       "delete": {
+        "deprecated": true,
         "operationId": "fs05_delete_api_v1_location-costing-groups_id_members_location_id",
         "parameters": [
           {
@@ -179084,16 +178733,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -182705,16 +182344,6 @@
             "required": true,
             "schema": {
               "title": "Idempotency-Key",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
               "type": "string"
             }
           }

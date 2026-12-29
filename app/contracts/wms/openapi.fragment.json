@@ -1842,10 +1842,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -3684,10 +3683,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -7266,10 +7264,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -11161,10 +11158,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -15482,10 +15478,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -17584,10 +17579,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -21452,10 +21446,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -24983,10 +24976,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -28536,10 +28528,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -32166,11 +32157,26 @@
         "parameters": [
           {
             "in": "header",
-            "name": "Idempotency-Key",
+            "name": "If-Match",
             "required": false,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -34063,10 +34069,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -37705,10 +37710,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -41327,10 +41331,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -43155,10 +43158,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -45262,10 +45264,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -49027,11 +49028,26 @@
         "parameters": [
           {
             "in": "header",
-            "name": "Idempotency-Key",
+            "name": "If-Match",
             "required": false,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -51115,10 +51131,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -57528,10 +57543,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -59701,10 +59715,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -61961,10 +61974,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -64121,10 +64133,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -68271,11 +68282,26 @@
         "parameters": [
           {
             "in": "header",
-            "name": "Idempotency-Key",
+            "name": "If-Match",
             "required": false,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -70395,10 +70421,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -74668,10 +74693,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -78426,10 +78450,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -80567,10 +80590,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -82695,10 +82717,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -84938,10 +84959,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -87077,10 +87097,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -91325,10 +91344,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -95632,10 +95650,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -97736,10 +97753,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -99966,10 +99982,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -102059,10 +102074,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -106226,10 +106240,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -108301,10 +108314,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -112254,10 +112266,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -116093,10 +116104,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -118152,10 +118162,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -122539,10 +122548,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -125075,10 +125083,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -127471,10 +127478,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -129867,10 +129873,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -132263,10 +132268,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -134640,10 +134644,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -136604,10 +136607,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -142175,10 +142177,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -146027,10 +146028,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -150141,11 +150141,26 @@
           },
           {
             "in": "header",
-            "name": "Idempotency-Key",
+            "name": "If-Match",
             "required": false,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -152263,10 +152278,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -155815,10 +155829,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -157569,10 +157582,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -159250,10 +159262,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -162750,11 +162761,26 @@
         "parameters": [
           {
             "in": "header",
-            "name": "Idempotency-Key",
+            "name": "If-Match",
             "required": false,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -164615,10 +164641,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -166483,10 +166508,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -170287,10 +170311,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -174543,10 +174566,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -176642,10 +176664,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -180549,10 +180570,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -182365,11 +182385,26 @@
           },
           {
             "in": "header",
-            "name": "Idempotency-Key",
+            "name": "If-Match",
             "required": false,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -182401,6 +182436,17 @@
                       }
                     ],
                     "title": "Status"
+                  },
+                  "version": {
+                    "anyOf": [
+                      {
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Version"
                   }
                 },
                 "title": "CartUpdate",
@@ -184162,10 +184208,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -185988,10 +186033,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -187825,11 +187869,26 @@
           },
           {
             "in": "header",
-            "name": "Idempotency-Key",
+            "name": "If-Match",
             "required": false,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }

@@ -9,6 +9,7 @@ Router registration is integrator-owned; this module exposes ``router`` and ``RO
 
 from __future__ import annotations
 
+import re
 from datetime import date
 from typing import Annotated, Any, NoReturn
 
@@ -27,6 +28,7 @@ from app.api.schemas.counts import (
     CountPage,
     CountPlanOut,
     CountPlanPage,
+    CountPlanPatch,
     CountSnapshotOut,
     CountVarianceOut,
 )
@@ -72,6 +74,42 @@ ROUTE_SCOPES: dict[tuple[str, str], str] = {
 }
 
 IdempotencyKey = Annotated[str, Header(alias="Idempotency-Key")]
+IfMatch = Annotated[str | None, Header(alias="If-Match")]
+
+
+def _precondition_invalid(message: str) -> HTTPException:
+    return HTTPException(
+        status_code=422,
+        detail={"code": "PRECONDITION_INVALID", "message": message, "details": []},
+    )
+
+
+def _parse_if_match(if_match: str | None) -> int | None:
+    """Parse an optional ``If-Match`` header: positive int, ``"n"`` or ``W/"n"``."""
+    if if_match is None:
+        return None
+    raw = if_match.strip()
+    if raw[:2].upper() == "W/":
+        raw = raw[2:].strip()
+    if raw.startswith('"') or raw.endswith('"'):
+        if len(raw) < 2 or not (raw.startswith('"') and raw.endswith('"')):
+            raise _precondition_invalid("If-Match must be a positive version or quoted ETag")
+        raw = raw[1:-1]
+    if not re.fullmatch(r"[1-9][0-9]*", raw):
+        raise _precondition_invalid("If-Match must be a positive version or quoted ETag")
+    return int(raw)
+
+
+def _expected_version(if_match: str | None, body_version: int | None) -> int | None:
+    """Resolve the optional precondition from the header and optional body ``version`` field."""
+    header_version = _parse_if_match(if_match)
+    if body_version is not None:
+        if isinstance(body_version, bool) or body_version < 1:
+            raise _precondition_invalid("version must be a positive integer")
+        if header_version is not None and header_version != body_version:
+            raise _precondition_invalid("If-Match header and body version disagree")
+        return header_version if header_version is not None else body_version
+    return header_version
 
 
 def _raise(exc: Exception) -> NoReturn:
@@ -175,17 +213,19 @@ async def get_plan(plan_id: str, db: DbDep, principal: PrincipalDep, _: Read) ->
 
 @router.patch("/count-plans/{plan_id}", response_model=CountPlanOut, dependencies=[Depends(require_scope(COUNT_PLAN))])
 async def update_plan(
-    plan_id: str, body: schemas.CountPlanUpdate, db: DbDep, principal: PrincipalDep,
-    response: Response, idempotency_key: IdempotencyKey,
+    plan_id: str, body: CountPlanPatch, db: DbDep, principal: PrincipalDep,
+    response: Response, idempotency_key: IdempotencyKey, if_match: IfMatch = None,
 ) -> dict[str, Any]:
     endpoint = "counts:count-plans:update"
+    expected = _expected_version(if_match, body.version)
     payload = body.model_dump(exclude_unset=True)
+    payload.pop("version", None)
     store, replay = await _idempotent(db=db, principal=principal, endpoint_id=endpoint, key=idempotency_key,
                                      method="PATCH", path=f"/api/v1/count-plans/{plan_id}", body=payload, response=response)
     if replay is not None:
         return replay
     try:
-        row = await _service(db, principal).update_plan(plan_id, payload)
+        row = await _service(db, principal).update_plan(plan_id, payload, expected_version=expected)
     except Exception as exc:  # noqa: BLE001
         _raise(exc)
     return await _finish(store, principal=principal, endpoint_id=endpoint, key=idempotency_key, status=200, body=row, resource_id=plan_id)
@@ -248,11 +288,11 @@ async def generate_from_plan(
 async def list_counts(
     db: DbDep, principal: PrincipalDep, _: Read, status: str | None = None, count_type: str | None = None,
     plan_id: str | None = None, count_date_from: date | None = None, count_date_to: date | None = None,
-    limit: int = 100,
+    limit: int = 100, cursor: str | None = None,
 ) -> dict[str, Any]:
     return await _service(db, principal).list_counts(
         status=status, count_type=count_type, plan_id=plan_id,
-        count_date_from=count_date_from, count_date_to=count_date_to, limit=_limit(limit),
+        count_date_from=count_date_from, count_date_to=count_date_to, limit=_limit(limit), cursor=cursor,
     )
 
 

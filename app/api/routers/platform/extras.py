@@ -31,9 +31,10 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, R
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.api.deps import DbDep, PrincipalDep, require_account_creation_authority, require_scope
+from app.api.idempotency import IdempotencyHeader
 from app.api.routing import SCMAPIRoute
 from app.api.schemas.common import PROBLEM_RESPONSES
-from app.api.schemas.platform import PlatformObject
+from app.api.schemas.platform import PlatformObject, VersionedPlatformObject
 from app.core.custom_fields import CustomFieldError
 from app.core.repositories.platform_extras import (
     PlatformExtrasError,
@@ -58,12 +59,14 @@ ROUTE_SCOPES: dict[tuple[str, str], str] = {
     ("GET", "/api/v1/custom-field-values"): CUSTOM_FIELD_READ,
     ("PUT", "/api/v1/admin/custom-field-values"): CUSTOM_FIELD_MANAGE,
     ("PUT", "/api/v1/admin/users/{user_id}/data-scopes"): DATA_SCOPE_MANAGE,
+    ("GET", "/api/v1/admin/approval-definitions/{definition_id}"): APPROVAL_DEFINITION_MANAGE,
     ("PATCH", "/api/v1/admin/approval-definitions/{definition_id}"): APPROVAL_DEFINITION_MANAGE,
+    ("GET", "/api/v1/admin/number-sequences/{sequence_id}"): SEQUENCE_MANAGE,
     ("PATCH", "/api/v1/admin/number-sequences/{sequence_id}"): SEQUENCE_MANAGE,
     ("GET", "/api/v1/audit-events"): AUDIT_READ,
 }
 
-IdempotencyKey = Annotated[str | None, Header(alias="Idempotency-Key")]
+IdempotencyKey = IdempotencyHeader
 IfMatch = Annotated[str | None, Header(alias="If-Match")]
 
 #: Endpoint ids used in the idempotency ledger (stable; changing them breaks replay compatibility).
@@ -98,7 +101,7 @@ def _raise_custom_field(exc: CustomFieldError) -> NoReturn:
 def _require_idempotency_key(value: str | None) -> str:
     if value is None or not value.strip():
         raise HTTPException(
-            status_code=422,
+            status_code=400,
             detail={
                 "code": "IDEMPOTENCY_KEY_REQUIRED",
                 "message": "Idempotency-Key header is required for this endpoint",
@@ -376,6 +379,19 @@ async def replace_user_data_scopes(
 
 
 # ------------------------------------------------------------------- definitions / sequences --
+@router.get("/admin/approval-definitions/{definition_id}", response_model=VersionedPlatformObject)
+async def get_approval_definition(
+    definition_id: str,
+    repo: RepoDep,
+    principal: PrincipalDep,
+    _: Annotated[object, Depends(require_scope(APPROVAL_DEFINITION_MANAGE))],
+) -> dict[str, Any]:
+    try:
+        return await repo.get_approval_definition(tenant_id=principal.tenant_id, definition_id=definition_id)
+    except PlatformExtrasError as exc:
+        _raise(exc)
+
+
 @router.patch("/admin/approval-definitions/{definition_id}", response_model=PlatformObject)
 async def patch_approval_definition(
     definition_id: str,
@@ -403,6 +419,19 @@ async def patch_approval_definition(
     except PlatformExtrasError as exc:
         _raise(exc)
     return {"definition": definition}
+
+
+@router.get("/admin/number-sequences/{sequence_id}", response_model=VersionedPlatformObject)
+async def get_number_sequence(
+    sequence_id: str,
+    repo: RepoDep,
+    principal: PrincipalDep,
+    _: Annotated[object, Depends(require_scope(SEQUENCE_MANAGE))],
+) -> dict[str, Any]:
+    try:
+        return await repo.get_number_sequence(tenant_id=principal.tenant_id, sequence_id=sequence_id)
+    except PlatformExtrasError as exc:
+        _raise(exc)
 
 
 @router.patch("/admin/number-sequences/{sequence_id}", response_model=PlatformObject)

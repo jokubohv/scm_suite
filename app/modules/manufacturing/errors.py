@@ -47,6 +47,19 @@ class ValidationFailed(ManufacturingError):
     http_status = 422
 
 
+class PreconditionInvalid(ValidationFailed):
+    """Malformed or inconsistent ``If-Match`` precondition (HTTP 422)."""
+
+    code = "PRECONDITION_INVALID"
+
+
+class StaleVersion(ManufacturingError):
+    """``If-Match`` version precondition failed (HTTP 412, no write)."""
+
+    code = "STALE_VERSION"
+    http_status = 412
+
+
 class InvalidStateTransition(ManufacturingError):
     code = "INVALID_STATE_TRANSITION"
     http_status = 409
@@ -104,5 +117,11 @@ __all__ = [
     if name.endswith("Error")
     or name.endswith("Failed")
     or name.endswith("Violation")
-    or name in {"PolicyViolation", "WipMethodIncompatible", "DomainDisabled"}
+    or name in {
+        "PolicyViolation",
+        "WipMethodIncompatible",
+        "DomainDisabled",
+        "PreconditionInvalid",
+        "StaleVersion",
+    }
 ]

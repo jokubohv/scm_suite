@@ -490,11 +490,19 @@ class WmsService:
             cast = "::uuid" if key.endswith("_id") else ""
             sets.append(f"{key} = :p{index}{cast}")
             params[f"p{index}"] = _as_uuid(value) if key.endswith("_id") else value
-        await self._exec(
+        where = "tenant_id = :tenant_id AND id = :id"
+        if expected_version is not None:
+            where += " AND version = :expected_version"
+            params["expected_version"] = int(expected_version)
+        result = await self._exec(
             f"UPDATE wms.warehouse SET {', '.join(sets)}, updated_by = :actor, updated_at = now(), "
-            f"version = version + 1 WHERE tenant_id = :tenant_id AND id = :id",
+            f"version = version + 1 WHERE {where}",
             **params,
         )
+        if result.rowcount != 1:
+            if expected_version is not None:
+                raise StaleVersion("warehouse was modified; reload and retry")
+            raise NotFound("warehouse not found")
         await self._audit("warehouse.updated", "wms.warehouse", warehouse_id, updates, actor_id)
         return await self.get_warehouse(warehouse_id)
 
@@ -569,7 +577,7 @@ class WmsService:
         )
 
     async def update_setup(self, kind: str, row_id: Any, data: Mapping[str, Any], *, actor_id: Any = None,
-                           expected_version: int | None = None) -> dict[str, Any]:
+                           expected_version: int | None = None, touch: bool = False) -> dict[str, Any]:
         await self._require_enabled()
         table, _keys, allowed = self._setup_registry(kind)
         row = await self._row_by_id(table, row_id)
@@ -582,14 +590,23 @@ class WmsService:
                 value = data[column]
                 values[column] = _as_uuid(value) if python_type is uuid.UUID else (
                     _qty(value) if python_type is Decimal else value)
-        if not values:
+        if not values and not touch:
             return row
         sets = [f"{column} = :{column}" for column in values]
-        await self._exec(
-            f"UPDATE {SCHEMA}.{table.name} SET {', '.join(sets)}, updated_by = :actor, updated_at = now(), "
-            f"version = version + 1 WHERE tenant_id = :tenant_id AND id = :id",
-            id=_as_uuid(row_id), actor=_as_uuid(actor_id), **values,
+        sets.extend(["updated_by = :actor", "updated_at = now()", "version = version + 1"])
+        params: dict[str, Any] = {"id": _as_uuid(row_id), "actor": _as_uuid(actor_id), **values}
+        where = "tenant_id = :tenant_id AND id = :id"
+        if expected_version is not None:
+            where += " AND version = :expected_version"
+            params["expected_version"] = int(expected_version)
+        result = await self._exec(
+            f"UPDATE {SCHEMA}.{table.name} SET {', '.join(sets)} WHERE {where}",
+            **params,
         )
+        if result.rowcount != 1:
+            if expected_version is not None:
+                raise StaleVersion("row was modified; reload and retry")
+            raise NotFound(f"{table.name} row not found")
         await self._audit(f"{kind}.updated", f"wms.{table.name}", row_id, values, actor_id)
         return await self._row_by_id(table, row_id)
 
@@ -672,7 +689,7 @@ class WmsService:
             raise NotFound(f"unknown strategy {kind!r}")
         parent_table, rule_table, fk = entity
         await self.update_setup(kind, strategy_id, data, actor_id=actor_id,
-                                expected_version=expected_version)
+                                expected_version=expected_version, touch="rules" in data)
         if "rules" in data:
             await self._replace_rules(kind, rule_table, fk, strategy_id, data.get("rules") or [])
         return await self.get_strategy(kind, strategy_id)
@@ -1985,11 +2002,19 @@ class WmsService:
                 else:
                     sets.append(f"{key} = :p{index}")
                     params[f"p{index}"] = value
-            await self._exec(
+            where = "tenant_id = :tenant_id AND id = :id"
+            if expected_version is not None:
+                where += " AND version = :expected_version"
+                params["expected_version"] = int(expected_version)
+            result = await self._exec(
                 f"UPDATE wms.wave_release_schedule SET {', '.join(sets)}, updated_by = :actor, updated_at = now(), "
-                f"version = version + 1 WHERE tenant_id = :tenant_id AND id = :id",
+                f"version = version + 1 WHERE {where}",
                 **params,
             )
+            if result.rowcount != 1:
+                if expected_version is not None:
+                    raise StaleVersion("schedule was modified; reload and retry")
+                raise NotFound("wave release schedule not found")
             await self._audit("wave_release_schedule.updated", "wms.wave_release_schedule", schedule_id,
                               updates, actor_id)
         return await self._row_by_id(t.wave_release_schedule, schedule_id)
@@ -2901,9 +2926,12 @@ class WmsService:
         )
 
     async def update_cart(self, cart_id: Any, data: Mapping[str, Any], *, actor_id: Any = None,
-                          idempotency_key: str | None = None) -> dict[str, Any]:
+                          idempotency_key: str | None = None,
+                          expected_version: int | None = None) -> dict[str, Any]:
         await self._require_enabled()
         cart = await self._require_row("warehouse_cart", cart_id, "cart")
+        if expected_version is not None and int(cart["version"]) != int(expected_version):
+            raise StaleVersion("cart was modified; reload and retry")
         target = str(data.get("status") or cart["status"]).upper()
         if target == "CLOSED":
             open_tasks = await self._scalar(
@@ -2915,15 +2943,26 @@ class WmsService:
             if int(open_tasks or 0) > 0:
                 raise TaskConflict("cannot close a cart with open tasks",
                                    details={"open_tasks": int(open_tasks)})
-        await self._exec(
+        params: dict[str, Any] = {
+            "status": target,
+            "user": _as_uuid(data.get("assigned_user_id")),
+            "actor": _as_uuid(actor_id),
+            "id": _as_uuid(cart_id),
+        }
+        where = "tenant_id = :tenant_id AND id = :id"
+        if expected_version is not None:
+            where += " AND version = :expected_version"
+            params["expected_version"] = int(expected_version)
+        result = await self._exec(
             "UPDATE wms.warehouse_cart SET status = :status, assigned_user_id = COALESCE(:user, assigned_user_id), "
             "closed_at = CASE WHEN :status = 'CLOSED' THEN now() ELSE closed_at END, updated_by = :actor, "
-            "updated_at = now(), version = version + 1 WHERE tenant_id = :tenant_id AND id = :id",
-            status=target,
-            user=_as_uuid(data.get("assigned_user_id")),
-            actor=_as_uuid(actor_id),
-            id=_as_uuid(cart_id),
+            f"updated_at = now(), version = version + 1 WHERE {where}",
+            **params,
         )
+        if result.rowcount != 1:
+            if expected_version is not None:
+                raise StaleVersion("cart was modified; reload and retry")
+            raise NotFound("cart not found")
         await self._audit("cart.updated", "wms.warehouse_cart", cart_id, {"status": target}, actor_id)
         return await self._row_by_id(t.warehouse_cart, cart_id)
 
@@ -2959,16 +2998,28 @@ class WmsService:
         result["session_token"] = token  # returned once; only the hash is persisted
         return result
 
-    async def heartbeat_device_session(self, session_id: Any, *, actor_id: Any = None) -> dict[str, Any]:
+    async def heartbeat_device_session(self, session_id: Any, *, actor_id: Any = None,
+                                       expected_version: int | None = None) -> dict[str, Any]:
         await self._require_enabled()
         session = await self._require_row("device_session", session_id, "device session")
+        if expected_version is not None and int(session["version"]) != int(expected_version):
+            raise StaleVersion("device session was modified; reload and retry")
         if session["ended_at"] is not None:
             raise InvalidStateTransition("device session has ended")
-        await self._exec(
+        params: dict[str, Any] = {"id": _as_uuid(session_id)}
+        where = "tenant_id = :tenant_id AND id = :id"
+        if expected_version is not None:
+            where += " AND version = :expected_version"
+            params["expected_version"] = int(expected_version)
+        result = await self._exec(
             "UPDATE wms.device_session SET last_seen_at = now(), updated_at = now(), version = version + 1 "
-            "WHERE tenant_id = :tenant_id AND id = :id",
-            id=_as_uuid(session_id),
+            f"WHERE {where}",
+            **params,
         )
+        if result.rowcount != 1:
+            if expected_version is not None:
+                raise StaleVersion("device session was modified; reload and retry")
+            raise NotFound("device session not found")
         return await self._row_by_id(t.device_session, session_id)
 
     async def end_device_session(self, session_id: Any, *, actor_id: Any = None,

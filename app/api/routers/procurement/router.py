@@ -4,7 +4,9 @@
 Thin transport over :class:`app.modules.procurement.service.ProcurementService`; business rules live in
 the service. Every route declares exactly one catalogued scope from `design/permissions.json` (see
 `ROUTE_SCOPES`), write routes accept an ``Idempotency-Key``, and state-changing routes enforce
-``If-Match`` semantics through the service's version checks where the document is editable.
+``If-Match`` semantics through the service's version checks where the document is editable: the
+eight editable-resource PATCH routes accept an optional ``If-Match`` version/ETag header that is
+resolved against any body ``version`` and enforced atomically by the service.
 
 Router registration is integrator-owned (`app/api/main.py`/`registry.py`); this module exports
 ``router`` and ``ROUTE_SCOPES`` only. The deploy-dark flag ``procurement.p2p.enabled`` is enforced by
@@ -43,6 +45,7 @@ from app.api.schemas.procurement import (
 )
 from app.core.security.errors import ForbiddenScope
 from app.modules.procurement.errors import ProcurementError
+from app.modules.procurement.preconditions import resolve_expected_version
 from app.modules.procurement.service import ProcurementService
 
 router = APIRouter(prefix="/api/v1", responses=PROBLEM_RESPONSES, tags=["procurement"], route_class=SCMAPIRoute)
@@ -182,6 +185,7 @@ ROUTE_SCOPES: dict[tuple[str, str], str] = {
 }
 
 IdempotencyHeader = Annotated[str | None, Header(alias="Idempotency-Key")]
+IfMatchHeader = Annotated[str | None, Header(alias="If-Match")]
 
 
 def _raise(exc: Exception) -> NoReturn:
@@ -249,14 +253,19 @@ async def get_vendor(vendor_id: str, db: DbDep, principal: PrincipalDep) -> dict
 
 @router.patch("/vendors/{vendor_id}", response_model=VendorOut, dependencies=[Depends(require_scope(VENDOR_WRITE))])
 async def patch_vendor(
-    vendor_id: str, db: DbDep, principal: PrincipalDep, body: VendorUpdate = Body(...)
+    vendor_id: str,
+    db: DbDep,
+    principal: PrincipalDep,
+    body: VendorUpdate = Body(...),
+    if_match: IfMatchHeader = None,
 ) -> dict[str, Any]:
     try:
+        expected_version = resolve_expected_version(if_match, body.version)
         return await _service(db, principal).update_vendor(
             vendor_id,
             body.model_dump(exclude_unset=True),
             actor_id=principal.app_user_id,
-            expected_version=body.version,
+            expected_version=expected_version,
         )
     except Exception as exc:  # noqa: BLE001
         _raise(exc)
@@ -365,12 +374,17 @@ async def create_vendor_category(
     response_model=procurement_dto.VendorCategoryOut,
 )
 async def patch_vendor_category(
-    category_id: str, db: DbDep, principal: PrincipalDep, payload: procurement_dto.ProcurementPatchVendorCategoryIn
+    category_id: str,
+    db: DbDep,
+    principal: PrincipalDep,
+    payload: procurement_dto.ProcurementPatchVendorCategoryIn,
+    if_match: IfMatchHeader = None,
 ) -> dict[str, Any]:
     payload = payload.model_dump(exclude_unset=True)
     try:
+        expected_version = resolve_expected_version(if_match, payload.get("version"))
         return await _service(db, principal).update_vendor_category(
-            category_id, payload, actor_id=principal.app_user_id
+            category_id, payload, actor_id=principal.app_user_id, expected_version=expected_version
         )
     except Exception as exc:  # noqa: BLE001
         _raise(exc)
@@ -425,11 +439,18 @@ async def associate_item_vendor(
     response_model=procurement_dto.ItemVendorOut,
 )
 async def patch_item_vendor(
-    item_vendor_id: str, db: DbDep, principal: PrincipalDep, payload: procurement_dto.ProcurementPatchItemVendorIn
+    item_vendor_id: str,
+    db: DbDep,
+    principal: PrincipalDep,
+    payload: procurement_dto.ProcurementPatchItemVendorIn,
+    if_match: IfMatchHeader = None,
 ) -> dict[str, Any]:
     payload = payload.model_dump(exclude_unset=True)
     try:
-        return await _service(db, principal).update_item_vendor(item_vendor_id, payload, actor_id=principal.app_user_id)
+        expected_version = resolve_expected_version(if_match, payload.get("version"))
+        return await _service(db, principal).update_item_vendor(
+            item_vendor_id, payload, actor_id=principal.app_user_id, expected_version=expected_version
+        )
     except Exception as exc:  # noqa: BLE001
         _raise(exc)
 
@@ -519,12 +540,20 @@ async def get_contract(contract_id: str, db: DbDep, principal: PrincipalDep) -> 
     response_model=procurement_dto.VendorContractOut,
 )
 async def patch_contract(
-    contract_id: str, db: DbDep, principal: PrincipalDep, payload: procurement_dto.ProcurementPatchContractIn
+    contract_id: str,
+    db: DbDep,
+    principal: PrincipalDep,
+    payload: procurement_dto.ProcurementPatchContractIn,
+    if_match: IfMatchHeader = None,
 ) -> dict[str, Any]:
     payload = payload.model_dump(exclude_unset=True)
-    return await _service(db, principal).update_contract(
-        contract_id, payload, actor_id=principal.app_user_id, expected_version=payload.get("version")
-    )
+    try:
+        expected_version = resolve_expected_version(if_match, payload.get("version"))
+        return await _service(db, principal).update_contract(
+            contract_id, payload, actor_id=principal.app_user_id, expected_version=expected_version
+        )
+    except Exception as exc:  # noqa: BLE001
+        _raise(exc)
 
 
 @router.post(
@@ -642,10 +671,20 @@ async def get_requisition(requisition_id: str, db: DbDep, principal: PrincipalDe
     response_model=procurement_dto.PurchaseRequisitionOut,
 )
 async def patch_requisition(
-    requisition_id: str, db: DbDep, principal: PrincipalDep, payload: procurement_dto.ProcurementPatchRequisitionIn
+    requisition_id: str,
+    db: DbDep,
+    principal: PrincipalDep,
+    payload: procurement_dto.ProcurementPatchRequisitionIn,
+    if_match: IfMatchHeader = None,
 ) -> dict[str, Any]:
     payload = payload.model_dump(exclude_unset=True)
-    return await _service(db, principal).update_requisition(requisition_id, payload, actor_id=principal.app_user_id)
+    try:
+        expected_version = resolve_expected_version(if_match, payload.get("version"))
+        return await _service(db, principal).update_requisition(
+            requisition_id, payload, actor_id=principal.app_user_id, expected_version=expected_version
+        )
+    except Exception as exc:  # noqa: BLE001
+        _raise(exc)
 
 
 @router.post(
@@ -913,11 +952,22 @@ async def get_purchase_order(po_id: str, db: DbDep, principal: PrincipalDep) -> 
     "/purchase-orders/{po_id}", response_model=PurchaseOrderOut, dependencies=[Depends(require_scope(PO_WRITE))]
 )
 async def patch_purchase_order(
-    po_id: str, db: DbDep, principal: PrincipalDep, body: PurchaseOrderUpdate = Body(...)
+    po_id: str,
+    db: DbDep,
+    principal: PrincipalDep,
+    body: PurchaseOrderUpdate = Body(...),
+    if_match: IfMatchHeader = None,
 ) -> dict[str, Any]:
-    return await _service(db, principal).update_purchase_order(
-        po_id, body.model_dump(exclude_unset=True), actor_id=principal.app_user_id, expected_version=body.version
-    )
+    try:
+        expected_version = resolve_expected_version(if_match, body.version)
+        return await _service(db, principal).update_purchase_order(
+            po_id,
+            body.model_dump(exclude_unset=True),
+            actor_id=principal.app_user_id,
+            expected_version=expected_version,
+        )
+    except Exception as exc:  # noqa: BLE001
+        _raise(exc)
 
 
 @router.post(
@@ -1116,11 +1166,22 @@ async def get_receipt(receipt_id: str, db: DbDep, principal: PrincipalDep) -> di
     "/item-receipts/{receipt_id}", response_model=ReceiptOut, dependencies=[Depends(require_scope(RECEIPT_WRITE))]
 )
 async def patch_receipt(
-    receipt_id: str, db: DbDep, principal: PrincipalDep, body: ReceiptUpdate = Body(...)
+    receipt_id: str,
+    db: DbDep,
+    principal: PrincipalDep,
+    body: ReceiptUpdate = Body(...),
+    if_match: IfMatchHeader = None,
 ) -> dict[str, Any]:
-    return await _service(db, principal).update_receipt(
-        receipt_id, body.model_dump(exclude_unset=True), actor_id=principal.app_user_id
-    )
+    try:
+        expected_version = resolve_expected_version(if_match, body.version)
+        return await _service(db, principal).update_receipt(
+            receipt_id,
+            body.model_dump(exclude_unset=True),
+            actor_id=principal.app_user_id,
+            expected_version=expected_version,
+        )
+    except Exception as exc:  # noqa: BLE001
+        _raise(exc)
 
 
 @router.post(
@@ -1201,11 +1262,22 @@ async def get_bill(bill_id: str, db: DbDep, principal: PrincipalDep) -> dict[str
     "/vendor-bills/{bill_id}", response_model=VendorBillOut, dependencies=[Depends(require_scope(BILL_WRITE))]
 )
 async def patch_bill(
-    bill_id: str, db: DbDep, principal: PrincipalDep, body: VendorBillUpdate = Body(...)
+    bill_id: str,
+    db: DbDep,
+    principal: PrincipalDep,
+    body: VendorBillUpdate = Body(...),
+    if_match: IfMatchHeader = None,
 ) -> dict[str, Any]:
-    return await _service(db, principal).update_bill(
-        bill_id, body.model_dump(exclude_unset=True), actor_id=principal.app_user_id
-    )
+    try:
+        expected_version = resolve_expected_version(if_match, body.version)
+        return await _service(db, principal).update_bill(
+            bill_id,
+            body.model_dump(exclude_unset=True),
+            actor_id=principal.app_user_id,
+            expected_version=expected_version,
+        )
+    except Exception as exc:  # noqa: BLE001
+        _raise(exc)
 
 
 @router.post(

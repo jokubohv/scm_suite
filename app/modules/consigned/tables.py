@@ -70,11 +70,18 @@ def mk(name: str, columns: list, *, extra: list | None = None, indexes: list | N
     return table
 
 
-def _fk(local: str, ref_schema: str, ref_table: str, *, nullable: bool = False) -> ForeignKeyConstraint:
+def _fk(
+    local: str,
+    ref_schema: str,
+    ref_table: str,
+    *,
+    nullable: bool = False,
+    constraint_name: str | None = None,
+) -> ForeignKeyConstraint:
     return ForeignKeyConstraint(
         ["tenant_id", local],
         [f"{ref_schema}.{ref_table}.tenant_id", f"{ref_schema}.{ref_table}.id"],
-        name=f"fk_{ref_table}_{local}",
+        name=constraint_name or f"fk_{ref_table}_{local}",
     )
 
 
@@ -157,11 +164,14 @@ consignment_ownership_transfer = mk(
         UniqueConstraint("tenant_id", "document_number", name="uq_consignment_transfer_number"),
         CheckConstraint(f"transfer_type IN {TRANSFER_TYPES!r}", name="ck_consignment_transfer_type"),
         CheckConstraint(f"status IN {TRANSFER_STATUSES!r}", name="ck_consignment_transfer_status"),
-        UniqueConstraint(
+        # One posted transaction per transfer, but many unposted (NULL) transfers per tenant: the
+        # partial unique index replaces the old NULLS NOT DISTINCT constraint (migration 0033).
+        Index(
+            "uq_consignment_transfer_posted",
             "tenant_id",
             "posted_transaction_id",
-            name="uq_consignment_transfer_posted",
-            postgresql_nulls_not_distinct=True,
+            unique=True,
+            postgresql_where=text("posted_transaction_id IS NOT NULL"),
         ),
         _fk("consignment_agreement_id", "consigned", "consignment_agreement"),
         _fk("vendor_id", "procurement", "vendor"),
@@ -204,7 +214,14 @@ consignment_ownership_transfer_line = mk(
         CheckConstraint("from_ownership <> to_ownership", name="ck_consignment_line_ownership_pair"),
         CheckConstraint("qty > 0", name="ck_consignment_line_qty"),
         CheckConstraint("unit_cost >= 0", name="ck_consignment_line_cost"),
-        _fk("consignment_ownership_transfer_id", "consigned", "consignment_ownership_transfer"),
+        # 0027 installs the long name via ALTER TABLE ... ADD CONSTRAINT and PostgreSQL truncates
+        # identifiers to 63 bytes; pin the installed truncated name in metadata (R-31; no migration).
+        _fk(
+            "consignment_ownership_transfer_id",
+            "consigned",
+            "consignment_ownership_transfer",
+            constraint_name="fk_consignment_ownership_transfer_consignment_ownership_transfe",
+        ),
         _fk("item_id", "item_master", "item"),
         _fk("location_id", "traceability", "location"),
         _fk("uom_id", "item_master", "uom", nullable=True),

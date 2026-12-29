@@ -66,7 +66,7 @@ class CountScopeIn(BaseModel):
 
 class CountCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    count_type: Literal["MANUAL", "CALCULATED"] = "MANUAL"
+    count_type: Literal["MANUAL", "CALCULATED", "CYCLE"] = "MANUAL"
     count_date: date | None = None
     scope: CountScopeIn = Field(default_factory=CountScopeIn)
     blind_count: bool = False

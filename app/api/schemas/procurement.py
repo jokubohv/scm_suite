@@ -144,6 +144,7 @@ class ReceiptUpdate(APIModel):
     memo: str | None = None
     location_id: UUID | None = None
     lines: list[ReceiptCreateLine] | None = None
+    version: int | None = None
 
 
 class ReceiptActionOut(APIModel):
@@ -1288,19 +1289,19 @@ class ProcurementOrderRequisitionIn(ProcurementRequestDTO):
 
 
 class ProcurementPatchContractIn(ProcurementRequestDTO):
-    version: Any | None = None
+    version: int | None = None
 
 
 class ProcurementPatchItemVendorIn(ProcurementRequestDTO):
-    pass
+    version: int | None = None
 
 
 class ProcurementPatchRequisitionIn(ProcurementRequestDTO):
-    pass
+    version: int | None = None
 
 
 class ProcurementPatchVendorCategoryIn(ProcurementRequestDTO):
-    pass
+    version: int | None = None
 
 
 class ProcurementPostBillIn(ProcurementRequestDTO):

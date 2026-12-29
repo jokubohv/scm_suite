@@ -31,7 +31,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.api.deps import DbDep, Principal, PrincipalDep, require_account_creation_authority, require_scope
 from app.api.routing import SCMAPIRoute
 from app.api.schemas.common import PROBLEM_RESPONSES
-from app.api.schemas.platform import PlatformObject
+from app.api.schemas.platform import PlatformObject, TenantDetailOut
 from app.core.repositories.platform_admin import (
     DEFAULT_LIST_LIMIT,
     PlatformAdminError,
@@ -223,7 +223,7 @@ async def create_tenant(
 
 
 @router.get(
-    "/platform/tenants/{tenant_id}", response_model=PlatformObject,
+    "/platform/tenants/{tenant_id}", response_model=TenantDetailOut,
     dependencies=[Depends(require_scope(PLATFORM_TENANT_ADMIN_SCOPE))],
 )
 async def get_tenant(tenant_id: str, repo: RepoDep, _: PlatformAdminDep) -> dict[str, Any]:
@@ -234,7 +234,13 @@ async def get_tenant(tenant_id: str, repo: RepoDep, _: PlatformAdminDep) -> dict
         count = await repo.membership_count(tenant_id)
     except PlatformAdminError as exc:
         _raise(exc)
-    return {"tenant": tenant_view(row), "settings_summary": settings_summary(row), "membership_count": count}
+    return {
+        "tenant": tenant_view(row),
+        "settings_summary": settings_summary(row),
+        "membership_count": count,
+        # Top-level row version: lets SCMAPIRoute emit ETag: "<version>" for use in PATCH If-Match.
+        "version": int(row["version"]),
+    }
 
 
 @router.patch(

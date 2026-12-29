@@ -36,12 +36,19 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from app.api.deps import DbDep, PrincipalDep, require_scope, scope_registry, token_service
+from app.api.routers.platform.if_match import (
+    IfMatch,
+    parse_if_match,
+    require_matching_version,
+    stale_version,
+)
 from app.api.routing import SCMAPIRoute
 from app.api.schemas.common import PROBLEM_RESPONSES
-from app.api.schemas.platform import PlatformObject
+from app.api.schemas.platform import PlatformObject, VersionedPlatformObject
 from app.core.config import get_settings
 from app.core.platform_events import emit_platform_event, sod_blocked
 from app.core.repositories.auth import AuthRepository, hash_refresh_token
+from app.core.repositories.platform_concurrency import StaleVersionError
 from app.core.repositories.sso import (
     CONNECTION_PROTOCOLS,
     CONNECTION_STATUSES,
@@ -935,7 +942,7 @@ async def create_sso_connection(payload: ConnectionCreate, repo: RepoDep, princi
     return _connection_response(row, role_codes=codes)
 
 
-@router.get("/admin/sso-connections/{connection_id}", response_model=PlatformObject)
+@router.get("/admin/sso-connections/{connection_id}", response_model=VersionedPlatformObject)
 async def get_sso_connection(connection_id: str, repo: RepoDep, principal: ReadDep) -> dict[str, Any]:
     row = await _connection_row_or_404(repo, principal.tenant_id, connection_id)
     codes = await _connection_role_codes(repo, principal.tenant_id, row)
@@ -943,11 +950,17 @@ async def get_sso_connection(connection_id: str, repo: RepoDep, principal: ReadD
     return _connection_response(row, role_codes=codes) | {"active_identity_links": active_links}
 
 
-@router.patch("/admin/sso-connections/{connection_id}", response_model=PlatformObject)
+@router.patch("/admin/sso-connections/{connection_id}", response_model=VersionedPlatformObject)
 async def update_sso_connection(
-    connection_id: str, payload: ConnectionUpdate, repo: RepoDep, principal: ManageDep
+    connection_id: str,
+    payload: ConnectionUpdate,
+    repo: RepoDep,
+    principal: ManageDep,
+    if_match: IfMatch = None,
 ) -> dict[str, Any]:
+    expected_version = parse_if_match(if_match)
     current = await _connection_row_or_404(repo, principal.tenant_id, connection_id)
+    require_matching_version("tenant_sso_connection", expected_version, int(current.get("version") or 1))
     changes = payload.model_dump(exclude_unset=True)
     if changes.get("jit_provisioning") is True and not get_settings().sso_jit_provisioning_enabled:
         raise HTTPException(status_code=403, detail={"code": "JIT_PROVISIONING_DISABLED",
@@ -959,7 +972,16 @@ async def update_sso_connection(
     if "default_role_keys" in values:
         role_ids = await _resolve_default_role_ids(repo, principal.tenant_id, values.pop("default_role_keys"))
         values["default_role_ids"] = [as_uuid(role_id) for role_id in role_ids]
-    row = await repo.update_connection(principal.tenant_id, current["id"], values, actor_id=principal.identity_id)
+    try:
+        row = await repo.update_connection(
+            principal.tenant_id,
+            current["id"],
+            values,
+            actor_id=principal.identity_id,
+            expected_version=expected_version,
+        )
+    except StaleVersionError as exc:
+        raise stale_version(exc) from exc
     if row is None:  # pragma: no cover - race
         raise _not_found()
     await repo.audit(

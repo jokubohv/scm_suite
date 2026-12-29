@@ -93,7 +93,6 @@ def build_fragment() -> dict[str, Any]:
             if scope is None:
                 raise SystemExit(f"route {full} has no declared contract scope")
             resolved = _resolve_ref(operation, components)
-            resolved.pop("deprecated", None)
             resolved["operationId"] = (
                 f"fs06_{method}_{path.strip('/').replace('/', '_').replace('{', '').replace('}', '')}"
             )

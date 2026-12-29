@@ -5,8 +5,8 @@ from __future__ import annotations
 from app.core.models.platform import ALL_TABLES, APPEND_ONLY_TABLES, PARTITIONED_TABLES, metadata
 
 
-def test_all_34_tables_registered() -> None:
-    assert len(metadata.tables) == 34
+def test_all_35_tables_registered() -> None:
+    assert len(metadata.tables) == 35
     assert {t.name for t in ALL_TABLES} == set(metadata.tables) or {t.name for t in ALL_TABLES} == {
         name.split(".", 1)[1] for name in metadata.tables
     }
@@ -17,7 +17,9 @@ def test_standard_columns_except_documented_globals() -> None:
         if table.name == "currency":
             assert "code" in table.c and "tenant_id" in table.c
             continue
-        if table.name == "user_identity":
+        if table.name in {"user_identity", "source_document_type"}:
+            # Global exceptions: auth-only identity and the 0042 source-document registry (code PK,
+            # system reference data shared by all tenants; no tenant_id / RLS).
             assert "tenant_id" not in table.c
             continue
         assert "tenant_id" in table.c, table.name

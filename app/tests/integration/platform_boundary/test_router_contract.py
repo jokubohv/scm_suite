@@ -37,6 +37,7 @@ def test_expected_endpoint_inventory() -> None:
     expected = {
         ("GET", "/api/v1/order/demand/open"),
         ("PUT", "/api/v1/internal/order-boundary/demand-doubles"),
+        ("PUT", "/api/v1/internal/order-boundary/revenue-transactions"),
         ("GET", "/api/v1/finance/period-status"),
         ("GET", "/api/v1/reference/exchange-rates"),
         ("PUT", "/api/v1/internal/finance/exchange-rates"),

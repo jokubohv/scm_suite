@@ -12,7 +12,7 @@ from datetime import date
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from app.modules.costing import tables as ct
 from app.tests.integration.inventory_ledger.conftest import seed_world
@@ -41,7 +41,7 @@ async def test_posting_port_persists_costing_entries(db_session) -> None:
 
     result = await port.post_receipt(
         transaction_date=date(2026, 10, 23),
-        source_doc_type="TEST_RECEIPT",
+        source_doc_type="ITEM_RECEIPT",
         source_doc_id=uuid.uuid4(),
         external_ref="cost-e2e-1",
         idempotency_key="cost-e2e-key-1",
@@ -82,3 +82,49 @@ async def test_costing_settings_reads_tenant_setting_table(db_session) -> None:
     assert settings.block_when_recalc_pending is True
     assert settings.allow_provisional is False
     assert settings.rounding_mode == "PER_MOVEMENT"
+
+async def test_cost_ledger_entries_carry_explicit_fiscal_period(db_session) -> None:
+    """M-23: physical postings pass the resolved fiscal period into cost_ledger_entry."""
+    from app.modules.inventory_ledger.facade import PostingPort
+
+    world = await seed_world(db_session, code_prefix="COSTFISC")
+    await db_session.flush()
+    period_id = uuid.uuid4()
+    await db_session.execute(
+        text(
+            "INSERT INTO platform.fiscal_period (id, tenant_id, period_key, start_date, end_date, status) "
+            "VALUES (:id, :tenant, '2026-10', DATE '2026-10-01', DATE '2026-10-31', 'OPEN')"
+        ),
+        {"id": period_id, "tenant": world["tenant_id"]},
+    )
+    port = PostingPort(db_session, world["tenant_id"])
+    result = await port.post_receipt(
+        transaction_date=date(2026, 10, 23),
+        source_doc_type="ITEM_RECEIPT",
+        source_doc_id=uuid.uuid4(),
+        external_ref="cost-fiscal-1",
+        idempotency_key="cost-fiscal-key-1",
+        movements=[_receipt_movement(world)],
+    )
+    assert result["status"] == "POSTED" and result["fiscal_period_id"] == str(period_id), result
+    txn = (
+        await db_session.execute(
+            text(
+                "SELECT fiscal_period_id FROM inventory_ledger.inventory_transaction "
+                "WHERE tenant_id = :t AND id = :id"
+            ),
+            {"t": world["tenant_id"], "id": uuid.UUID(result["transaction_id"])},
+        )
+    ).scalar_one()
+    assert txn == period_id
+    entries = (
+        (await db_session.execute(
+            select(ct.cost_ledger_entry).where(
+                ct.cost_ledger_entry.c.tenant_id == world["tenant_id"],
+                ct.cost_ledger_entry.c.inventory_transaction_id == uuid.UUID(result["transaction_id"]),
+            )
+        )).mappings().all()
+    )
+    assert entries, "a costed receipt must write cost ledger entries"
+    assert {row["fiscal_period_id"] for row in entries} == {period_id}
+    assert all(row["period_shifted"] is False for row in entries)

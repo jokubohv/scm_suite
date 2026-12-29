@@ -1849,10 +1849,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -4325,10 +4324,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -8486,6 +8484,7 @@
     },
     "/api/v1/customer-parts/{id}": {
       "get": {
+        "deprecated": true,
         "operationId": "fs14_get_api_v1_customer-parts_id",
         "parameters": [
           {
@@ -10234,6 +10233,7 @@
         "x-skeleton": false
       },
       "patch": {
+        "deprecated": true,
         "operationId": "fs14_patch_api_v1_customer-parts_id",
         "parameters": [
           {
@@ -10247,11 +10247,26 @@
           },
           {
             "in": "header",
-            "name": "Idempotency-Key",
+            "name": "If-Match",
             "required": false,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -10972,6 +10987,15 @@
                       }
                     ],
                     "title": "Vendor Id"
+                  },
+                  "version": {
+                    "anyOf": [
+                      {},
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Version"
                   }
                 },
                 "title": "ExtensionsPatchCustomerPartIn",
@@ -14480,11 +14504,26 @@
           },
           {
             "in": "header",
-            "name": "Idempotency-Key",
+            "name": "If-Match",
             "required": false,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -15205,6 +15244,15 @@
                       }
                     ],
                     "title": "Vendor Id"
+                  },
+                  "version": {
+                    "anyOf": [
+                      {},
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Version"
                   }
                 },
                 "title": "ExtensionsPatchCustomerPartIn",
@@ -16997,6 +17045,17 @@
                         }
                       ],
                       "title": "Items"
+                    },
+                    "version": {
+                      "anyOf": [
+                        {
+                          "type": "integer"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "title": "Version"
                     }
                   },
                   "title": "ExtensionSettingsOut",
@@ -18592,11 +18651,26 @@
         "parameters": [
           {
             "in": "header",
-            "name": "Idempotency-Key",
+            "name": "If-Match",
             "required": false,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -19317,6 +19391,15 @@
                       }
                     ],
                     "title": "Vendor Id"
+                  },
+                  "version": {
+                    "anyOf": [
+                      {},
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Version"
                   }
                 },
                 "title": "ExtensionsPatchSettingsIn",
@@ -19370,6 +19453,17 @@
                         }
                       ],
                       "title": "Items"
+                    },
+                    "version": {
+                      "anyOf": [
+                        {
+                          "type": "integer"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "title": "Version"
                     }
                   },
                   "title": "ExtensionSettingsOut",
@@ -20963,6 +21057,7 @@
     },
     "/api/v1/items/{id}/customer-parts": {
       "get": {
+        "deprecated": true,
         "operationId": "fs14_get_api_v1_items_id_customer-parts",
         "parameters": [
           {
@@ -22749,6 +22844,7 @@
     },
     "/api/v1/items/{id}/warranty": {
       "get": {
+        "deprecated": true,
         "operationId": "fs14_get_api_v1_items_id_warranty",
         "parameters": [
           {
@@ -24542,6 +24638,7 @@
         "x-skeleton": false
       },
       "put": {
+        "deprecated": true,
         "operationId": "fs14_put_api_v1_items_id_warranty",
         "parameters": [
           {
@@ -24556,10 +24653,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -30665,10 +30761,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -35049,10 +35144,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -37571,10 +37665,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -43258,6 +43351,7 @@
     },
     "/api/v1/upc-registry/{id}": {
       "get": {
+        "deprecated": true,
         "operationId": "fs14_get_api_v1_upc-registry_id",
         "parameters": [
           {
@@ -45054,6 +45148,7 @@
     },
     "/api/v1/upc-registry/{id}/retire": {
       "post": {
+        "deprecated": true,
         "operationId": "fs14_post_api_v1_upc-registry_id_retire",
         "parameters": [
           {
@@ -45068,10 +45163,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -49395,10 +49489,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -53853,10 +53946,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -58294,10 +58386,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -60826,10 +60917,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -63414,10 +63504,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -66002,10 +66091,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -68590,10 +68678,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -71178,10 +71265,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -73761,6 +73847,7 @@
     },
     "/api/v1/warranty/claims/{id}": {
       "get": {
+        "deprecated": true,
         "operationId": "fs14_get_api_v1_warranty_claims_id",
         "parameters": [
           {
@@ -75614,6 +75701,7 @@
     },
     "/api/v1/warranty/claims/{id}/actions": {
       "post": {
+        "deprecated": true,
         "operationId": "fs14_post_api_v1_warranty_claims_id_actions",
         "parameters": [
           {
@@ -75628,10 +75716,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -78146,6 +78233,7 @@
     },
     "/api/v1/warranty/claims/{id}/approve": {
       "post": {
+        "deprecated": true,
         "operationId": "fs14_post_api_v1_warranty_claims_id_approve",
         "parameters": [
           {
@@ -78160,10 +78248,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -80734,6 +80821,7 @@
     },
     "/api/v1/warranty/claims/{id}/cancel": {
       "post": {
+        "deprecated": true,
         "operationId": "fs14_post_api_v1_warranty_claims_id_cancel",
         "parameters": [
           {
@@ -80748,10 +80836,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -83322,6 +83409,7 @@
     },
     "/api/v1/warranty/claims/{id}/complete": {
       "post": {
+        "deprecated": true,
         "operationId": "fs14_post_api_v1_warranty_claims_id_complete",
         "parameters": [
           {
@@ -83336,10 +83424,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -85910,6 +85997,7 @@
     },
     "/api/v1/warranty/claims/{id}/reject": {
       "post": {
+        "deprecated": true,
         "operationId": "fs14_post_api_v1_warranty_claims_id_reject",
         "parameters": [
           {
@@ -85924,10 +86012,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -88498,6 +88585,7 @@
     },
     "/api/v1/warranty/claims/{id}/validate": {
       "post": {
+        "deprecated": true,
         "operationId": "fs14_post_api_v1_warranty_claims_id_validate",
         "parameters": [
           {
@@ -88512,10 +88600,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -94751,10 +94838,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -97320,10 +97406,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -99686,6 +99771,7 @@
     },
     "/api/v1/warranty/registrations/{id}": {
       "get": {
+        "deprecated": true,
         "operationId": "fs14_get_api_v1_warranty_registrations_id",
         "parameters": [
           {
@@ -101529,6 +101615,7 @@
     },
     "/api/v1/warranty/registrations/{id}/void": {
       "post": {
+        "deprecated": true,
         "operationId": "fs14_post_api_v1_warranty_registrations_id_void",
         "parameters": [
           {
@@ -101543,10 +101630,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -105776,10 +105862,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -110062,11 +110147,26 @@
         "parameters": [
           {
             "in": "header",
-            "name": "Idempotency-Key",
+            "name": "If-Match",
             "required": false,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -110796,6 +110896,15 @@
                       }
                     ],
                     "title": "Vendor Id"
+                  },
+                  "version": {
+                    "anyOf": [
+                      {},
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Version"
                   }
                 },
                 "title": "ExtensionsPatchRepairOrderCollectionIn",
@@ -112619,10 +112728,9 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -115176,11 +115284,26 @@
           },
           {
             "in": "header",
-            "name": "Idempotency-Key",
+            "name": "If-Match",
             "required": false,
             "schema": {
-              "maxLength": 255,
-              "minLength": 1,
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "title": "Idempotency-Key",
               "type": "string"
             }
           }
@@ -115901,6 +116024,15 @@
                       }
                     ],
                     "title": "Vendor Id"
+                  },
+                  "version": {
+                    "anyOf": [
+                      {},
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Version"
                   }
                 },
                 "title": "ExtensionsPatchRepairOrderIn",

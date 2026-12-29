@@ -321,9 +321,7 @@ class NumberedService:
         tenant_id: UUID | str,
         item_id: UUID | str,
         serial_number: str,
-        specific_cost: Decimal | str | None = None,
         ownership: str = "OWNED",
-        customer_ref: str | None = None,
         actor_id: UUID | str | None = None,
     ) -> dict[str, Any]:
         await self.require_enabled(tenant_id)
@@ -331,8 +329,6 @@ class NumberedService:
         number = validate_serial_number(serial_number)
         if ownership not in t.OWNERSHIP_VALUES:
             raise ValidationError("invalid ownership", details={"ownership": ownership})
-        if specific_cost is not None and Decimal(str(specific_cost)) < 0:
-            raise ValidationError("specific_cost must be >= 0", details={"field": "specific_cost"})
         existing = await self.repository.get_serial_by_number(tenant_id, item_id, number)
         if existing is not None:
             raise SerialConflict("serial_number already exists for this item", details={"serial_id": existing["id"]})
@@ -345,8 +341,6 @@ class NumberedService:
                     "serial_number": number,
                     "state": "UNKNOWN",
                     "ownership": ownership,
-                    "specific_cost": specific_cost,
-                    "customer_ref": customer_ref,
                 }
             )
         except IntegrityError as exc:
@@ -540,6 +534,9 @@ class NumberedService:
         allocations: list[dict[str, Any]] = []
         remaining = required
         for row in sorted(rows, key=fefo_order_key):
+            # W1/0040: lot committed is derived from active allocations that reference the lot
+            # (inventory_balance_lot.qty_committed was retired); on-hand minus that allocation
+            # commitment is the FEFO available quantity.
             available = Decimal(str(row.get("qty_on_hand") or 0)) - Decimal(str(row.get("qty_committed") or 0))
             if available <= 0:
                 continue

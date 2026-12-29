@@ -88,9 +88,7 @@ class SerialRegister(BaseModel):
     model_config = ConfigDict(extra="forbid")
     item_id: UUID
     serial_number: str
-    specific_cost: str | None = Field(default=None, pattern=r"^\d+(\.\d+)?$")
     ownership: str = "OWNED"
-    customer_ref: str | None = None
 
 
 class ValidateIn(BaseModel):
@@ -429,9 +427,7 @@ async def register_serial(
             tenant_id=principal.tenant_id,
             item_id=body.item_id,
             serial_number=body.serial_number,
-            specific_cost=body.specific_cost,
             ownership=body.ownership,
-            customer_ref=body.customer_ref,
             actor_id=principal.identity_id,
         ),
         status=201,
@@ -492,7 +488,6 @@ async def list_item_serials(
     gate: Gate,
     state: str | None = None,
     location_id: UUID | None = None,
-    customer_ref: str | None = None,
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
 ) -> dict[str, Any]:
@@ -502,7 +497,6 @@ async def list_item_serials(
         item_id=item_id,
         state=state,
         current_location_id=location_id,
-        customer_ref=customer_ref,
         limit=limit,
         offset=offset,
     )
@@ -517,7 +511,6 @@ async def list_serials(
     item_id: UUID | None = None,
     state: str | None = None,
     location_id: UUID | None = None,
-    customer_ref: str | None = None,
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
 ) -> dict[str, Any]:
@@ -527,7 +520,6 @@ async def list_serials(
         item_id=item_id,
         state=state,
         current_location_id=location_id,
-        customer_ref=customer_ref,
         limit=limit,
         offset=offset,
     )

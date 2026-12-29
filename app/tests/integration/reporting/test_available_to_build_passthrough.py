@@ -7,7 +7,7 @@ No local ATB formula is allowed (RULE-RPT-ATB): the materialised view projects t
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -61,7 +61,7 @@ async def _emit_atb(
         "location_id": str(location_id),
         "level_mode": "ALL_LEVELS",
         "basis": "ON_HAND",
-        "as_of": "2026-10-23",
+        "as_of": datetime.now(UTC).date().isoformat(),
         "buildable_qty": buildable_qty,
         "limiting_component": {"component_item_id": str(uuid.uuid4()), "available": "12", "qty_per": "2"},
         "limiting_component_id": str(uuid.uuid4()),
@@ -108,6 +108,14 @@ async def test_v21_projects_latest_fs09_atb_event(db_session: AsyncSession) -> N
     tenant_a = await _new_tenant(db_session, "V21A")
     assembly = uuid.uuid4()
     location = uuid.uuid4()
+    # outbox_event is range-partitioned by occurred_at (migrations create the previous, current and
+    # next two months). Use recent timestamps inside the current month's partition instead of a
+    # hard-coded historical date that eventually falls outside those partitions.
+    now = datetime.now(UTC)
+    month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    older = max(now - timedelta(hours=2), month_start)
+    middle = max(now - timedelta(hours=1), month_start + timedelta(seconds=1))
+    latest = max(now, middle + timedelta(seconds=2))
     # Older calculation (deterministically superseded) then the latest calculation.
     await _emit_atb(
         db_session,
@@ -116,7 +124,7 @@ async def test_v21_projects_latest_fs09_atb_event(db_session: AsyncSession) -> N
         location_id=location,
         buildable_qty="5",
         input_hash="old-hash",
-        occurred_at="2026-10-22T10:00:00+00:00",
+        occurred_at=older,
     )
     await _emit_atb(
         db_session,
@@ -125,7 +133,7 @@ async def test_v21_projects_latest_fs09_atb_event(db_session: AsyncSession) -> N
         location_id=location,
         buildable_qty="9",
         input_hash="new-hash",
-        occurred_at="2026-10-23T10:00:00+00:00",
+        occurred_at=latest,
     )
     await _emit_atb(
         db_session,
@@ -135,7 +143,7 @@ async def test_v21_projects_latest_fs09_atb_event(db_session: AsyncSession) -> N
         buildable_qty="7",
         input_hash="middle-hash",
         policy_version="atb-v1",
-        occurred_at="2026-10-23T09:00:00+00:00",
+        occurred_at=middle,
     )
     refreshed = await refresh_materialized_views(db_session, concurrent=False)
     assert any(row["view_name"] == "v_available_to_build" and row["refreshed"] for row in refreshed)

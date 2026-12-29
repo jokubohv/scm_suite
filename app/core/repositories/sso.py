@@ -39,6 +39,7 @@ from app.core.models.platform import (
     user_session,
 )
 from app.core.platform_events import audit_recorded, emit_platform_event
+from app.core.repositories.platform_concurrency import StaleVersionError
 
 CONNECTION_PROTOCOLS = ("SAML", "OIDC", "LDAP_AD")
 CONNECTION_STATUSES = ("DRAFT", "TESTING", "ACTIVE", "DISABLED", "ERROR")
@@ -223,28 +224,44 @@ class SsoRepository:
         values: Mapping[str, Any],
         *,
         actor_id: UUID | str | None,
+        expected_version: int | None = None,
     ) -> dict[str, Any] | None:
         current = await self.get_connection_row(tenant_id, connection_id)
         if current is None:
             return None
+        current_version = int(current.get("version") or 1)
+        if expected_version is not None and expected_version != current_version:
+            raise StaleVersionError(
+                resource="tenant_sso_connection",
+                expected_version=expected_version,
+                current_version=current_version,
+            )
         payload = {column: values[column] for column in CONNECTION_WRITABLE if column in values}
         if not payload:
             return current
         payload = _with_audit(payload, as_uuid(actor_id), creating=False)
-        await self.session.execute(
-            update(tenant_sso_connection)
-            .where(
-                and_(
-                    tenant_sso_connection.c.tenant_id == current["tenant_id"],
-                    tenant_sso_connection.c.id == current["id"],
-                )
+        stmt = update(tenant_sso_connection).where(
+            and_(
+                tenant_sso_connection.c.tenant_id == current["tenant_id"],
+                tenant_sso_connection.c.id == current["id"],
             )
-            .values(
+        )
+        if expected_version is not None:
+            stmt = stmt.where(tenant_sso_connection.c.version == expected_version)
+        result = await self.session.execute(
+            stmt.values(
                 **payload,
                 version=tenant_sso_connection.c.version + 1,
                 updated_at=utc_now(),
             )
         )
+        if expected_version is not None and int(getattr(result, "rowcount", 0) or 0) != 1:
+            latest = await self.get_connection_row(tenant_id, connection_id)
+            raise StaleVersionError(
+                resource="tenant_sso_connection",
+                expected_version=expected_version,
+                current_version=int(latest["version"]) if latest is not None else 0,
+            )
         return await self.get_connection_row(tenant_id, connection_id)
 
     async def set_connection_status(

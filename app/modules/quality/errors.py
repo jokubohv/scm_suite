@@ -49,6 +49,12 @@ class ValidationError(QualityError):
     http_status = 422
 
 
+class PreconditionInvalid(ValidationError):
+    """Malformed ``If-Match`` header or body/header version mismatch (422)."""
+
+    code = "PRECONDITION_INVALID"
+
+
 class SpecLineLimit(ValidationError):
     code = "SPEC_LINE_LIMIT"
 
@@ -90,6 +96,12 @@ class VersionConflict(QualityError):
     http_status = 412
 
 
+class StaleVersion(VersionConflict):
+    """Optimistic-concurrency failure: the row version does not match ``If-Match`` (412)."""
+
+    code = "STALE_VERSION"
+
+
 class DomainDisabled(QualityError):
     code = "DOMAIN_DISABLED"
 
@@ -105,12 +117,14 @@ __all__ = [
     "InvalidStateTransition",
     "NotFoundError",
     "PlanNotFound",
+    "PreconditionInvalid",
     "QualityError",
     "QualityHoldStatusInvalid",
     "QueueNotFound",
     "SpecLineLimit",
     "SpecNotFound",
     "SpecVersionImmutable",
+    "StaleVersion",
     "TriggerNotFound",
     "TriggerTargetRequired",
     "ValidationError",

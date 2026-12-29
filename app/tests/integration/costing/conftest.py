@@ -187,6 +187,24 @@ async def _seed_locations(db_session: Any, tenant_id: UUID, location_ids: tuple[
         )
 
 
+async def _seed_inventory_status(db_session: Any, tenant_id: UUID, *, code: str = "AVAILABLE") -> UUID:
+    """Default ON_HAND inventory status (needed by T-24/T-25 value-only postings)."""
+    status_id = uuid4()
+    await db_session.execute(
+        text(
+            """
+            INSERT INTO traceability.inventory_status
+                (id, tenant_id, code, name, is_available_for_allocation, is_committable, is_sellable,
+                 is_consigned, is_default, is_system, is_active, created_at, updated_at, version)
+            VALUES
+                (:id, :tenant_id, :code, :name, true, true, true, false, true, true, true, now(), now(), 1)
+            """
+        ),
+        {"id": status_id, "tenant_id": tenant_id, "code": code, "name": code},
+    )
+    return status_id
+
+
 async def _enable_flag(db_session: Any, tenant_id: UUID, enabled: bool = True) -> None:
     await db_session.execute(
         p.feature_flag.insert().values(
@@ -208,6 +226,8 @@ async def seeded(db_session: Any) -> dict[str, Any]:
     await _seed_item_master(db_session, OTHER_TENANT_ID, suffix="2", item_ids=(OTHER_ITEM,))
     await _seed_locations(db_session, TENANT_ID, (LOCATION_ID, OTHER_LOCATION_ID))
     await _seed_locations(db_session, OTHER_TENANT_ID, (uuid4(),))
+    status_id = await _seed_inventory_status(db_session, TENANT_ID)
+    await _seed_inventory_status(db_session, OTHER_TENANT_ID)
     await _enable_flag(db_session, TENANT_ID)
     await _enable_flag(db_session, OTHER_TENANT_ID)
     await db_session.flush()
@@ -220,6 +240,7 @@ async def seeded(db_session: Any) -> dict[str, Any]:
         "other_item": str(OTHER_ITEM),
         "location_id": str(LOCATION_ID),
         "other_location_id": str(OTHER_LOCATION_ID),
+        "status_id": str(status_id),
     }
 
 

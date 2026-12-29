@@ -305,7 +305,8 @@ async def test_openapi_contract_is_complete() -> None:
     )
     assert spec.get("security")
     reports = [p for p in spec["paths"] if p.startswith("/api/v1/reports")]
-    assert len(reports) == 22
+    # 24 pre-tranche-2 report paths + /reports/revenue + /reports/revenue-detail.
+    assert len(reports) == 26
 
 
 async def test_p1_routes_use_native_fastapi_response_models() -> None:

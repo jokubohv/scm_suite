@@ -36,6 +36,8 @@ LINE_STATUSES = ("PENDING", "COUNTED", "RECOUNT_REQUIRED", "APPROVED", "REJECTED
 FILTER_TYPES = ("LOCATION", "ZONE", "BIN", "ITEM", "ITEM_CATEGORY", "ABC_CLASS", "STATUS")
 FILTER_OPERATORS = ("INCLUDE", "EXCLUDE")
 OWNERSHIPS = ("OWNED", "CONSIGNED")
+#: A count position is always an on-hand position; in-transit quantities are never counted.
+POSITION_QTY_CLASS = "ON_HAND"
 
 PLAN_TRANSITIONS: dict[str, set[str]] = {
     "ACTIVE": {"PAUSED", "ARCHIVED"},
@@ -127,6 +129,7 @@ class CountPosition:
     lot_id: str | None = None
     serial_id: str | None = None
     ownership: str = "OWNED"
+    qty_class: str = POSITION_QTY_CLASS
     item_category_id: str | None = None
     abc_class: str | None = None
     location_included: bool = True
@@ -134,6 +137,12 @@ class CountPosition:
     def __post_init__(self) -> None:
         if self.ownership not in OWNERSHIPS:
             raise CountsValidationError(f"unknown ownership {self.ownership!r}")
+        if self.qty_class != POSITION_QTY_CLASS:
+            raise CountsValidationError(
+                f"count positions require qty_class={POSITION_QTY_CLASS!r}; got {self.qty_class!r}"
+            )
+        if not str(self.uom_id or "").strip():
+            raise CountsValidationError("count position requires a non-empty base uom_id")
         object.__setattr__(self, "qty_on_hand", q12(self.qty_on_hand))
         object.__setattr__(self, "value_base", q12(self.value_base))
 
@@ -224,6 +233,12 @@ class SnapshotRow:
     recalculated_from_id: str | None = None
 
     def as_values(self, tenant_id: str | UUID) -> dict[str, Any]:
+        uom_id = str(self.position.uom_id or "").strip()
+        if not uom_id:
+            raise CountsValidationError(
+                "count snapshot row requires a non-empty uom_id",
+                details={"inventory_count_id": str(self.inventory_count_id)},
+            )
         return {
             "id": uuid4(),
             "tenant_id": tenant_id,
@@ -235,6 +250,10 @@ class SnapshotRow:
             "serial_id": self.position.serial_id,
             "inventory_status_id": self.position.inventory_status_id,
             "ownership": self.position.ownership,
+            # M-17/I-11: every new snapshot carries the base UoM captured from its position and is
+            # explicitly an ON_HAND position (IN_TRANSIT is never counted).
+            "uom_id": uom_id,
+            "qty_class": self.position.qty_class,
             "snapshot_qty": self.position.qty_on_hand,
             "snapshot_value_base": self.position.value_base,
             "snapshot_ledger_sequence": self.position.ledger_sequence,
@@ -420,6 +439,33 @@ def assert_postable_lines(lines: Sequence[Mapping[str, Any]], *, group_average_i
             )
 
 
+def assert_postable_consigned_lines(
+    lines: Sequence[Mapping[str, Any]], *, group_average_item_ids: Sequence[str] = ()
+) -> None:
+    """D-15: consigned count variance posts through T-23; serial qty ∈ {0,1} and group-average excluded."""
+    group_average = {str(item).lower() for item in group_average_item_ids}
+    for line in lines:
+        if line.get("counted_qty") is None:
+            continue
+        ownership = str(line.get("ownership", "OWNED")).upper()
+        if ownership != "CONSIGNED":
+            raise CountsValidationError(
+                "T-23 consigned adjustment only posts CONSIGNED positions",
+                code="COUNT_OWNERSHIP_MISMATCH",
+                details={"line_id": str(line.get("id")), "ownership": ownership},
+            )
+        variance = line_variance(line["counted_qty"], line["snapshot_qty"]) or ZERO
+        if variance == ZERO:
+            continue
+        if line.get("serial_id") is not None and abs(variance) > ONE:
+            raise CountsValidationError("serial count line variance must be within one unit")
+        if str(line.get("item_id", "")).lower() in group_average:
+            raise ProhibitedCountType(
+                "group-average positions cannot post count variances",
+                details={"line_id": str(line.get("id")), "reason": "GROUP_AVERAGE_WORKSHEET_PROHIBITED"},
+            )
+
+
 def build_t20_movements(
     *,
     count: Mapping[str, Any],
@@ -432,7 +478,15 @@ def build_t20_movements(
     for line in lines:
         if line.get("counted_qty") is None:
             continue
-        variance = line_variance(line["counted_qty"], line["snapshot_qty"])
+        # T-20 is the OWNED adjustment path only (INV-23 / D-15). Consigned variance must be posted
+        # through T-23; keep the guard here so a mixed line set can never leak into T-20.
+        ownership = str(line.get("ownership", "OWNED")).upper()
+        if ownership != "OWNED":
+            raise ProhibitedCountType(
+                "T-20 count variance only posts OWNED positions; consigned variance routes through T-23",
+                details={"line_id": str(line.get("id")), "ownership": ownership},
+            )
+        variance = line_variance(line["counted_qty"], line["snapshot_qty"]) or ZERO
         if variance == ZERO:
             continue
         uom = line.get("uom_id") or default_uom_id
@@ -443,6 +497,7 @@ def build_t20_movements(
             "location_id": str(line["location_id"]),
             "inventory_status_id": str(line["inventory_status_id"]),
             "ownership": str(line.get("ownership", "OWNED")),
+            "qty_class": POSITION_QTY_CLASS,
             "qty": variance,
             "qty_uom": variance,
             "conversion_factor": ONE,
@@ -455,6 +510,66 @@ def build_t20_movements(
                 else None
             ),
             "value_base": ZERO,
+        }
+        for field_name in ("bin_id", "lot_id", "serial_id"):
+            if line.get(field_name) is not None:
+                movement[field_name] = str(line[field_name])
+        if reason_code_id is not None:
+            movement["reason_code_id"] = str(reason_code_id)
+        movements.append(movement)
+    return movements
+
+
+def build_t23_movements(
+    *,
+    count: Mapping[str, Any],
+    lines: Sequence[Mapping[str, Any]],
+    reason_code_id: str | None = None,
+    default_uom_id: str | None = None,
+) -> list[dict[str, Any]]:
+    """Build T-23 CONSIGNED_ADJUST movements for approved consigned count variance (D-15).
+
+    Source document is the inventory count itself (DATA-MODEL T-23 allows ``count (consigned)``).
+    Owned lines are never accepted here; the owned path is exactly one T-20.
+    """
+    movements: list[dict[str, Any]] = []
+    for line in lines:
+        if line.get("counted_qty") is None:
+            continue
+        ownership = str(line.get("ownership", "OWNED")).upper()
+        if ownership != "CONSIGNED":
+            raise CountsValidationError(
+                "T-23 consigned adjustment only posts CONSIGNED positions",
+                code="COUNT_OWNERSHIP_MISMATCH",
+                details={"line_id": str(line.get("id")), "ownership": ownership},
+            )
+        variance = line_variance(line["counted_qty"], line["snapshot_qty"]) or ZERO
+        if variance == ZERO:
+            continue
+        uom = line.get("uom_id") or default_uom_id
+        if uom is None:
+            raise CountsValidationError("count line is missing its base UoM", details={"line_id": str(line.get("id"))})
+        snapshot_qty = q12(line.get("snapshot_qty", 0))
+        unit_cost = (
+            q12(line["snapshot_value_base"]) / snapshot_qty
+            if line.get("snapshot_value_base") is not None and snapshot_qty != ZERO
+            else None
+        )
+        value_base = q12(variance * unit_cost) if unit_cost is not None else ZERO
+        movement: dict[str, Any] = {
+            "item_id": str(line["item_id"]),
+            "location_id": str(line["location_id"]),
+            "inventory_status_id": str(line["inventory_status_id"]),
+            "ownership": "CONSIGNED",
+            "qty_class": POSITION_QTY_CLASS,
+            "qty": variance,
+            "qty_uom": variance,
+            "conversion_factor": ONE,
+            "uom_id": str(uom),
+            "movement_type": "CONSIGNED_ADJUST",
+            "source_line_ref": str(line.get("id")),
+            "unit_cost": unit_cost,
+            "value_base": value_base,
         }
         for field_name in ("bin_id", "lot_id", "serial_id"):
             if line.get(field_name) is not None:
@@ -485,6 +600,26 @@ def build_t20_command(
     }
 
 
+def build_t23_command(
+    *,
+    count: Mapping[str, Any],
+    lines: Sequence[Mapping[str, Any]],
+    reason_code_id: str | None = None,
+    idempotency_key: str | None = None,
+) -> dict[str, Any]:
+    movements = build_t23_movements(count=count, lines=lines, reason_code_id=reason_code_id)
+    return {
+        "posting_type": "T-23",
+        "transaction_date": count["count_date"],
+        "source_doc_type": "INVENTORY_COUNT",
+        "source_doc_id": str(count["id"]),
+        "external_ref": str(count["count_number"]),
+        "idempotency_key": idempotency_key or f"count:{count['id']}:consigned",
+        "memo": f"Inventory count {count['count_number']} consigned variance",
+        "movements": movements,
+    }
+
+
 def count_ref(count: Mapping[str, Any]) -> dict[str, Any]:
     return {
         "count_id": str(count["id"]),
@@ -511,6 +646,21 @@ def assert_snapshot_consistency(lines: Sequence[Mapping[str, Any]], snapshots: S
             raise CountsValidationError("count line has no snapshot revision", details={"line_id": str(line.get("id"))})
         if q12(latest_row["snapshot_qty"]) != q12(line["snapshot_qty"]):
             raise CountsValidationError("count line snapshot differs from the latest revision (DM-CNT-01)", details={"line_id": str(line.get("id"))})
+        qty_class = latest_row.get("qty_class")
+        if qty_class is not None and str(qty_class).upper() != POSITION_QTY_CLASS:
+            raise CountsValidationError(
+                "count snapshot carries a non-ON_HAND qty_class",
+                details={"line_id": str(line.get("id")), "qty_class": str(qty_class)},
+            )
+        line_uom = line.get("uom_id")
+        if line_uom is None or str(line_uom).strip() == "":
+            raise CountsValidationError("count line is missing its base UoM", details={"line_id": str(line.get("id"))})
+        snapshot_uom = latest_row.get("uom_id")
+        if snapshot_uom is not None and str(snapshot_uom) != str(line_uom):
+            raise CountsValidationError(
+                "count line UoM differs from the latest snapshot revision",
+                details={"line_id": str(line.get("id")), "uom_id": str(line_uom), "snapshot_uom_id": str(snapshot_uom)},
+            )
 
 
 def derive_counted_snapshot(lines: Sequence[Mapping[str, Any]], recount: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
@@ -541,18 +691,22 @@ __all__ = [
     "FREQUENCY_DAYS",
     "LINE_STATUSES",
     "PLAN_TRANSITIONS",
+    "POSITION_QTY_CLASS",
     "SnapshotRow",
     "ToleranceDecision",
     "assert_count_transition",
     "assert_line_transition",
     "assert_plan_transition",
     "assert_postable_lines",
+    "assert_postable_consigned_lines",
     "assert_snapshot_consistency",
     "blind_line",
     "build_count_lines",
     "build_snapshot_rows",
     "build_t20_command",
     "build_t20_movements",
+    "build_t23_command",
+    "build_t23_movements",
     "count_ref",
     "derive_counted_snapshot",
     "evaluate_filters",

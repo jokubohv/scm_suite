@@ -81,6 +81,21 @@ def install_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(RequestValidationError)
     async def _validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
         details = [{"loc": list(item.get("loc", [])), "msg": item.get("msg", ""), "type": item.get("type", "")} for item in exc.errors()]
+        # A missing mandatory Idempotency-Key is a client command error with a long-standing stable
+        # code (400 IDEMPOTENCY_KEY_REQUIRED), not a generic body-validation 422. The header is now
+        # declared required in OpenAPI for the item-master/ledger write surfaces; keep the error
+        # contract consistent for callers while the framework rejects the request before the handler.
+        for error in exc.errors():
+            loc = tuple(error.get("loc") or ())
+            if (
+                error.get("type") == "missing"
+                and len(loc) >= 2
+                and str(loc[0]).lower() == "header"
+                and str(loc[1]).lower() == "idempotency-key"
+            ):
+                return problem_response(
+                    request, 400, "IDEMPOTENCY_KEY_REQUIRED", "Idempotency-Key header is required", details
+                )
         return problem_response(request, 422, "VALIDATION_ERROR", "Request validation failed", details)
 
     @app.exception_handler(AuthenticationError)

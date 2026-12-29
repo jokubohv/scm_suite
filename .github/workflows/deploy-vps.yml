@@ -50,6 +50,12 @@ jobs:
           python -m app.contracts.cli generate --check
           python -m app.contracts.cli lint
           python tools/export_runtime_openapi.py --check
+      - name: Provenance backfill dry-run (fresh rebuild no-op; read-only)
+        run: python tools/provenance_backfill.py --dsn "$DATABASE_URL" --label release-verify --json --output "$RUNNER_TEMP/provenance-backfill.json"
+      - name: Provenance completeness gates (P-00..P-07)
+        run: python tools/provenance_checks.py --dsn "$DATABASE_URL" --label release-verify --json --output "$RUNNER_TEMP/provenance-gates.json"
+      - name: Generated-SDK smoke (offline)
+        run: python tools/sdk_smoke.py --out-dir "$RUNNER_TEMP/sdk-smoke"
       - name: Tests
         run: pytest -q
 

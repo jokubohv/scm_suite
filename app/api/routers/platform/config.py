@@ -26,9 +26,11 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.api.deps import DbDep, PrincipalDep, require_scope
+from app.api.routers.platform.if_match import IfMatch
+from app.api.routers.platform.if_match import parse_if_match as parse_platform_if_match
 from app.api.routing import SCMAPIRoute
 from app.api.schemas.common import PROBLEM_RESPONSES
-from app.api.schemas.platform import PlatformObject
+from app.api.schemas.platform import PlatformObject, VersionedPlatformObject
 from app.core.repositories.config import (
     ConfigError,
     ConfigRepository,
@@ -186,7 +188,7 @@ async def create_currency(
         raise _http_error(exc) from exc
 
 
-@router.get("/admin/currencies/{code}", response_model=PlatformObject, dependencies=[Depends(require_scope(REFERENCE_READ))])
+@router.get("/admin/currencies/{code}", response_model=VersionedPlatformObject, dependencies=[Depends(require_scope(REFERENCE_READ))])
 async def get_currency(code: str, repo: RepoDep, _: ReferenceReader) -> dict[str, Any]:
     try:
         currency = await repo.get_currency(code)
@@ -302,7 +304,7 @@ async def create_custom_field(
         raise _http_error(exc) from exc
 
 
-@router.get("/admin/custom-fields/{field_def_id}", response_model=PlatformObject, dependencies=[Depends(require_scope(CUSTOM_FIELD_MANAGE))])
+@router.get("/admin/custom-fields/{field_def_id}", response_model=VersionedPlatformObject, dependencies=[Depends(require_scope(CUSTOM_FIELD_MANAGE))])
 async def get_custom_field(field_def_id: str, repo: RepoDep, principal: PrincipalDep, _: CustomFieldManager) -> dict[str, Any]:
     field = await repo.get_custom_field(principal.tenant_id, field_def_id)
     if field is None:
@@ -380,7 +382,7 @@ async def list_feature_flags_alias(
     return await _list_flags(repo, tenant_id=principal.tenant_id, flag_key=flag_key)
 
 
-@router.get("/admin/flags/{flag_key}", response_model=PlatformObject, response_model_exclude_none=True, dependencies=[Depends(require_scope(FLAG_MANAGE))])
+@router.get("/admin/flags/{flag_key}", response_model=VersionedPlatformObject, response_model_exclude_none=True, dependencies=[Depends(require_scope(FLAG_MANAGE))])
 async def get_flag(flag_key: str, repo: RepoDep, principal: PrincipalDep, _: FlagManager) -> dict[str, Any]:
     try:
         flag = await repo.get_feature_flag(principal.tenant_id, flag_key)
@@ -391,34 +393,46 @@ async def get_flag(flag_key: str, repo: RepoDep, principal: PrincipalDep, _: Fla
     return flag
 
 
-@router.patch("/admin/flags/{flag_key}", response_model=PlatformObject)
+@router.patch("/admin/flags/{flag_key}", response_model=VersionedPlatformObject)
 async def set_flag(
     flag_key: str,
     body: FeatureFlagUpdate,
     repo: RepoDep,
     principal: PrincipalDep,
     _: FlagManager,
+    if_match: IfMatch = None,
 ) -> dict[str, Any]:
     try:
+        expected_version = parse_platform_if_match(if_match)
         return await repo.set_feature_flag(
-            principal.tenant_id, flag_key, body.model_dump(), actor_id=principal.app_user_id
+            principal.tenant_id,
+            flag_key,
+            body.model_dump(),
+            actor_id=principal.app_user_id,
+            expected_version=expected_version,
         )
     except ConfigError as exc:
         raise _http_error(exc) from exc
 
 
-@router.put("/admin/feature-flags/{flag_key}", response_model=PlatformObject)
+@router.put("/admin/feature-flags/{flag_key}", response_model=VersionedPlatformObject)
 async def set_flag_put_alias(
     flag_key: str,
     body: FeatureFlagUpdate,
     repo: RepoDep,
     principal: PrincipalDep,
     _: FlagManager,
+    if_match: IfMatch = None,
 ) -> dict[str, Any]:
     """FS-00 §6 PUT alias (same tenant-scoped, audited, idempotent upsert as PATCH)."""
     try:
+        expected_version = parse_platform_if_match(if_match)
         return await repo.set_feature_flag(
-            principal.tenant_id, flag_key, body.model_dump(), actor_id=principal.app_user_id
+            principal.tenant_id,
+            flag_key,
+            body.model_dump(),
+            actor_id=principal.app_user_id,
+            expected_version=expected_version,
         )
     except ConfigError as exc:
         raise _http_error(exc) from exc

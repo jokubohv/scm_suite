@@ -378,6 +378,7 @@ class AtpRebuildOut(APIModel):
 
 class PlanningPreferencesOut(APIModel):
     enabled: bool | None = None
+    version: int | None = None
     policy_versions: dict[str, str] = Field(default_factory=dict)
     defaults: dict[str, Any] = Field(default_factory=dict)
 
@@ -496,6 +497,7 @@ class ReorderReminderPage(Page[OrderItemOut]):
 
 
 class PlanningRulePatch(APIModel):
+    version: int | None = None
     name: str | None = None
     allowed_supply_types: list[str] | None = None
     lot_sizing: str | None = None
@@ -518,6 +520,7 @@ class RuleScopesIn(APIModel):
 
 
 class TimeFencePatch(APIModel):
+    version: int | None = None
     scope_type: str | None = None
     fence_days: int | None = None
     behavior: str | None = None
@@ -526,6 +529,7 @@ class TimeFencePatch(APIModel):
 
 
 class DrpNetworkPatch(APIModel):
+    version: int | None = None
     name: str | None = None
     status: str | None = None
     effective_from: date | None = None

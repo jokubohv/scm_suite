@@ -102,6 +102,18 @@ class ConfigStale(ConfigError):
     status_code = 412
 
 
+class ConfigStaleVersion(ConfigError):
+    """``If-Match`` precondition failed on routes standardised on ``412 STALE_VERSION``.
+
+    The pre-existing currency/custom-field/tenant-configuration routes keep :class:`ConfigStale`
+    (``412 PRECONDITION_FAILED``); feature flags were brought under If-Match in the FS-00 admin
+    follow-up and use the shared ``STALE_VERSION`` code.
+    """
+
+    code = "STALE_VERSION"
+    status_code = 412
+
+
 # ----------------------------------------------------------------------------------------------
 # Pure validation helpers (unit-tested without a database)
 # ----------------------------------------------------------------------------------------------
@@ -1053,9 +1065,20 @@ class ConfigRepository:
         payload: Mapping[str, Any],
         *,
         actor_id: str | UUID | None,
+        expected_version: int | None = None,
     ) -> dict[str, Any]:
         normalized = validate_flag_key(flag_key)
         current = await self.get_feature_flag(tenant_id, normalized)
+        current_version = int(current["version"]) if current is not None else 0
+        if expected_version is not None and expected_version != current_version:
+            raise ConfigStaleVersion(
+                "feature flag version does not match If-Match",
+                details={
+                    "resource": "feature_flag",
+                    "expected_version": expected_version,
+                    "current_version": current_version,
+                },
+            )
         values = flag_change_values(current, payload, actor_id=actor_id, now=datetime.now(UTC))
         if values is not None:
             if current is None:
@@ -1068,14 +1091,26 @@ class ConfigRepository:
                     )
                 )
             else:
-                await self.session.execute(
+                stmt = (
                     update(p.feature_flag)
                     .where(
                         p.feature_flag.c.tenant_id == tenant_id,
                         p.feature_flag.c.flag_key == normalized,
                     )
-                    .values(**values, version=p.feature_flag.c.version + 1)
                 )
+                if expected_version is not None:
+                    stmt = stmt.where(p.feature_flag.c.version == expected_version)
+                result = await self.session.execute(stmt.values(**values, version=p.feature_flag.c.version + 1))
+                if expected_version is not None and int(getattr(result, "rowcount", 0) or 0) != 1:
+                    latest = await self.get_feature_flag(tenant_id, normalized)
+                    raise ConfigStaleVersion(
+                        "feature flag version does not match If-Match",
+                        details={
+                            "resource": "feature_flag",
+                            "expected_version": expected_version,
+                            "current_version": int(latest["version"]) if latest is not None else 0,
+                        },
+                    )
             updated = await self.get_feature_flag(tenant_id, normalized)
             if updated is None:  # pragma: no cover - write/read race only
                 raise ConfigConflict("feature flag was not persisted", code="FLAG_NOT_FOUND")

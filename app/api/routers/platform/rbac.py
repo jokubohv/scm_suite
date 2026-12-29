@@ -23,12 +23,24 @@ from pydantic import BaseModel, Field
 from sqlalchemy import insert, select
 
 from app.api.deps import DbDep, PrincipalDep, require_account_creation_authority, require_scope, scope_registry
+from app.api.routers.platform.if_match import (
+    IfMatch,
+    parse_if_match,
+    require_matching_version,
+    stale_version,
+)
 from app.api.routing import SCMAPIRoute
 from app.api.schemas.common import PROBLEM_RESPONSES
-from app.api.schemas.platform import PlatformObject
+from app.api.schemas.platform import PlatformObject, VersionedPlatformObject
 from app.core.models import platform as p
 from app.core.platform_events import emit_platform_event, sod_blocked
-from app.core.repositories.rbac import ALLOWED_SETTING_NAMESPACES, RbacRepository
+from app.core.repositories.platform_concurrency import StaleVersionError
+from app.core.repositories.rbac import (
+    ALLOWED_SETTING_NAMESPACES,
+    SETTINGS_VERSION_KEY,
+    SETTINGS_VERSION_NAMESPACE,
+    RbacRepository,
+)
 from app.core.security.errors import (
     LastAdminLockout,
     RoleInUse,
@@ -313,6 +325,7 @@ async def list_roles(
                 "scope_count": role["scope_count"],
                 "assignment_count": role["assignment_count"],
                 "inactive": role["inactive_at"] is not None,
+                "version": int(role["version"]),
             }
             for role in roles
         ]
@@ -362,42 +375,59 @@ def _role_payload(role: Mapping[str, Any]) -> dict[str, Any]:
         "scopes": role["scopes"],
         "data_scopes": role["data_scopes"],
         "assignment_count": role["assignment_count"],
+        "version": int(role.get("version") or 1),
     }
 
 
-@router.get("/admin/roles/{role_id}", response_model=PlatformObject, dependencies=[Depends(require_scope(ROLE_ADMIN))])
+@router.get("/admin/roles/{role_id}", response_model=VersionedPlatformObject, dependencies=[Depends(require_scope(ROLE_ADMIN))])
 async def get_role(
     role_id: str,
     repo: RepoDep,
     principal: PrincipalDep,
 ) -> dict[str, Any]:
     role = await _role_or_404(repo, principal.tenant_id, role_id)
-    return {"role": _role_payload(role), "scopes": role["scopes"], "data_scopes": role["data_scopes"], "assignment_count": role["assignment_count"]}
+    return {
+        "role": _role_payload(role),
+        "scopes": role["scopes"],
+        "data_scopes": role["data_scopes"],
+        "assignment_count": role["assignment_count"],
+        "version": int(role.get("version") or 1),
+    }
 
 
-@router.patch("/admin/roles/{role_id}", response_model=PlatformObject, dependencies=[Depends(require_scope(ROLE_ADMIN))])
+@router.patch("/admin/roles/{role_id}", response_model=VersionedPlatformObject, dependencies=[Depends(require_scope(ROLE_ADMIN))])
 async def patch_role(
     role_id: str,
     body: RoleUpdate,
     repo: RepoDep,
     principal: PrincipalDep,
     registry: RegistryDep,
+    if_match: IfMatch = None,
 ) -> dict[str, Any]:
+    expected_version = parse_if_match(if_match)
     role = await _role_or_404(repo, principal.tenant_id, role_id)
     _ensure_role_mutable(registry, role)
+    reassign_target: Mapping[str, Any] | None = None
     if body.reassign_to_role_id:
         target = await _role_or_404(repo, principal.tenant_id, body.reassign_to_role_id)
         if target["id"] == role["id"]:
             raise _unprocessable("ROLE_REASSIGN_INVALID", "cannot reassign a role to itself")
-        assignments = await repo.count_roles_with_assignments(principal.tenant_id, role_id)
-        if assignments:
-            await _bulk_reassign(repo, principal.tenant_id, role_id, str(target["id"]), principal.identity_id)
-    updated = await repo.update_role(
-        principal.tenant_id, role_id, name=body.name, description=body.description,
-        inactive=body.inactive, actor_id=principal.identity_id,
-    )
+        reassign_target = target
+    try:
+        updated = await repo.update_role(
+            principal.tenant_id, role_id, name=body.name, description=body.description,
+            inactive=body.inactive, actor_id=principal.identity_id, expected_version=expected_version,
+        )
+    except StaleVersionError as exc:
+        raise stale_version(exc) from exc
     if updated is None:
         raise _not_found("ROLE_NOT_FOUND", "role not found")
+    if reassign_target is not None:
+        assignments = await repo.count_roles_with_assignments(principal.tenant_id, role_id)
+        if assignments:
+            await _bulk_reassign(
+                repo, principal.tenant_id, role_id, str(reassign_target["id"]), principal.identity_id
+            )
     return _role_payload(updated)
 
 
@@ -568,6 +598,7 @@ def _user_payload(user: Mapping[str, Any]) -> dict[str, Any]:
         "roles": user["roles"],
         "identity": user["identity"],
         "data_scopes": user["data_scopes"],
+        "version": int(user.get("version") or 1),
     }
 
 
@@ -594,6 +625,7 @@ async def list_users(
                 "membership_status": user["membership_status"],
                 "roles": user["roles"],
                 "joined_at": user["joined_at"],
+                "version": int(user["version"]),
             }
             for user in users
         ],
@@ -655,7 +687,7 @@ async def create_user(body: UserCreate, repo: RepoDep, principal: PrincipalDep) 
             "invitation_id": str(invitation["id"]), "expires_at": invitation["expires_at"]}
 
 
-@router.get("/admin/users/{user_id}", response_model=PlatformObject, dependencies=[Depends(require_scope(USER_ADMIN))])
+@router.get("/admin/users/{user_id}", response_model=VersionedPlatformObject, dependencies=[Depends(require_scope(USER_ADMIN))])
 async def get_user(
     user_id: str,
     repo: RepoDep,
@@ -665,7 +697,7 @@ async def get_user(
     return _user_payload(user)
 
 
-@router.patch("/admin/users/{user_id}", response_model=PlatformObject, dependencies=[Depends(require_scope(USER_ADMIN))])
+@router.patch("/admin/users/{user_id}", response_model=VersionedPlatformObject, dependencies=[Depends(require_scope(USER_ADMIN))])
 async def patch_user(
     user_id: str,
     body: UserUpdate,
@@ -673,18 +705,27 @@ async def patch_user(
     principal: PrincipalDep,
     registry: RegistryDep,
     actor: ActorPermissionsDep,
+    if_match: IfMatch = None,
 ) -> dict[str, Any]:
+    expected_version = parse_if_match(if_match)
     user = await _user_or_404(repo, principal.tenant_id, user_id)
+    require_matching_version(
+        "app_user",
+        expected_version,
+        int(user.get("version") or 1),
+    )
     is_platform_admin = await repo.is_platform_admin(principal.identity_id)
     active_admins = await repo.count_active_admins(principal.tenant_id)
     was_admin = "admin" in user["roles"] and user["membership_status"] == "ACTIVE"
 
+    role_rows: list[Mapping[str, Any]] = []
+    keep_codes: set[str] = set()
     if body.role_ids is not None:
         target_roles = list(dict.fromkeys(body.role_ids))
         rows = await repo.session.execute(
             p.role.select().where(p.role.c.tenant_id == principal.tenant_id, p.role.c.id.in_(target_roles))
         )
-        role_rows = list(rows.mappings().all())
+        role_rows = [dict(row) for row in rows.mappings().all()]
         if len(role_rows) != len(target_roles):
             raise _unprocessable("ROLE_NOT_FOUND", "one or more roles do not exist", role_ids=target_roles)
         target_codes = {str(row["code"]) for row in role_rows}
@@ -695,19 +736,32 @@ async def patch_user(
         await _require_sod_or_emit(repo, principal, registry, sorted(union_scopes), context="ASSIGNMENT", resource_id=user_id, allow_break_glass="admin" in target_codes, sod_context=SodContext.ASSIGNMENT)
         if was_admin and "admin" not in target_codes and active_admins <= 1:
             raise LastAdminLockout("cannot remove the last active tenant administrator", details={"user_id": user_id})
+        keep_codes = {str(role["code"]) for role in role_rows}
+    if body.membership_status == "SUSPENDED" and was_admin and active_admins <= 1:
+        raise LastAdminLockout("cannot suspend the last active tenant administrator", details={"user_id": user_id})
+
+    # Guarded version claim runs before any role/profile/session/audit write so a stale request
+    # (or a concurrent loser) leaves no side effects.
+    try:
+        claimed_version = await repo.claim_user_version(
+            principal.tenant_id, user_id, expected_version=expected_version
+        )
+    except StaleVersionError as exc:
+        raise stale_version(exc) from exc
+    if claimed_version is None:
+        raise _not_found("USER_NOT_FOUND", "membership not found")
+
+    if body.role_ids is not None:
         current = set(user["roles"])
         for role in role_rows:
             if str(role["code"]) not in current:
                 await repo.assign_role(principal.tenant_id, user_id, str(role["id"]), actor_id=principal.identity_id)
-        keep = {str(role["code"]) for role in role_rows}
         stmt = p.role.select().where(p.role.c.tenant_id == principal.tenant_id)
-        if keep:
-            stmt = stmt.where(p.role.c.code.not_in(keep))
+        if keep_codes:
+            stmt = stmt.where(p.role.c.code.not_in(keep_codes))
         rows = await repo.session.execute(stmt)
         for role in rows.mappings().all():
             await repo.end_role_assignment(principal.tenant_id, user_id, str(role["id"]), actor_id=principal.identity_id)
-    if body.membership_status == "SUSPENDED" and was_admin and active_admins <= 1:
-        raise LastAdminLockout("cannot suspend the last active tenant administrator", details={"user_id": user_id})
     updated = await repo.update_user(
         principal.tenant_id, user_id, display_name=body.display_name, locale=body.locale,
         timezone=body.timezone, membership_status=body.membership_status, actor_id=principal.identity_id,
@@ -883,7 +937,7 @@ async def revoke_invitation_canonical(
 
 
 # ---------------------------------------------------------------------- tenant settings ----
-@router.get("/admin/tenant-settings", response_model=PlatformObject, dependencies=[Depends(require_scope(TENANT_ADMIN))])
+@router.get("/admin/tenant-settings", response_model=VersionedPlatformObject, dependencies=[Depends(require_scope(TENANT_ADMIN))])
 async def list_tenant_settings(
     repo: RepoDep,
     principal: PrincipalDep,
@@ -891,7 +945,10 @@ async def list_tenant_settings(
 ) -> dict[str, Any]:
     if namespace and namespace not in ALLOWED_SETTING_NAMESPACES:
         raise _unprocessable("UNKNOWN_SETTING_NAMESPACE", "unknown tenant setting namespace", namespace=namespace)
-    return {"items": await repo.list_tenant_settings(principal.tenant_id, namespace=namespace)}
+    return {
+        "items": await repo.list_tenant_settings(principal.tenant_id, namespace=namespace),
+        "version": await repo.tenant_settings_version(principal.tenant_id),
+    }
 
 
 def _validate_setting(namespace: str, key: str, value: Any, value_type: str) -> None:
@@ -901,26 +958,39 @@ def _validate_setting(namespace: str, key: str, value: Any, value_type: str) -> 
 
     if not re.match(_SETTING_KEY_PATTERN, key):
         raise _unprocessable("INVALID_SETTING_KEY", "invalid tenant setting key", key=key)
+    if namespace == SETTINGS_VERSION_NAMESPACE and key == SETTINGS_VERSION_KEY:
+        raise _unprocessable(
+            "SETTING_KEY_RESERVED",
+            "tenant setting key is reserved for optimistic concurrency control",
+            namespace=namespace,
+            key=key,
+        )
     if namespace == "rbac" and key == _SOD_MODE_KEY and value not in {"HARD", "WARN"}:
         raise _unprocessable("SOD_POLICY_INVALID", "sod_enforcement must be HARD or WARN", value=value)
     if value_type not in {"JSON", "STRING", "NUMBER", "BOOLEAN"}:
         raise _unprocessable("INVALID_VALUE_TYPE", "invalid setting value_type", value_type=value_type)
 
 
-@router.put("/admin/tenant-settings/{namespace}/{key}", response_model=PlatformObject, dependencies=[Depends(require_scope(TENANT_ADMIN))])
-@router.patch("/admin/tenant-settings/{namespace}/{key}", response_model=PlatformObject, dependencies=[Depends(require_scope(TENANT_ADMIN))])
+@router.put("/admin/tenant-settings/{namespace}/{key}", response_model=VersionedPlatformObject, dependencies=[Depends(require_scope(TENANT_ADMIN))])
+@router.patch("/admin/tenant-settings/{namespace}/{key}", response_model=VersionedPlatformObject, dependencies=[Depends(require_scope(TENANT_ADMIN))])
 async def put_tenant_setting(
     namespace: str,
     key: str,
     body: TenantSettingIn,
     repo: RepoDep,
     principal: PrincipalDep,
+    if_match: IfMatch = None,
 ) -> dict[str, Any]:
+    expected_version = parse_if_match(if_match)
     _validate_setting(namespace, key, body.value, body.value_type)
-    setting = await repo.set_tenant_setting(
-        principal.tenant_id, namespace=namespace, key=key, value=body.value,
-        value_type=body.value_type, actor_id=principal.identity_id,
-    )
+    try:
+        setting = await repo.set_tenant_setting(
+            principal.tenant_id, namespace=namespace, key=key, value=body.value,
+            value_type=body.value_type, actor_id=principal.identity_id,
+            expected_version=expected_version,
+        )
+    except StaleVersionError as exc:
+        raise stale_version(exc) from exc
     if namespace == "rbac" and key == _SOD_MODE_KEY:
         await repo.audit(
             tenant_id=principal.tenant_id, actor_id=principal.identity_id, action="sod_policy.updated",
@@ -929,26 +999,34 @@ async def put_tenant_setting(
     return setting
 
 
-@router.patch("/admin/tenant-settings", response_model=PlatformObject, dependencies=[Depends(require_scope(TENANT_ADMIN))])
+@router.patch("/admin/tenant-settings", response_model=VersionedPlatformObject, dependencies=[Depends(require_scope(TENANT_ADMIN))])
 async def patch_tenant_settings(
     body: TenantSettingsPatch,
     repo: RepoDep,
     principal: PrincipalDep,
+    if_match: IfMatch = None,
 ) -> dict[str, Any]:
-    updated = []
+    expected_version = parse_if_match(if_match)
+    entries: list[dict[str, Any]] = []
     for entry in body.settings:
         namespace = str(entry.get("namespace", "")).strip()
         key = str(entry.get("key", "")).strip()
         value = entry.get("value")
         value_type = str(entry.get("value_type", "JSON"))
         _validate_setting(namespace, key, value, value_type)
-        updated.append(
-            await repo.set_tenant_setting(
-                principal.tenant_id, namespace=namespace, key=key, value=value,
-                value_type=value_type, actor_id=principal.identity_id,
-            )
+        entries.append(
+            {"namespace": namespace, "key": key, "value": value, "value_type": value_type}
         )
-    return {"items": updated}
+    try:
+        updated, aggregate_version = await repo.set_tenant_settings_bulk(
+            principal.tenant_id,
+            entries=entries,
+            actor_id=principal.identity_id,
+            expected_version=expected_version,
+        )
+    except StaleVersionError as exc:
+        raise stale_version(exc) from exc
+    return {"items": updated, "version": aggregate_version}
 
 
 __all__ = ["router"]

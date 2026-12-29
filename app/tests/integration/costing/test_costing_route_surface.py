@@ -1,9 +1,10 @@
 """FS-05 residual: contract-declared canonical routes are mounted, scoped and tenant-isolated.
 
-30 of the 35 contract-declared-but-unmounted FS-05 operations are mounted at their exact contract
-spelling as behaviour-preserving aliases (the canonical ``{id}`` placeholder rebinds to the existing
-handler parameter) or two genuine gap handlers (ELC-template PATCH, group inactivate). Five malformed
-spec-extraction paths remain unmounted and are asserted here as the documented exception set.
+Contract-declared FS-05 operations are mounted at their exact contract spelling as
+behaviour-preserving aliases (the canonical ``{id}`` placeholder rebinds to the existing handler
+parameter) or genuine gap handlers (ELC-template PATCH, group inactivate). The five malformed
+spec-extraction paths were removed from ``feature-sets/FS-05.md`` in the Phase 4 residual sweep, so
+the FS-05 aggregate and runtime route sets now agree with no exceptions.
 """
 
 from __future__ import annotations
@@ -31,19 +32,6 @@ CATALOGUE = {
 FS05_FRAGMENT = REPO_ROOT / "app" / "contracts" / "costing" / "openapi.fragment.json"
 AGGREGATE = REPO_ROOT / "contracts" / "openapi" / "openapi.json"
 METHODS = {"get", "post", "put", "patch", "delete"}
-
-#: Deliberate exceptions: malformed/duplicated paths emitted by the FS-05 spec extraction. They carry no
-#: resource id or repeat the resource prefix, so no behaviour-preserving canonical route can be mounted.
-EXCEPTIONS: frozenset[tuple[str, str]] = frozenset(
-    {
-        ("POST", "/api/v1/cogs-adjustments/{id}"),
-        ("POST", "/api/v1/cost-revaluations/approve"),
-        ("POST", "/api/v1/cost-revaluations/v1/cost-revaluations/{id}/submit"),
-        ("POST", "/api/v1/cost-revaluations/{id}/v1/cost-revaluations/{id}/submit"),
-        ("POST", "/api/v1/landed-costs/{id}/allocations/v1/landed-costs/{id}/submit"),
-    }
-)
-
 
 def _ops(spec: dict[str, Any]) -> dict[tuple[str, str], dict[str, Any]]:
     return {
@@ -83,18 +71,16 @@ def test_fs05_fragment_is_implementation_backed_and_fully_mounted() -> None:
         assert len(spec.get("x-required-scopes") or []) == 1, operation
 
 
-def test_declared_fs05_operations_are_mounted_except_documented_exceptions() -> None:
+def test_all_declared_fs05_operations_are_mounted() -> None:
     declared = _aggregate_fs05()
     missing = {operation for operation in declared if operation not in _mounted()}
-    assert missing == EXCEPTIONS
-    assert len(EXCEPTIONS) == 5
+    assert missing == set()
     mounted_canonical = {
         operation
         for operation in declared
-        if any(segment == "{id}" for segment in operation[1].split("/")) and operation not in EXCEPTIONS
+        if any(segment == "{id}" for segment in operation[1].split("/"))
     }
     assert mounted_canonical <= set(ROUTE_SCOPES)
-    assert not (mounted_canonical & EXCEPTIONS)
 
 
 def test_every_fs05_route_has_one_catalogued_scope_and_dependency() -> None:

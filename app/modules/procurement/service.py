@@ -23,6 +23,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.approvals import ApprovalService
+from app.core.document_links import create_document_link, require_source_document_type
 from app.core.idempotency_store import IdempotencyStore
 from app.core.outbox import emit
 from app.core.sequences import SequenceError, SequenceService
@@ -36,6 +37,7 @@ from app.modules.procurement.errors import (
     MatchException,
     NotFound,
     QuantityExceedsOrder,
+    StaleVersion,
     ValidationFailed,
 )
 
@@ -251,6 +253,61 @@ class ProcurementService:
             raise NotFound(f"{label} not found")
         return row
 
+    async def _assert_version(self, row: Mapping[str, Any], expected_version: int | None, label: str) -> None:
+        """Clear stale-version rejection before a mutation builds any write/audit side effects."""
+        if expected_version is None:
+            return
+        current = int(row["version"])
+        if current != expected_version:
+            raise StaleVersion(
+                f"{label} version does not match If-Match",
+                details={"resource": label, "expected_version": expected_version, "current_version": current},
+            )
+
+    async def _versioned_update(
+        self,
+        table: str,
+        row_id: Any,
+        label: str,
+        set_clause: str,
+        params: Mapping[str, Any] | None = None,
+        *,
+        expected_version: int | None = None,
+    ) -> None:
+        """Atomically update one tenant row with ``version = version + 1`` and the If-Match predicate.
+
+        The SQL ``AND version = :expected_version`` predicate plus ``rowcount == 1`` check is the
+        authoritative optimistic-concurrency guard; a mismatch raises ``412 STALE_VERSION`` before
+        callers write audit rows, events or dependent rows.
+        """
+        assignments = f"{set_clause}, " if set_clause else ""
+        sql = (
+            f"UPDATE procurement.{table} SET {assignments}updated_at = now(), version = version + 1 "
+            "WHERE tenant_id = :tenant_id AND id = :id"
+        )
+        bind: dict[str, Any] = {"id": _as_uuid(row_id), **dict(params or {})}
+        if expected_version is not None:
+            sql += " AND version = :expected_version"
+            bind["expected_version"] = expected_version
+        result = await self._exec(sql, **bind)
+        if int(getattr(result, "rowcount", 0) or 0) == 1:
+            return
+        if expected_version is not None:
+            current = await self._one(
+                f"SELECT version FROM procurement.{table} WHERE tenant_id = :tenant_id AND id = :id",
+                id=_as_uuid(row_id),
+            )
+            if current is not None:
+                raise StaleVersion(
+                    f"{label} version does not match If-Match",
+                    details={
+                        "resource": label,
+                        "expected_version": expected_version,
+                        "current_version": int(current["version"]),
+                    },
+                )
+        raise NotFound(f"{label} not found")
+
     async def _current_user(self, actor_id: Any) -> str:
         return str(actor_id or uuid.uuid4())
 
@@ -317,6 +374,7 @@ class ProcurementService:
     ) -> dict[str, Any]:
         await self._require_enabled()
         vendor = await self._require_row("vendor", vendor_id, "vendor")
+        await self._assert_version(vendor, expected_version, "vendor")
         fields = {
             key: (money(data[key]) if key in {"credit_limit"} and data[key] is not None else data[key])
             for key in (
@@ -336,7 +394,7 @@ class ProcurementService:
         }
         if "currency_code" in fields:
             fields["currency_code"] = str(fields["currency_code"]).upper()
-        if fields:
+        if fields or expected_version is not None:
             json_fields = {"addresses", "primary_contact"} & set(fields)
             assignments = ", ".join(
                 f"{key} = CAST(:{key} AS jsonb)" if key in json_fields else f"{key} = :{key}" for key in fields
@@ -345,14 +403,13 @@ class ProcurementService:
                 key: json.dumps(_jsonable(value)) if key in json_fields else _jsonable(value)
                 for key, value in fields.items()
             }
-            await self._exec(
-                f"UPDATE procurement.vendor SET {assignments}, updated_at = now(), updated_by = :actor, version = version + 1 "
-                f"WHERE tenant_id = :tenant_id AND id = :id"
-                + (" AND version = :expected_version" if expected_version else ""),
-                id=_as_uuid(vendor_id),
-                actor=_as_uuid(actor_id) if actor_id else None,
+            await self._versioned_update(
+                "vendor",
+                vendor_id,
+                "vendor",
+                f"{assignments}, updated_by = :actor" if fields else "updated_by = :actor",
+                {**params, "actor": _as_uuid(actor_id) if actor_id else None},
                 expected_version=expected_version,
-                **params,
             )
         await self._audit(
             "vendor.updated",
@@ -563,18 +620,24 @@ class ProcurementService:
         return {"id": str(category_id), "code": code, "name": name}
 
     async def update_vendor_category(
-        self, category_id: Any, data: Mapping[str, Any], *, actor_id: str | None = None
+        self,
+        category_id: Any,
+        data: Mapping[str, Any],
+        *,
+        actor_id: str | None = None,
+        expected_version: int | None = None,
     ) -> dict[str, Any]:
-        await self._require_row("vendor_category", category_id, "vendor category")
+        category = await self._require_row("vendor_category", category_id, "vendor category")
+        await self._assert_version(category, expected_version, "vendor category")
         values = {key: data[key] for key in ("name", "is_inactive") if key in data}
-        if values:
-            await self._exec(
-                "UPDATE procurement.vendor_category SET "
-                + ", ".join(f"{key} = :{key}" for key in values)
-                + ", updated_at = now(), version = version + 1 "
-                "WHERE tenant_id = :tenant_id AND id = :id",
-                id=_as_uuid(category_id),
-                **values,
+        if values or expected_version is not None:
+            await self._versioned_update(
+                "vendor_category",
+                category_id,
+                "vendor category",
+                ", ".join(f"{key} = :{key}" for key in values),
+                values,
+                expected_version=expected_version,
             )
         await self._audit("vendor_category.updated", "procurement.vendor_category", category_id, values, actor_id)
         return await self._require_row("vendor_category", category_id, "vendor category")
@@ -648,9 +711,15 @@ class ProcurementService:
         }
 
     async def update_item_vendor(
-        self, row_id: Any, data: Mapping[str, Any], *, actor_id: str | None = None
+        self,
+        row_id: Any,
+        data: Mapping[str, Any],
+        *,
+        actor_id: str | None = None,
+        expected_version: int | None = None,
     ) -> dict[str, Any]:
-        await self._require_row("item_vendor", row_id, "item vendor")
+        current = await self._require_row("item_vendor", row_id, "item vendor")
+        await self._assert_version(current, expected_version, "item vendor")
         values = {
             key: data[key]
             for key in (
@@ -664,14 +733,14 @@ class ProcurementService:
             )
             if key in data
         }
-        if values:
-            await self._exec(
-                "UPDATE procurement.item_vendor SET "
-                + ", ".join(f"{key} = :{key}" for key in values)
-                + ", updated_at = now(), version = version + 1 "
-                "WHERE tenant_id = :tenant_id AND id = :id",
-                id=_as_uuid(row_id),
-                **values,
+        if values or expected_version is not None:
+            await self._versioned_update(
+                "item_vendor",
+                row_id,
+                "item vendor",
+                ", ".join(f"{key} = :{key}" for key in values),
+                values,
+                expected_version=expected_version,
             )
         await self._audit("item_vendor.updated", "procurement.item_vendor", row_id, values, actor_id)
         return await self._require_row("item_vendor", row_id, "item vendor")
@@ -927,21 +996,30 @@ class ProcurementService:
         actor_id: str | None = None,
         expected_version: int | None = None,
     ) -> dict[str, Any]:
-        await self._require_row("vendor_contract", contract_id, "contract")
+        contract = await self._require_row("vendor_contract", contract_id, "contract")
+        await self._assert_version(contract, expected_version, "contract")
         values = {key: data[key] for key in ("end_date", "terms", "total_committed_amount") if key in data}
-        if values:
+        if values or expected_version is not None:
             assignments = ", ".join(
                 f"{key} = CAST(:{key} AS jsonb)" if key == "terms" else f"{key} = :{key}" for key in values
             )
-            params = {
-                key: (json.dumps(_jsonable(value)) if key == "terms" else _jsonable(value))
-                for key, value in values.items()
-            }
-            await self._exec(
-                "UPDATE procurement.vendor_contract SET " + assignments + ", updated_at = now(), version = version + 1 "
-                "WHERE tenant_id = :tenant_id AND id = :id",
-                id=_as_uuid(contract_id),
-                **params,
+            params: dict[str, Any] = {}
+            for key, value in values.items():
+                if key == "terms":
+                    params[key] = json.dumps(_jsonable(value))
+                elif key == "end_date":
+                    params[key] = _date(value)
+                elif key == "total_committed_amount":
+                    params[key] = money(value) if value is not None else None
+                else:  # pragma: no cover - defensive for future mutable fields
+                    params[key] = _jsonable(value)
+            await self._versioned_update(
+                "vendor_contract",
+                contract_id,
+                "contract",
+                assignments,
+                params,
+                expected_version=expected_version,
             )
         return await self.get_contract(contract_id)
 
@@ -1071,29 +1149,42 @@ class ProcurementService:
         }
 
     async def update_requisition(
-        self, requisition_id: Any, data: Mapping[str, Any], *, actor_id: str | None = None
+        self,
+        requisition_id: Any,
+        data: Mapping[str, Any],
+        *,
+        actor_id: str | None = None,
+        expected_version: int | None = None,
     ) -> dict[str, Any]:
         requisition = await self._require_row("purchase_requisition", requisition_id, "purchase requisition")
+        await self._assert_version(requisition, expected_version, "purchase requisition")
         if requisition["status"] != "DRAFT":
             raise InvalidStateTransition("only DRAFT requisitions can be edited")
         values = {key: data[key] for key in ("department_ref", "currency_code", "memo") if key in data}
-        if values:
-            await self._exec(
-                "UPDATE procurement.purchase_requisition SET "
-                + ", ".join(f"{key} = :{key}" for key in values)
-                + ", updated_at = now(), version = version + 1 "
-                "WHERE tenant_id = :tenant_id AND id = :id",
-                id=_as_uuid(requisition_id),
-                **values,
+        lines = data.get("lines") if isinstance(data.get("lines"), list) else None
+        update_values = dict(values)
+        if lines is not None:
+            total = ZERO
+            for line in lines:
+                total += dec(line.get("qty")) * dec(line.get("estimated_unit_price") or 0)
+            update_values["estimated_total"] = money(total)
+        if update_values or expected_version is not None:
+            # The header UPDATE carries the authoritative version predicate and bumps version once;
+            # line replacement below only runs after that guard succeeds.
+            await self._versioned_update(
+                "purchase_requisition",
+                requisition_id,
+                "purchase requisition",
+                ", ".join(f"{key} = :{key}" for key in update_values),
+                update_values,
+                expected_version=expected_version,
             )
-        if isinstance(data.get("lines"), list):
+        if lines is not None:
             await self._exec(
                 "DELETE FROM procurement.purchase_requisition_line WHERE tenant_id = :tenant_id AND purchase_requisition_id = :id",
                 id=_as_uuid(requisition_id),
             )
-            total = ZERO
-            for index, line in enumerate(data["lines"], start=1):
-                total += dec(line.get("qty")) * dec(line.get("estimated_unit_price") or 0)
+            for index, line in enumerate(lines, start=1):
                 await self._exec(
                     """
                     INSERT INTO procurement.purchase_requisition_line
@@ -1112,11 +1203,6 @@ class ProcurementService:
                     uom=_as_uuid(line["uom_id"]) if line.get("uom_id") else None,
                     vendor=_as_uuid(line["suggested_vendor_id"]) if line.get("suggested_vendor_id") else None,
                 )
-            await self._exec(
-                "UPDATE procurement.purchase_requisition SET estimated_total = :total, updated_at = now(), version = version + 1 WHERE tenant_id = :tenant_id AND id = :id",
-                total=money(total),
-                id=_as_uuid(requisition_id),
-            )
         await self._audit(
             "requisition.updated",
             "procurement.purchase_requisition",
@@ -1804,12 +1890,13 @@ class ProcurementService:
         self, po_id: Any, data: Mapping[str, Any], *, actor_id: str | None = None, expected_version: int | None = None
     ) -> dict[str, Any]:
         po = await self._require_row("purchase_order", po_id, "purchase order")
+        await self._assert_version(po, expected_version, "purchase order")
         if po["status"] not in {"DRAFT", "PENDING_APPROVAL"}:
             raise InvalidStateTransition(f"PO is {po['status']}; recall to DRAFT before editing")
         values = {
             key: data[key] for key in ("ship_to_location_id", "bill_to", "expected_receipt_date", "memo") if key in data
         }
-        if values:
+        if values or expected_version is not None:
             assignments = ", ".join(
                 f"{key} = CAST(:{key} AS jsonb)" if key == "bill_to" else f"{key} = :{key}" for key in values
             )
@@ -1821,11 +1908,13 @@ class ProcurementService:
                 )
                 for key, value in values.items()
             }
-            await self._exec(
-                "UPDATE procurement.purchase_order SET " + assignments + ", updated_at = now(), version = version + 1 "
-                "WHERE tenant_id = :tenant_id AND id = :id",
-                id=_as_uuid(po_id),
-                **params,
+            await self._versioned_update(
+                "purchase_order",
+                po_id,
+                "purchase order",
+                assignments,
+                params,
+                expected_version=expected_version,
             )
         await self._audit("po.updated", "procurement.purchase_order", po_id, {"fields": sorted(data)}, actor_id)
         return await self.get_purchase_order(po_id)
@@ -2382,22 +2471,28 @@ class ProcurementService:
         return {"items": rows[:page_size], "next_cursor": str(rows[page_size-1]["id"]) if len(rows) > page_size else None, "pagination_contract_version": 1}
 
     async def update_receipt(
-        self, receipt_id: Any, data: Mapping[str, Any], *, actor_id: str | None = None
+        self,
+        receipt_id: Any,
+        data: Mapping[str, Any],
+        *,
+        actor_id: str | None = None,
+        expected_version: int | None = None,
     ) -> dict[str, Any]:
         receipt = await self._require_row("item_receipt", receipt_id, "item receipt")
+        await self._assert_version(receipt, expected_version, "item receipt")
         if receipt["status"] not in {"DRAFT", "PENDING_POSTING"}:
             raise InvalidStateTransition(f"receipt is {receipt['status']}; only unposted receipts can be edited")
         values = {key: data[key] for key in ("received_at", "location_id", "memo", "deferred_posting") if key in data}
         if "received_at" in values:
             values["received_at"] = _stamp(values["received_at"])
-        if values:
-            await self._exec(
-                "UPDATE procurement.item_receipt SET "
-                + ", ".join(f"{key} = :{key}" for key in values)
-                + ", updated_at = now(), version = version + 1 "
-                "WHERE tenant_id = :tenant_id AND id = :id",
-                id=_as_uuid(receipt_id),
-                **values,
+        if values or expected_version is not None:
+            await self._versioned_update(
+                "item_receipt",
+                receipt_id,
+                "item receipt",
+                ", ".join(f"{key} = :{key}" for key in values),
+                values,
+                expected_version=expected_version,
             )
         await self._audit("receipt.updated", "procurement.item_receipt", receipt_id, {"fields": sorted(data)}, actor_id)
         return await self.get_receipt(receipt_id)
@@ -2922,9 +3017,15 @@ class ProcurementService:
         return {"items": rows[:page_size], "next_cursor": str(rows[page_size-1]["id"]) if len(rows) > page_size else None}
 
     async def update_bill(
-        self, bill_id: Any, data: Mapping[str, Any], *, actor_id: str | None = None
+        self,
+        bill_id: Any,
+        data: Mapping[str, Any],
+        *,
+        actor_id: str | None = None,
+        expected_version: int | None = None,
     ) -> dict[str, Any]:
         bill = await self._require_row("vendor_bill", bill_id, "vendor bill")
+        await self._assert_version(bill, expected_version, "vendor bill")
         if bill["status"] not in {"DRAFT", "PENDING_APPROVAL"}:
             raise InvalidStateTransition(f"bill is {bill['status']}; only unposted bills can be edited")
         values = {
@@ -2934,19 +3035,20 @@ class ProcurementService:
         }
         if "transaction_date" in values:
             values["transaction_date"] = _date(values["transaction_date"])
-        if values:
-            await self._exec(
-                "UPDATE procurement.vendor_bill SET "
-                + ", ".join(f"{key} = :{key}" for key in values)
-                + ", updated_at = now(), version = version + 1 "
-                "WHERE tenant_id = :tenant_id AND id = :id",
-                id=_as_uuid(bill_id),
-                **values,
+        if values or expected_version is not None:
+            await self._versioned_update(
+                "vendor_bill",
+                bill_id,
+                "vendor bill",
+                ", ".join(f"{key} = :{key}" for key in values),
+                values,
+                expected_version=expected_version,
             )
-            await self._exec(
-                "UPDATE procurement.vendor_bill_match SET match_status = 'PENDING', updated_at = now(), version = version + 1 WHERE tenant_id = :tenant_id AND vendor_bill_id = :id",
-                id=_as_uuid(bill_id),
-            )
+            if values:
+                await self._exec(
+                    "UPDATE procurement.vendor_bill_match SET match_status = 'PENDING', updated_at = now(), version = version + 1 WHERE tenant_id = :tenant_id AND vendor_bill_id = :id",
+                    id=_as_uuid(bill_id),
+                )
         await self._audit("vendor_bill.updated", "procurement.vendor_bill", bill_id, {"fields": sorted(data)}, actor_id)
         return await self.get_bill(bill_id)
 
@@ -3425,21 +3527,18 @@ class ProcurementService:
         amount: Decimal | None = None,
         actor_id: Any = None,
     ) -> None:
-        await self._exec(
-            """
-            INSERT INTO platform.document_link
-                (id, tenant_id, link_type, from_type, from_id, to_type, to_id, amount_base, created_by, updated_by)
-            VALUES (:id, :tenant_id, :link_type, :from_type, :from_id, :to_type, :to_id, :amount, :actor, :actor)
-            ON CONFLICT (tenant_id, link_type, from_type, from_id, to_type, to_id) DO NOTHING
-            """,
-            id=uuid.uuid4(),
+        # P4-3b: registry-validated, idempotent link via the shared provenance helper.
+        await require_source_document_type(self.session, from_type)
+        await create_document_link(
+            self.session,
+            tenant_id=self.tenant_id,
             link_type=link_type,
             from_type=from_type,
             from_id=_as_uuid(from_id),
             to_type=to_type,
             to_id=_as_uuid(to_id),
-            amount=amount,
-            actor=_as_uuid(actor_id) if actor_id else None,
+            amount_base=amount,
+            created_by=_as_uuid(actor_id) if actor_id else None,
         )
 
     async def _bill_movements(self, bill: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -4423,20 +4522,21 @@ class ProcurementService:
     ) -> None:
         if not from_id:
             return
-        await self._exec(
-            """
-            INSERT INTO platform.document_link
-                (id, tenant_id, link_type, from_type, from_id, to_type, to_id, amount_base, created_by, updated_by)
-            VALUES (:id, :tenant_id, :link_type, :from_type, :from_id, 'COSTING_LANDED_COST', :to_id, :amount, :actor, :actor)
-            ON CONFLICT (tenant_id, link_type, from_type, from_id, to_type, to_id) DO NOTHING
-            """,
-            id=uuid.uuid4(),
+        # P4-3b: registry-validated, idempotent link via the shared provenance helper. The legacy
+        # LANDED_COST_ESTIMATE_REVERSAL edge keeps its historical negative amount
+        # (``allow_signed_amount``); every other landed-cost bridge amount is non-negative.
+        await require_source_document_type(self.session, from_type)
+        await create_document_link(
+            self.session,
+            tenant_id=self.tenant_id,
             link_type=link_type,
             from_type=from_type,
             from_id=_as_uuid(from_id),
+            to_type="COSTING_LANDED_COST",
             to_id=_as_uuid(to_id),
-            amount=amount,
-            actor=_as_uuid(actor_id) if actor_id else None,
+            amount_base=amount,
+            created_by=_as_uuid(actor_id) if actor_id else None,
+            allow_signed_amount=bool(amount is not None and amount < 0),
         )
 
     async def _post_landed_cost_value_only(
@@ -4785,6 +4885,17 @@ class ProcurementService:
             movements=movements,
         )
         transaction_id = variance_result["transaction_id"]
+        # W1: the cost-variance fact carries the fiscal period of the T-06 variance posting.
+        variance_period_row = await self._one(
+            "SELECT fiscal_period_id FROM inventory_ledger.inventory_transaction "
+            "WHERE tenant_id = :tenant_id AND id = :id",
+            id=_as_uuid(transaction_id),
+        )
+        variance_fiscal_period_id = (
+            _as_uuid(variance_period_row["fiscal_period_id"])
+            if variance_period_row is not None and variance_period_row.get("fiscal_period_id")
+            else None
+        )
         repository = CostingRepository(self.session, self.tenant_id)
         variance_ids: list[str] = []
         for item in variance_items:
@@ -4796,6 +4907,7 @@ class ProcurementService:
                     "vendor_bill_line_id": _as_uuid(item["vendor_bill_line_id"]) if item["vendor_bill_line_id"] else None,
                     "amount_base": item["variance_amount"],
                     "account_ref": str(bill.get("variance_account_ref") or "LANDED_COST_ABSORPTION"),
+                    "fiscal_period_id": variance_fiscal_period_id,
                     "status": "OPEN",
                     "detail": {
                         "vendor_bill_id": str(bill["id"]),

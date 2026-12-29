@@ -9,12 +9,12 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Mapping, Sequence
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.models import platform as platform_models
@@ -23,6 +23,7 @@ from app.modules.costing import engine as e
 from app.modules.costing.errors import (
     CostingConflict,
     CostingNotFound,
+    CostingStaleVersion,
     CostingStateError,
     CostingValidationError,
 )
@@ -49,6 +50,19 @@ def _date(value: str | date) -> date:
         return date.fromisoformat(str(value))
     except ValueError as exc:
         raise CostingValidationError("dates must be ISO-8601") from exc
+
+
+def _require_version(row: Mapping[str, Any], expected_version: int | None, resource: str) -> None:
+    """Fail fast on an ``If-Match`` mismatch before validation or writes; the repository still
+    applies the atomic ``WHERE version = :expected`` guard to close the read/write race."""
+    if expected_version is None:
+        return
+    current = int(row["version"])
+    if current != int(expected_version):
+        raise CostingStaleVersion(
+            f"{resource} version does not match If-Match",
+            details={"expected_version": int(expected_version), "current_version": current},
+        )
 
 
 class CostingService:
@@ -94,6 +108,7 @@ class CostingService:
             allow_negative=_bool("allow_negative", True),
             rounding_mode=str(values.get("rounding_mode", "PER_MOVEMENT")),
             return_policy=str(values.get("returns.costing_policy", "ORIGINAL_WHEN_TRACEABLE")),
+            group_average_include_in_transit=_bool("group_average.include_in_transit", False),
         )
 
     # ---------------------------------------------------------------- item costs ------------
@@ -170,8 +185,11 @@ class CostingService:
         )
         return row
 
-    async def update_category(self, category_id: str, payload: Mapping[str, Any]) -> dict[str, Any]:
+    async def update_category(
+        self, category_id: str, payload: Mapping[str, Any], *, expected_version: int | None = None
+    ) -> dict[str, Any]:
         row = await self.get_category(category_id)
+        _require_version(row, expected_version, "cost category")
         values: dict[str, Any] = {}
         if payload.get("name") is not None:
             values["name"] = str(payload["name"]).strip()
@@ -181,7 +199,7 @@ class CostingService:
             values["sort_order"] = int(payload["sort_order"])
         if payload.get("is_active") is not None:
             values["is_active"] = bool(payload["is_active"])
-        return await self.repo.update_category(row["id"], values)
+        return await self.repo.update_category(row["id"], values, expected_version=expected_version)
 
     # ---------------------------------------------------------------- templates ------------
     async def list_templates(self, *, inactive: bool | None = None) -> dict[str, Any]:
@@ -234,8 +252,11 @@ class CostingService:
         if value < 0:
             raise CostingValidationError("template line values must be non-negative")
 
-    async def update_template(self, template_id: str, payload: Mapping[str, Any]) -> dict[str, Any]:
-        await self.get_template(template_id)
+    async def update_template(
+        self, template_id: str, payload: Mapping[str, Any], *, expected_version: int | None = None
+    ) -> dict[str, Any]:
+        current = await self.get_template(template_id)
+        _require_version(current, expected_version, "cost template")
         values: dict[str, Any] = {}
         if payload.get("name") is not None:
             values["name"] = str(payload["name"]).strip()
@@ -255,7 +276,7 @@ class CostingService:
                         "sort_order": int(line.get("sort_order", 0)),
                     }
                 )
-        return await self.repo.update_template(template_id, values, normalized)
+        return await self.repo.update_template(template_id, values, normalized, expected_version=expected_version)
 
     # ---------------------------------------------------------------- versions ------------
     async def list_versions(self, *, status: str | None = None) -> dict[str, Any]:
@@ -315,19 +336,31 @@ class CostingService:
         return {"approved_count": approved}
 
     async def activate_version(self, version_id: str) -> dict[str, Any]:
+        """Activate a PLANNED standard-cost version (M-24 / C-21).
+
+        Atomic supersede: the previously ACTIVE version(s) move ``ACTIVE -> SUPERSEDED`` and the new
+        version becomes ``ACTIVE`` in the same transaction, the new ``standard_cost`` rows are created
+        (old windows are closed the day before), and for STANDARD-method cost objects with on-hand a
+        T-24 ``cost_revaluation`` is created and posted through the one posting service (real T-24
+        transaction + cost ledger entries). If nothing is on hand no T-24 document is created.
+        """
+        # Serialise activations per tenant, then lock the current ACTIVE row(s), so two concurrent
+        # activations cannot leave two ACTIVE versions (C-21) and supersede is atomic.
+        await self.repo.lock_cost_version_activation()
         version = await self.get_version(version_id)
         if version["status"] != "PLANNED":
             raise CostingStateError("only a PLANNED version can be activated")
         planned = await self.repo.list_planned_standards(version_id)
         if not planned:
             raise CostingConflict("cost version has no planned standards", code="PLANNED_STANDARD_MISSING")
-        active = await self.repo.list_versions(status="ACTIVE")
-        try:
-            e.validate_version_activation(planned, active=active)
-            e.version_transition("PLANNED", "ACTIVE")
-        except Exception:
-            raise
-        today = date.today()
+        active = await self.repo.lock_active_versions()
+        e.validate_version_activation(planned, active=active)
+        e.version_transition("PLANNED", "ACTIVE")
+
+        today = datetime.now(UTC).date()
+        planned_keys = {(str(line["item_id"]), str(line["cost_category_id"])) for line in planned}
+        await self._close_standard_cost_windows(planned_keys, effective_from=today)
+
         for planned_line in planned:
             await self.repo.create_standard_cost(
                 {
@@ -340,16 +373,27 @@ class CostingService:
                     "source": "ROLLUP",
                 }
             )
-        if active:
-            for row in active:
-                await self.repo.update_version(row["id"], {"status": "SUPERSEDED"})
+
+        superseded_ids: list[str] = []
+        for row in active:
+            e.version_transition("ACTIVE", "SUPERSEDED")
+            await self.repo.update_version(row["id"], {"status": "SUPERSEDED"})
+            superseded_ids.append(str(row["id"]))
         updated = await self.repo.update_version(
             version_id, {"status": "ACTIVE", "activated_at": datetime.now(UTC)}
+        )
+
+        # T-24 for on-hand STANDARD cost objects only (no on-hand => no revaluation document).
+        revaluation = await self._revalue_on_standard_activation(
+            version_id=version_id, planned=planned, effective_from=today
         )
         revaluation_scope = {
             "items": sorted({str(line["item_id"]) for line in planned}),
             "effective_from": today.isoformat(),
             "cost_version_id": version_id,
+            "superseded_version_ids": superseded_ids,
+            "revaluation_id": revaluation["revaluation_id"] if revaluation else None,
+            "revaluation_transaction_id": revaluation["transaction_id"] if revaluation else None,
         }
         await emit_outbox(
             self.session,
@@ -357,9 +401,103 @@ class CostingService:
             tenant_id=str(self.tenant_id),
             aggregate_type="cost_version",
             aggregate_id=version_id,
-            payload={"cost_version_id": version_id, "scope": revaluation_scope},
+            payload={
+                "cost_version_id": version_id,
+                "scope": revaluation_scope,
+                "superseded_version_ids": superseded_ids,
+                "revaluation_id": revaluation["revaluation_id"] if revaluation else None,
+                "posted_transaction_id": revaluation["transaction_id"] if revaluation else None,
+            },
         )
-        return {"status": updated["status"], "revaluation_scope": revaluation_scope}
+        return {
+            "status": updated["status"],
+            "revaluation_scope": revaluation_scope,
+            "superseded_version_ids": superseded_ids,
+            "revaluation_id": revaluation["revaluation_id"] if revaluation else None,
+            "revaluation_transaction_id": revaluation["transaction_id"] if revaluation else None,
+        }
+
+    async def _close_standard_cost_windows(
+        self, planned_keys: set[tuple[str, str]], *, effective_from: date
+    ) -> None:
+        """Close overlapping standard-cost windows so the new version's rows can take effect.
+
+        Standard-cost windows are global per (item, category) and enforced non-overlapping by trigger.
+        When a superseding version becomes effective today, the prior window must end before today. If
+        the prior window itself started today (same-day re-activation), it is kept as a one-day
+        historical window ending before the new one starts.
+        """
+        previous_day = effective_from - timedelta(days=1)
+        for row in await self.repo.list_standard_costs():
+            key = (str(row["item_id"]), str(row["cost_category_id"]))
+            if key not in planned_keys:
+                continue
+            row_end = row.get("effective_to")
+            if row_end is not None and str(row_end) < effective_from.isoformat():
+                continue
+            row_start = date.fromisoformat(str(row["effective_from"]))
+            adjusted_start = previous_day if row_start > previous_day else None
+            await self.repo.close_standard_cost_window(
+                row["id"], effective_to=previous_day, effective_from=adjusted_start
+            )
+
+    async def _revalue_on_standard_activation(
+        self, *, version_id: str, planned: Sequence[Mapping[str, Any]], effective_from: date
+    ) -> dict[str, Any] | None:
+        """Create + post the T-24 revaluation for STANDARD cost objects that hold on-hand stock."""
+        new_cost_by_item: dict[str, Decimal] = {}
+        for line in planned:
+            item_key = str(line["item_id"])
+            # Standard cost build-up: the item's standard unit cost is the sum of its category costs.
+            new_cost_by_item[item_key] = new_cost_by_item.get(item_key, Decimal("0")) + Decimal(
+                str(line["unit_cost"])
+            )
+
+        revaluation_lines: list[dict[str, Any]] = []
+        for item_id in sorted(new_cost_by_item):
+            new_cost = new_cost_by_item[item_id]
+            for cost in await self.repo.list_item_costs(item_id=item_id, limit=500):
+                if str(cost.get("costing_method")) != "STANDARD":
+                    continue
+                qty = Decimal(str(cost["qty_on_hand"]))
+                if qty <= 0 or not cost.get("location_id"):
+                    continue
+                old_cost = Decimal(str(cost["avg_cost"]))
+                if old_cost == new_cost:
+                    continue
+                revaluation_lines.append(
+                    {
+                        "item_id": item_id,
+                        "location_id": cost["location_id"],
+                        "old_cost": format(old_cost, "f"),
+                        "new_cost": format(new_cost, "f"),
+                        "qty": format(qty, "f"),
+                    }
+                )
+        if not revaluation_lines:
+            return None
+
+        document = await self.create_revaluation(
+            {
+                "revaluation_type": "STANDARD_CHANGE",
+                "cost_version_id": version_id,
+                "scope": {
+                    "cost_version_id": version_id,
+                    "effective_from": effective_from.isoformat(),
+                    "source": "COST_VERSION_ACTIVATION",
+                },
+                "reason": f"standard cost version {version_id} activation",
+                "lines": revaluation_lines,
+            }
+        )
+        await self.transition_revaluation(document["id"], "submit")
+        await self.transition_revaluation(document["id"], "approve")
+        posted = await self.transition_revaluation(document["id"], "post")
+        return {
+            "revaluation_id": posted["id"],
+            "transaction_id": str(posted["posted_transaction_id"]) if posted.get("posted_transaction_id") else None,
+            "line_count": len(revaluation_lines),
+        }
 
     # ---------------------------------------------------------------- standard costs -------
     async def list_standard_costs(self, *, item_id: str | None = None, cost_category_id: str | None = None, as_of: str | None = None) -> dict[str, Any]:
@@ -507,6 +645,106 @@ class CostingService:
             raise CostingNotFound("cost revaluation not found", code="REVALUATION_NOT_FOUND")
         return row
 
+    # -- value-document posting helpers (R-02: all value docs post through the one posting service) --
+    @staticmethod
+    def _posting_date(document: Mapping[str, Any]) -> date:
+        created = document.get("created_at")
+        if isinstance(created, datetime):
+            return created.date()
+        if isinstance(created, str):
+            try:
+                return datetime.fromisoformat(created.replace("Z", "+00:00")).date()
+            except ValueError:
+                pass
+        return datetime.now(UTC).date()
+
+    async def _require_inventory_status(self, *, item_id: str | None, location_id: str | None) -> str:
+        status_id = await self.repo.resolve_inventory_status_id(item_id=item_id, location_id=location_id)
+        if status_id is None:
+            raise CostingConflict(
+                "no inventory status is available to post a value-only document",
+                code="INVENTORY_STATUS_REQUIRED",
+            )
+        return str(status_id)
+
+    @staticmethod
+    def _value_movement(
+        *, item_id: Any, location_id: Any, status_id: Any, value_delta: Decimal, movement_type: str, line_ref: Any
+    ) -> dict[str, Any]:
+        """Build one value-only ledger movement (qty 0) for a T-24/T-25/T-26/T-27 document line."""
+        return {
+            "item_id": str(item_id),
+            "location_id": str(location_id),
+            "inventory_status_id": str(status_id),
+            "qty": "0",
+            "value_base": format(Decimal(str(value_delta)), "f"),
+            "movement_type": movement_type,
+            "source_line_ref": str(line_ref),
+            # Explicit zero-qty detail: the value lives on the ledger line; no zero placeholder row is
+            # persisted for value-only postings (ledger skips 0/0 identity-free details).
+            "details": [{"qty": "0", "inventory_status_id": str(status_id), "ownership": "OWNED"}],
+        }
+
+    async def _revaluation_movements(
+        self, document: Mapping[str, Any], *, reversal: bool = False
+    ) -> list[dict[str, Any]]:
+        movements: list[dict[str, Any]] = []
+        for index, line in enumerate(document.get("lines") or [], start=1):
+            delta = Decimal(str(line["value_delta"]))
+            if delta == 0:
+                continue
+            if not line.get("location_id"):
+                raise CostingValidationError(
+                    "cost revaluation lines require location_id to post a T-24 transaction",
+                    code="REVALUATION_LOCATION_REQUIRED",
+                )
+            on_hand = await self.repo.cost_object_on_hand(
+                item_id=line["item_id"], location_id=line["location_id"]
+            )
+            if on_hand < Decimal(str(line["qty"])):
+                raise CostingConflict(
+                    "cannot revalue more quantity than is on hand at the cost object (T-24)",
+                    code="REVALUATION_NO_ON_HAND",
+                    details={
+                        "item_id": str(line["item_id"]),
+                        "location_id": str(line["location_id"]),
+                        "qty": format(Decimal(str(line["qty"])), "f"),
+                        "on_hand": format(on_hand, "f"),
+                    },
+                )
+            status_id = await self._require_inventory_status(
+                item_id=line["item_id"], location_id=line["location_id"]
+            )
+            movements.append(
+                self._value_movement(
+                    item_id=line["item_id"],
+                    location_id=line["location_id"],
+                    status_id=status_id,
+                    value_delta=-delta if reversal else delta,
+                    movement_type="REVALUATION",
+                    line_ref=index,
+                )
+            )
+        if not movements:
+            raise CostingValidationError("revaluation has no value-changing lines to post")
+        return movements
+
+    async def _post_revaluation_value_document(
+        self, document: Mapping[str, Any], *, reversal: bool = False
+    ) -> str:
+        from app.modules.inventory_ledger.facade import PostingPort
+
+        movements = await self._revaluation_movements(document, reversal=reversal)
+        key = f"cost-revaluation:{document['id']}" + (":reverse" if reversal else "")
+        result = await PostingPort(self.session, self.tenant_id).post_revaluation(
+            transaction_date=self._posting_date(document),
+            source_doc_type="COST_REVALUATION_REVERSAL" if reversal else "COST_REVALUATION",
+            source_doc_id=document["id"],
+            idempotency_key=key,
+            movements=movements,
+        )
+        return str(result["transaction_id"])
+
     async def transition_revaluation(self, revaluation_id: str, target: str) -> dict[str, Any]:
         document = await self.get_revaluation(revaluation_id)
         transitions = {
@@ -523,16 +761,45 @@ class CostingService:
                 f"cannot {target} a revaluation in {document['status']} state", details={"target": target}
             )
         values: dict[str, Any] = {"status": destination}
+        total = sum((Decimal(line["value_delta"]) for line in document["lines"]), Decimal("0"))
         if destination == "POSTED":
-            total = sum((Decimal(line["value_delta"]) for line in document["lines"]), Decimal("0"))
-            values["document_number"] = f"REVAL-{document['id'][:8].upper()}"
+            # R-02: the document only becomes POSTED after a real T-24 transaction (and its cost
+            # ledger entries via LedgerService's record_value_document hook) exists in this txn.
+            txn_id = await self._post_revaluation_value_document(document)
+            values["posted_transaction_id"] = UUID(txn_id)
+            values["document_number"] = document.get("document_number") or f"REVAL-{document['id'][:8].upper()}"
+            await self.repo.stamp_revaluation_lines(document["id"], txn_id)
             await emit_outbox(
                 self.session,
                 event_type="cost.revaluation.posted",
                 tenant_id=str(self.tenant_id),
                 aggregate_type="cost_revaluation",
                 aggregate_id=document["id"],
-                payload={"cost_revaluation_id": document["id"], "revaluation_type": document["revaluation_type"], "posted_transaction_id": document["id"], "total_value_delta": format(total, "f")},
+                payload={
+                    "cost_revaluation_id": document["id"],
+                    "revaluation_type": document["revaluation_type"],
+                    "posted_transaction_id": txn_id,
+                    "total_value_delta": format(total, "f"),
+                },
+            )
+        elif destination == "REVERSED":
+            # Compensating T-24 through the same posting service (negated value lines).
+            reversal_txn_id = await self._post_revaluation_value_document(document, reversal=True)
+            scope = dict(document.get("scope") or {})
+            scope["reversal_transaction_id"] = reversal_txn_id
+            values["scope"] = scope
+            await emit_outbox(
+                self.session,
+                event_type="cost.revaluation.reversed",
+                tenant_id=str(self.tenant_id),
+                aggregate_type="cost_revaluation",
+                aggregate_id=document["id"],
+                payload={
+                    "cost_revaluation_id": document["id"],
+                    "posted_transaction_id": document.get("posted_transaction_id"),
+                    "reversal_transaction_id": reversal_txn_id,
+                    "total_value_delta": format(-total, "f"),
+                },
             )
         return await self.repo.update_revaluation(revaluation_id, values)
 
@@ -580,6 +847,136 @@ class CostingService:
             raise CostingNotFound("landed cost not found", code="LANDED_COST_NOT_FOUND")
         return row
 
+    async def _allocate_landed_cost(self, document: Mapping[str, Any]) -> list[dict[str, Any]]:
+        """Compute + persist landed-cost allocations from the document's receipt references."""
+        receipt_lines = []
+        for ref in document.get("receipt_refs") or []:
+            receipt_lines.append(
+                e.ReceiptLineBasis(
+                    item_receipt_line_id=str(ref["item_receipt_line_id"]),
+                    item_id=str(ref.get("item_id", "")),
+                    qty=Decimal(str(ref.get("qty", "0"))),
+                    weight=Decimal(str(ref.get("weight", "0"))),
+                    amount=Decimal(str(ref.get("amount", "0"))),
+                )
+            )
+        allocations: list[dict[str, Any]] = []
+        for line in document["lines"]:
+            basis = line.get("allocation_basis_override") or document["allocation_basis"]
+            allocation = e.allocate_landed_cost(Decimal(str(line["amount"])), basis, receipt_lines)
+            for receipt_line_id, allocated in allocation.items():
+                if allocated == 0:
+                    continue
+                receipt = next(
+                    (ref for ref in receipt_lines if ref.item_receipt_line_id == receipt_line_id), None
+                )
+                allocations.append(
+                    {
+                        "landed_cost_id": document["id"],
+                        "landed_cost_line_id": line["id"],
+                        "item_receipt_line_id": receipt_line_id,
+                        "item_id": _uuid(receipt.item_id if receipt else uuid.uuid4()),
+                        "allocated_amount": allocated,
+                    }
+                )
+        if allocations:
+            await self.repo.insert_allocations(allocations)
+        return allocations
+
+    async def _receipt_line_context(self, receipt_line_id: str) -> tuple[UUID, UUID] | None:
+        """Resolve (location, status) for a landed allocation's receipt line (R-02 source mapping)."""
+        from sqlalchemy import text as sa_text
+
+        row = (
+            await self.session.execute(
+                sa_text(
+                    "SELECT location_id, inventory_status_id FROM procurement.item_receipt_line "
+                    "WHERE tenant_id = :tenant AND id = :id"
+                ),
+                {"tenant": self.tenant_id, "id": _uuid(receipt_line_id, field="item_receipt_line_id")},
+            )
+        ).first()
+        location_id = row[0] if row is not None else None
+        status_id = row[1] if row is not None else None
+        return (UUID(str(location_id)), UUID(str(status_id))) if location_id and status_id else None
+
+    async def _landed_cost_movements(
+        self, document: Mapping[str, Any], allocations: Sequence[Mapping[str, Any]], *, reversal: bool = False
+    ) -> list[dict[str, Any]]:
+        refs = {str(ref.get("item_receipt_line_id")): ref for ref in document.get("receipt_refs") or []}
+        movements: list[dict[str, Any]] = []
+        for allocation in allocations:
+            allocated = Decimal(str(allocation["allocated_amount"]))
+            if allocated == 0:
+                continue
+            context = await self._receipt_line_context(str(allocation["item_receipt_line_id"]))
+            if context is None:
+                ref = refs.get(str(allocation["item_receipt_line_id"])) or {}
+                loc, status = ref.get("location_id"), ref.get("inventory_status_id")
+                context = (UUID(str(loc)), UUID(str(status))) if loc and status else None
+            if context is None:
+                raise CostingConflict(
+                    "landed-cost posting requires location/status on the receipt lines",
+                    code="LANDED_COST_LOCATION_REQUIRED",
+                )
+            location_id, status_id = context
+            movements.append(
+                self._value_movement(
+                    item_id=allocation["item_id"],
+                    location_id=location_id,
+                    status_id=status_id,
+                    value_delta=-allocated if reversal else allocated,
+                    movement_type="LANDED_COST",
+                    line_ref=allocation["item_receipt_line_id"],
+                )
+            )
+        if not movements:
+            raise CostingConflict(
+                "landed cost has no allocated value to post", code="LANDED_COST_EMPTY"
+            )
+        return movements
+
+    async def _post_landed_cost_value_document(
+        self, document: Mapping[str, Any], allocations: Sequence[Mapping[str, Any]], *, reversal: bool = False
+    ) -> str:
+        from app.modules.inventory_ledger.facade import PostingPort
+
+        movements = await self._landed_cost_movements(document, allocations, reversal=reversal)
+        doc_id = str(document["id"])
+        estimated = bool(document.get("estimated"))
+        if reversal:
+            source_doc_type, source_doc_id = "LANDED_COST_REVERSAL", doc_id
+            key = f"landed-cost:reverse:{doc_id}"
+        elif estimated:
+            receipt_id = next(
+                (str(ref["item_receipt_id"]) for ref in document.get("receipt_refs") or [] if ref.get("item_receipt_id")),
+                None,
+            )
+            source_doc_type = "ITEM_RECEIPT" if receipt_id else "LANDED_COST"
+            source_doc_id = receipt_id or doc_id
+            key = f"landed-cost:estimated:{receipt_id}:{doc_id}" if receipt_id else f"landed-cost:estimated:direct:{doc_id}"
+        elif document.get("vendor_bill_id"):
+            # Source mapping (R-02): actual landed cost is bridged from the VENDOR_BILL; estimated
+            # landed cost from the ITEM_RECEIPT (never a self-link to the landed_cost document).
+            source_doc_type, source_doc_id = "VENDOR_BILL", str(document["vendor_bill_id"])
+            key = f"landed-cost:actual:{source_doc_id}:{doc_id}"
+        else:
+            source_doc_type, source_doc_id = "LANDED_COST", doc_id
+            key = f"landed-cost:actual:direct:{doc_id}"
+        port = PostingPort(self.session, self.tenant_id)
+        kwargs = {
+            "transaction_date": document["transaction_date"],
+            "source_doc_type": source_doc_type,
+            "source_doc_id": source_doc_id,
+            "idempotency_key": key,
+            "movements": movements,
+        }
+        if estimated:
+            result = await port.post_estimated_landed_cost(**kwargs)
+        else:
+            result = await port.post_landed_cost(**kwargs)
+        return str(result["transaction_id"])
+
     async def transition_landed_cost(self, landed_cost_id: str, target: str) -> dict[str, Any]:
         document = await self.get_landed_cost(landed_cost_id)
         transitions = {
@@ -595,39 +992,24 @@ class CostingService:
         if document["status"] != source:
             raise CostingStateError(f"cannot {target} a landed cost in {document['status']} state")
         values: dict[str, Any] = {"status": destination}
+        allocations: list[dict[str, Any]] = []
         if destination == "POSTED":
-            receipt_lines = []
-            for ref in document.get("receipt_refs") or []:
-                receipt_lines.append(
-                    e.ReceiptLineBasis(
-                        item_receipt_line_id=str(ref["item_receipt_line_id"]),
-                        item_id=str(ref.get("item_id", "")),
-                        qty=Decimal(str(ref.get("qty", "0"))),
-                        weight=Decimal(str(ref.get("weight", "0"))),
-                        amount=Decimal(str(ref.get("amount", "0"))),
-                    )
+            allocations = await self._allocate_landed_cost(document)
+            txn_id = await self._post_landed_cost_value_document(document, allocations)
+            values["document_number"] = document.get("document_number") or f"LC-{document['id'][:8].upper()}"
+            values["posted_transaction_id"] = UUID(txn_id)
+            # M-23 / C-20: the landed-cost document carries the posting transaction's fiscal period.
+            period_row = (
+                await self.session.execute(
+                    text(
+                        "SELECT fiscal_period_id FROM inventory_ledger.inventory_transaction "
+                        "WHERE tenant_id = :tenant AND id = :id"
+                    ),
+                    {"tenant": self.tenant_id, "id": UUID(str(txn_id))},
                 )
-            allocations: list[dict[str, Any]] = []
-            for line in document["lines"]:
-                basis = line.get("allocation_basis_override") or document["allocation_basis"]
-                allocation = e.allocate_landed_cost(Decimal(str(line["amount"])), basis, receipt_lines)
-                for receipt_line_id, allocated in allocation.items():
-                    if allocated == 0:
-                        continue
-                    receipt = next(
-                        (ref for ref in receipt_lines if ref.item_receipt_line_id == receipt_line_id), None
-                    )
-                    allocations.append(
-                        {
-                            "landed_cost_id": document["id"],
-                            "landed_cost_line_id": line["id"],
-                            "item_receipt_line_id": receipt_line_id,
-                            "item_id": _uuid(receipt.item_id if receipt else uuid.uuid4()),
-                            "allocated_amount": allocated,
-                        }
-                    )
-            await self.repo.insert_allocations(allocations)
-            values["document_number"] = f"LC-{document['id'][:8].upper()}"
+            ).mappings().first()
+            if period_row is not None and period_row["fiscal_period_id"] is not None:
+                values["fiscal_period_id"] = period_row["fiscal_period_id"]
             for allocation in allocations:
                 await emit_outbox(
                     self.session,
@@ -640,8 +1022,26 @@ class CostingService:
                         "item_receipt_line_id": allocation["item_receipt_line_id"],
                         "allocated_amount": format(allocation["allocated_amount"], "f"),
                         "cost_category_id": None,
+                        "posted_transaction_id": txn_id,
                     },
                 )
+        elif destination == "REVERSED":
+            allocations = list(document.get("allocations") or [])
+            reversal_txn_id = await self._post_landed_cost_value_document(
+                document, allocations, reversal=True
+            )
+            await emit_outbox(
+                self.session,
+                event_type="landed_cost.reversed",
+                tenant_id=str(self.tenant_id),
+                aggregate_type="landed_cost",
+                aggregate_id=document["id"],
+                payload={
+                    "landed_cost_id": document["id"],
+                    "posted_transaction_id": document.get("posted_transaction_id"),
+                    "reversal_transaction_id": reversal_txn_id,
+                },
+            )
         return await self.repo.update_landed_cost(landed_cost_id, values)
 
     async def landed_cost_allocations(self, landed_cost_id: str, *, line_id: str | None = None) -> dict[str, Any]:
@@ -718,8 +1118,11 @@ class CostingService:
             ],
         )
 
-    async def update_elc_template(self, template_id: str, payload: Mapping[str, Any]) -> dict[str, Any]:
-        await self.get_elc_template(template_id)
+    async def update_elc_template(
+        self, template_id: str, payload: Mapping[str, Any], *, expected_version: int | None = None
+    ) -> dict[str, Any]:
+        current = await self.get_elc_template(template_id)
+        _require_version(current, expected_version, "estimated landed cost template")
         values: dict[str, Any] = {}
         if payload.get("name") is not None:
             values["name"] = str(payload["name"]).strip()
@@ -751,7 +1154,7 @@ class CostingService:
                         "sort_order": int(line.get("sort_order", 0)),
                     }
                 )
-        return await self.repo.update_elc_template(template_id, values, lines)
+        return await self.repo.update_elc_template(template_id, values, lines, expected_version=expected_version)
 
     # ---------------------------------------------------------------- COGS adjustments ----
     async def create_cogs_adjustment(self, payload: Mapping[str, Any]) -> dict[str, Any]:
@@ -788,6 +1191,51 @@ class CostingService:
             raise CostingNotFound("COGS adjustment not found", code="COGS_ADJUSTMENT_NOT_FOUND")
         return row
 
+    async def _cogs_movements(
+        self, document: Mapping[str, Any], *, reversal: bool = False
+    ) -> list[dict[str, Any]]:
+        movements: list[dict[str, Any]] = []
+        for index, line in enumerate(document.get("lines") or [], start=1):
+            delta = Decimal(str(line["value_delta"]))
+            if delta == 0:
+                continue
+            location_id = await self.repo.resolve_location_for_item_cost(line["item_cost_id"])
+            if location_id is None:
+                raise CostingValidationError(
+                    "COGS adjustment line item_cost has no location (or group member location) to post a T-25 transaction",
+                    code="COGS_LOCATION_REQUIRED",
+                )
+            status_id = await self._require_inventory_status(item_id=line["item_id"], location_id=str(location_id))
+            movements.append(
+                self._value_movement(
+                    item_id=line["item_id"],
+                    location_id=location_id,
+                    status_id=status_id,
+                    value_delta=-delta if reversal else delta,
+                    movement_type="COGS_ADJUST",
+                    line_ref=index,
+                )
+            )
+        if not movements:
+            raise CostingValidationError("COGS adjustment has no value-changing lines to post")
+        return movements
+
+    async def _post_cogs_adjustment_value_document(
+        self, document: Mapping[str, Any], *, reversal: bool = False
+    ) -> str:
+        from app.modules.inventory_ledger.facade import PostingPort
+
+        movements = await self._cogs_movements(document, reversal=reversal)
+        key = f"cogs-adjustment:{document['id']}" + (":reverse" if reversal else "")
+        result = await PostingPort(self.session, self.tenant_id).post_cogs_adjustment(
+            transaction_date=self._posting_date(document),
+            source_doc_type="COGS_ADJUSTMENT_REVERSAL" if reversal else "COGS_ADJUSTMENT",
+            source_doc_id=document["id"],
+            idempotency_key=key,
+            movements=movements,
+        )
+        return str(result["transaction_id"])
+
     async def transition_cogs_adjustment(self, adjustment_id: str, target: str) -> dict[str, Any]:
         document = await self.get_cogs_adjustment(adjustment_id)
         transitions = {
@@ -799,8 +1247,13 @@ class CostingService:
         source, destination = transitions[target]
         if document["status"] != source:
             raise CostingStateError(f"cannot {target} a COGS adjustment in {document['status']} state")
-        values: dict[str, Any] = {"status": destination, "document_number": f"COGS-{document['id'][:8].upper()}"}
+        values: dict[str, Any] = {
+            "status": destination,
+            "document_number": document.get("document_number") or f"COGS-{document['id'][:8].upper()}",
+        }
         if destination == "POSTED":
+            txn_id = await self._post_cogs_adjustment_value_document(document)
+            values["posted_transaction_id"] = UUID(txn_id)
             await emit_outbox(
                 self.session,
                 event_type="cost.adjustment.posted",
@@ -811,7 +1264,21 @@ class CostingService:
                     "cogs_adjustment_id": document["id"],
                     "adjustment_type": document["adjustment_type"],
                     "total_value_base": document["total_value_base"],
-                    "posted_transaction_id": None,
+                    "posted_transaction_id": txn_id,
+                },
+            )
+        elif destination == "REVERSED":
+            reversal_txn_id = await self._post_cogs_adjustment_value_document(document, reversal=True)
+            await emit_outbox(
+                self.session,
+                event_type="cost.adjustment.reversed",
+                tenant_id=str(self.tenant_id),
+                aggregate_type="cogs_adjustment",
+                aggregate_id=document["id"],
+                payload={
+                    "cogs_adjustment_id": document["id"],
+                    "posted_transaction_id": document.get("posted_transaction_id"),
+                    "reversal_transaction_id": reversal_txn_id,
                 },
             )
         return await self.repo.update_cogs_adjustment(adjustment_id, values)
@@ -890,8 +1357,11 @@ class CostingService:
         )
         return row
 
-    async def update_group(self, group_id: str, payload: Mapping[str, Any]) -> dict[str, Any]:
-        await self.get_group(group_id)
+    async def update_group(
+        self, group_id: str, payload: Mapping[str, Any], *, expected_version: int | None = None
+    ) -> dict[str, Any]:
+        current = await self.get_group(group_id)
+        _require_version(current, expected_version, "location costing group")
         values: dict[str, Any] = {}
         if payload.get("name") is not None:
             values["name"] = str(payload["name"]).strip()
@@ -900,7 +1370,7 @@ class CostingService:
         if payload.get("is_active") is not None:
             values["is_active"] = bool(payload["is_active"])
             values["status"] = "ACTIVE" if payload["is_active"] else "INACTIVE"
-        return await self.repo.update_group(group_id, values)
+        return await self.repo.update_group(group_id, values, expected_version=expected_version)
 
     async def add_group_member(self, group_id: str, location_id: str) -> dict[str, Any]:
         await self.get_group(group_id)
@@ -971,11 +1441,25 @@ class CostingService:
                 __import__("app.modules.costing.tables", fromlist=["cost_ledger_entry"]).cost_ledger_entry.c.item_cost_id
                 == UUID(str(cost["id"])),
             )
-            value_from_entries = sum((Decimal(entry["value_delta"]) for entry in entries), Decimal("0"))
+            # COGS_ADJUST / VARIANCE entries are COGS/GL-only and intentionally do not change the
+            # inventory value projection, so they are excluded from the inventory value reconciliation.
+            value_from_entries = sum(
+                (
+                    Decimal(entry["value_delta"])
+                    for entry in entries
+                    if str(entry["movement_type"]) not in {"COGS_ADJUST", "VARIANCE"}
+                ),
+                Decimal("0"),
+            )
             qty_from_entries = sum((Decimal(entry["qty_delta"]) for entry in entries), Decimal("0"))
             if Decimal(str(cost["value_base"])) != value_from_entries or Decimal(str(cost["qty_on_hand"])) != qty_from_entries:
                 drift += 1
-        summary = {"checked_positions": checked, "drift_count": drift, "as_of": as_of, "policy_version": COSTING_POLICY_VERSION}
+        summary = {
+            "checked_positions": checked,
+            "drift_count": drift,
+            "as_of": as_of,
+            "policy_version": COSTING_POLICY_VERSION,
+        }
         await emit_outbox(
             self.session,
             event_type="cost.reconciliation.completed",

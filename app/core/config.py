@@ -53,6 +53,10 @@ class Settings(BaseSettings):
     # SSO JIT account creation is disabled in hardened deployments; existing connections cannot
     # auto-provision accounts when this is false. Production env sets it false.
     sso_jit_provisioning_enabled: bool = True
+    # Phase 0 operator posting freeze (kill switches): comma-separated scope names, e.g.
+    # "imports.post,wms.post". Empty (default) = no freeze. Parsed/validated in
+    # app/core/posting_freeze.py; see inventory-data-model/phase0/KILL-SWITCHES.md.
+    posting_freeze: str = ""
 
     def public_dict(self) -> dict[str, str]:
         """Non-secret settings suitable for diagnostics."""

@@ -1,5 +1,10 @@
 """0011_costing — FS-05 costing core: cost objects, layers/consumption, ledger, categories/templates,
-variances, System COGS adjustments, landed cost, group-average (18 tables).
+variances, System COGS adjustments, landed cost, location costing groups (17 tables at 0040+).
+
+P4-1 / D-07: ``costing.group_average_balance`` is no longer in ``costing.tables.REVISION_0011_TABLES``
+(consolidated into the canonical ``(item, location_costing_group)`` ``item_cost`` row; the mirror is
+dropped by ``0041_group_average_consolidation`` on upgraded databases and never created on a fresh
+rebuild).
 
 Creates the ``costing`` schema with the revision-0011 tables from ``app.modules.costing.tables``,
 monthly partitions for the two append-only tables (``cost_ledger_entry`` on ``effective_date``,

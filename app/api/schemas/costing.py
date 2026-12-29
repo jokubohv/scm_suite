@@ -10,6 +10,7 @@ from uuid import UUID
 from pydantic import ConfigDict
 
 from app.api.schemas.common import APIModel, Page
+from app.modules.costing.methods import CostingMethod
 
 
 class CostingDTO(APIModel):
@@ -26,7 +27,7 @@ class ItemCostOut(CostingDTO):
     location_costing_group_id: UUID | None = None
     lot_id: UUID | None = None
     serial_id: UUID | None = None
-    costing_method: str | None = None
+    costing_method: CostingMethod | None = None
     qty_on_hand: Decimal | None = None
     value_base: Decimal | None = None
     avg_cost: Decimal | None = None
@@ -85,7 +86,7 @@ class CostLedgerEntryOut(CostingDTO):
     qty_delta: Decimal | None = None
     unit_cost: Decimal | None = None
     value_delta: Decimal | None = None
-    costing_method: str | None = None
+    costing_method: CostingMethod | None = None
     layer_id: UUID | None = None
     cost_run_id: UUID | None = None
     estimated: bool | None = None

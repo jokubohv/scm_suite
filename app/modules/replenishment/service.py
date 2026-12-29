@@ -13,15 +13,17 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.models import platform as platform_models
 from app.modules.replenishment import engine as e
+from app.modules.replenishment import tables as t
 from app.modules.replenishment.engine import PlanningError
 from app.modules.replenishment.repository import PlanningRepository
 
 PLANNING_POLICY_VERSION = "replenishment.planning@1.0.0"
+PREFERENCES_VERSION_KEY = "replenishment.planning.preferences.version"
 
 
 def _uuid(value: str | UUID | None, *, field: str = "id") -> UUID:
@@ -174,10 +176,10 @@ class PlanningService:
         )
         return rule
 
-    async def update_rule(self, rule_id: str, payload: Mapping[str, Any]) -> dict[str, Any]:
+    async def update_rule(self, rule_id: str, payload: Mapping[str, Any], *, expected_version: int | None = None) -> dict[str, Any]:
         await self.get_rule(rule_id)
         values = {key: payload[key] for key in ("name", "allowed_supply_types", "lot_sizing", "fixed_order_qty", "time_fence_days", "is_active", "params", "min_order_qty", "max_order_qty") if payload.get(key) is not None}
-        return await self.repo.update_rule(rule_id, values)
+        return await self.repo.update_rule(rule_id, values, expected_version=expected_version)
 
     async def list_rule_scopes(self, rule_id: str) -> dict[str, Any]:
         await self.get_rule(rule_id)
@@ -221,13 +223,13 @@ class PlanningService:
         )
         return fence
 
-    async def update_time_fence(self, fence_id: str, payload: Mapping[str, Any]) -> dict[str, Any]:
+    async def update_time_fence(self, fence_id: str, payload: Mapping[str, Any], *, expected_version: int | None = None) -> dict[str, Any]:
         values = {key: payload[key] for key in ("scope_type", "fence_days", "behavior", "demand_change_threshold", "is_active") if payload.get(key) is not None}
         if values.get("behavior"):
             values["behavior"] = str(values["behavior"]).upper()
         if values.get("scope_type"):
             values["scope_type"] = str(values["scope_type"]).upper()
-        return await self.repo._update(__import__("app.modules.replenishment.tables", fromlist=["time_fence"]).time_fence, fence_id, values)
+        return await self.repo._update(t.time_fence, fence_id, values, expected_version=expected_version)
 
     async def delete_time_fence(self, fence_id: str) -> None:
         await self.repo.deactivate_time_fence(fence_id)
@@ -301,12 +303,12 @@ class PlanningService:
         )
         return plan
 
-    async def update_demand_plan(self, plan_id: str, payload: Mapping[str, Any]) -> dict[str, Any]:
+    async def update_demand_plan(self, plan_id: str, payload: Mapping[str, Any], *, expected_version: int | None = None) -> dict[str, Any]:
         plan = await self.get_demand_plan(plan_id)
         if plan["status"] in {"APPROVED", "ARCHIVED"}:
             raise PlanningError("approved/archived plans are immutable", code="INVALID_STATE_TRANSITION", status_code=409)
         values = {key: payload[key] for key in ("method", "horizon_start", "horizon_end", "bucket_granularity", "scope") if payload.get(key) is not None}
-        return await self.repo.update_demand_plan(plan_id, values)
+        return await self.repo.update_demand_plan(plan_id, values, expected_version=expected_version)
 
     async def calculate_demand_plan(self, plan_id: str, payload: Mapping[str, Any] | None = None) -> dict[str, Any]:
         cfg = await self._require_enabled()
@@ -365,7 +367,15 @@ class PlanningService:
         items = await self.repo.list_demand_plan_lines(plan_id, **filters)
         return {"items": items, "count": len(items)}
 
-    async def override_demand_line(self, plan_id: str, line_id: str, payload: Mapping[str, Any], *, as_of: date | None = None) -> dict[str, Any]:
+    async def override_demand_line(
+        self,
+        plan_id: str,
+        line_id: str,
+        payload: Mapping[str, Any],
+        *,
+        as_of: date | None = None,
+        expected_version: int | None = None,
+    ) -> dict[str, Any]:
         cfg = await self._require_enabled()
         plan = await self.get_demand_plan(plan_id)
         line = await self.repo.get_demand_plan_line(line_id)
@@ -382,9 +392,14 @@ class PlanningService:
             as_of=as_of or date.today(), threshold_percent=_dec(plan.get("demand_change_threshold") or cfg.demand_change_threshold_percent),
             fence=fence,
         )
-        updated = await self.repo.update_demand_plan_line(line_id, {"qty_manual_override": current, "is_overridden": True})
+        updated = await self.repo.update_demand_plan_line(
+            line_id,
+            {"qty_manual_override": current, "is_overridden": True},
+            expected_version=expected_version,
+        )
         if decision.get("message"):
-            await self.repo.emit("planning.exception.raised", aggregate_id=plan_id, payload={"message_type": decision["message"], "severity": "WARN", "item_id": line["item_id"], "location_id": line["location_id"], "demand_plan_id": plan_id, "context": {"change_percent": decision.get("change_percent")}})
+            change_percent = decision.get("change_percent")
+            await self.repo.emit("planning.exception.raised", aggregate_id=plan_id, payload={"message_type": decision["message"], "severity": "WARN", "item_id": line["item_id"], "location_id": line["location_id"], "demand_plan_id": plan_id, "context": {"change_percent": e.qty_str(change_percent) if change_percent is not None else None}})
         return {"line": updated, "fence": decision}
 
     # ------------------------------------------------------------------ supply plans -------
@@ -637,10 +652,10 @@ class PlanningService:
             members,
         )
 
-    async def update_network(self, network_id: str, payload: Mapping[str, Any]) -> dict[str, Any]:
+    async def update_network(self, network_id: str, payload: Mapping[str, Any], *, expected_version: int | None = None) -> dict[str, Any]:
         await self.get_network(network_id)
         values = {key: payload[key] for key in ("name", "status", "effective_from", "effective_to", "notes") if payload.get(key) is not None}
-        return await self.repo.update_network(network_id, values)
+        return await self.repo.update_network(network_id, values, expected_version=expected_version)
 
     async def replace_network_members(self, network_id: str, payload: Mapping[str, Any]) -> dict[str, Any]:
         await self.get_network(network_id)
@@ -763,12 +778,12 @@ class PlanningService:
             ],
         )
 
-    async def update_strategy(self, strategy_id: str, payload: Mapping[str, Any]) -> dict[str, Any]:
+    async def update_strategy(self, strategy_id: str, payload: Mapping[str, Any], *, expected_version: int | None = None) -> dict[str, Any]:
         strategy = await self.repo.get_strategy(strategy_id)
         if strategy is None:
             raise PlanningError("allocation strategy not found", code="NOT_FOUND", status_code=404)
         values = {key: payload[key] for key in ("name", "priority", "location_scope", "include_assembly", "include_kits", "fefo_enabled", "is_active") if payload.get(key) is not None}
-        return await self.repo.update_strategy(strategy_id, values)
+        return await self.repo.update_strategy(strategy_id, values, expected_version=expected_version)
 
     async def list_strategy_rules(self, strategy_id: str) -> dict[str, Any]:
         items = await self.repo.list_strategy_rules(strategy_id)
@@ -1038,6 +1053,7 @@ class PlanningService:
         cfg = await self.settings()
         return {
             "enabled": cfg.enabled,
+            "version": await self._preferences_version(),
             "policy_versions": e.policy_versions(),
             "defaults": {
                 "horizon_days": cfg.horizon_days, "bucket_granularity": cfg.bucket_granularity,
@@ -1049,6 +1065,128 @@ class PlanningService:
                 "atp_horizon_days": cfg.atp_horizon_days,
             },
         }
+
+    async def _preferences_version(self) -> int:
+        """Return the preferences-representation version (default 1 when the anchor row is absent)."""
+        table = platform_models.metadata.tables["platform.tenant_setting"]
+        raw = (
+            await self.session.execute(
+                select(table.c.value).where(
+                    table.c.tenant_id == self.tenant_id,
+                    table.c.namespace == "inventory",
+                    table.c.key == PREFERENCES_VERSION_KEY,
+                )
+            )
+        ).scalar_one_or_none()
+        if raw is None:
+            return 1
+        try:
+            version = int(raw)
+        except (TypeError, ValueError):
+            return 1
+        return max(1, version)
+
+    async def update_preferences(
+        self,
+        payload: Mapping[str, Any],
+        *,
+        expected_version: int | None = None,
+    ) -> dict[str, Any]:
+        """Bump the preferences version anchor under an atomic ``If-Match`` guard.
+
+        The pre-existing PATCH is a no-op for the ``settings`` body (it returns the current
+        preferences view); that behavior is retained. The version anchor makes the read view
+        optimistically concurrency-safe without adding a table: it lives in the existing
+        ``platform.tenant_setting`` row ``(namespace='inventory', key=...preferences.version)``
+        and defaults to 1 when absent.
+        """
+        del payload
+        await self._bump_preferences_version(expected_version)
+        return await self.list_preferences()
+
+    async def _bump_preferences_version(self, expected_version: int | None) -> int:
+        params = {"tenant_id": self.tenant_id, "key": PREFERENCES_VERSION_KEY}
+        if expected_version is None:
+            result = await self.session.execute(
+                text(
+                    """
+                    INSERT INTO platform.tenant_setting
+                        (id, tenant_id, namespace, key, value, value_type, is_default,
+                         created_at, updated_at, version)
+                    VALUES (gen_random_uuid(), :tenant_id, 'inventory', :key, to_jsonb(2), 'number',
+                            false, now(), now(), 1)
+                    ON CONFLICT (tenant_id, namespace, key) DO UPDATE
+                    SET value = to_jsonb(
+                            COALESCE((platform.tenant_setting.value #>> '{}')::int, 1) + 1
+                        ),
+                        updated_at = now(),
+                        version = platform.tenant_setting.version + 1
+                    RETURNING (value #>> '{}')::int
+                    """
+                ),
+                params,
+            )
+            return int(result.scalar_one())
+
+        updated = await self.session.execute(
+            text(
+                """
+                UPDATE platform.tenant_setting
+                SET value = to_jsonb(CAST(:next_version AS int)),
+                    updated_at = now(),
+                    version = version + 1
+                WHERE tenant_id = :tenant_id
+                  AND namespace = 'inventory'
+                  AND key = :key
+                  AND COALESCE((value #>> '{}')::int, 1) = :expected_version
+                RETURNING (value #>> '{}')::int
+                """
+            ),
+            {**params, "expected_version": expected_version, "next_version": expected_version + 1},
+        )
+        row = updated.scalar_one_or_none()
+        if row is not None:
+            return int(row)
+        existing = (
+            await self.session.execute(
+                text(
+                    """
+                    SELECT COALESCE((value #>> '{}')::int, 1)
+                    FROM platform.tenant_setting
+                    WHERE tenant_id = :tenant_id AND namespace = 'inventory' AND key = :key
+                    """
+                ),
+                params,
+            )
+        ).scalar_one_or_none()
+        if existing is None and expected_version == 1:
+            inserted = await self.session.execute(
+                text(
+                    """
+                    INSERT INTO platform.tenant_setting
+                        (id, tenant_id, namespace, key, value, value_type, is_default,
+                         created_at, updated_at, version)
+                    VALUES (gen_random_uuid(), :tenant_id, 'inventory', :key, to_jsonb(2), 'number',
+                            false, now(), now(), 1)
+                    ON CONFLICT (tenant_id, namespace, key) DO NOTHING
+                    RETURNING (value #>> '{}')::int
+                    """
+                ),
+                params,
+            )
+            inserted_row = inserted.scalar_one_or_none()
+            if inserted_row is not None:
+                return int(inserted_row)
+            existing = await self._preferences_version()
+        raise PlanningError(
+            "planning preferences version does not match If-Match",
+            code="STALE_VERSION",
+            status_code=412,
+            details={
+                "expected_version": expected_version,
+                "current_version": existing if existing is not None else await self._preferences_version(),
+            },
+        )
 
     async def workbench(self, **filters: Any) -> dict[str, Any]:
         plans = await self.repo.list_supply_plans(limit=20)

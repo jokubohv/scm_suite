@@ -169,6 +169,7 @@ class ExtensionSettingOut(ExtensionsDTO):
 
 class ExtensionSettingsOut(ExtensionsDTO):
     items: list[ExtensionSettingOut] | None = None
+    version: int | None = None
 
 
 class WarrantyForItemOut(ExtensionsDTO):
@@ -386,20 +387,21 @@ class ExtensionsImportRegistrationsIn(ExtensionsRequestDTO):
 
 
 class ExtensionsPatchCustomerPartIn(ExtensionsRequestDTO):
-    pass
+    version: Any | None = None
 
 
 class ExtensionsPatchRepairOrderIn(ExtensionsRequestDTO):
-    pass
+    version: Any | None = None
 
 
 class ExtensionsPatchRepairOrderCollectionIn(ExtensionsRequestDTO):
     id: Any | None = None
     repair_id: Any | None = None
+    version: Any | None = None
 
 
 class ExtensionsPatchSettingsIn(ExtensionsRequestDTO):
-    pass
+    version: Any | None = None
 
 
 class ExtensionsPutItemWarrantyIn(ExtensionsRequestDTO):

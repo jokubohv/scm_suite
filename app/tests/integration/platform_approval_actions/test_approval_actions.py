@@ -134,10 +134,25 @@ async def test_http_decide_and_status_with_idempotency(db_session, seeded, defin
     request = (await _submit(db_session))["request"]
     as_actor(app_client, APPROVER1_ID)
     payload = {"decision": "APPROVE", "comment": "ok"}
+    missing = await app_client.post(
+        f"/api/v1/approvals/{request['id']}/actions",
+        json=payload,
+        headers={"X-Test-Omit-Idempotency-Key": "1"},
+    )
+    assert missing.status_code == 400, missing.text
+    assert missing.headers["content-type"].startswith("application/problem+json")
+    assert missing.json()["code"] == "IDEMPOTENCY_KEY_REQUIRED"
     first = await app_client.post(f"/api/v1/approvals/{request['id']}/actions", json=payload, headers={"Idempotency-Key": "decide-1"})
     assert first.status_code == 200, first.text
     replay = await app_client.post(f"/api/v1/approvals/{request['id']}/actions", json=payload, headers={"Idempotency-Key": "decide-1"})
     assert replay.status_code == 200 and replay.json() == first.json()
+    conflict = await app_client.post(
+        f"/api/v1/approvals/{request['id']}/actions",
+        json={"decision": "REJECT", "comment": "changed"},
+        headers={"Idempotency-Key": "decide-1"},
+    )
+    assert conflict.status_code == 409, conflict.text
+    assert conflict.json()["code"] == "IDEMPOTENCY_KEY_REUSED"
     count = await db_session.execute(p.approval_action.select().where(p.approval_action.c.approval_request_id == request["id"]))
     assert len(list(count.mappings().all())) == 1
     status = await app_client.get(f"/api/v1/approvals/{request['id']}/status")

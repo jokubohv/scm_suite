@@ -33,6 +33,7 @@ from app.modules.quality.errors import (
     SpecLineLimit,
     SpecNotFound,
     SpecVersionImmutable,
+    StaleVersion,
     TriggerNotFound,
     TriggerTargetRequired,
     ValidationError,
@@ -56,6 +57,19 @@ DOMAIN_FLAG = "quality.management.enabled"
 MAX_SPEC_LINES = 35
 COA_ELIGIBLE_SAMPLING = frozenset({"FULL", "SAMPLE_RANDOM"})
 RESULT_TOLERANCE = Decimal("0.000000000001")
+
+
+def _require_version(row: Mapping[str, Any], expected_version: int | None, resource: str) -> None:
+    """Fail fast on a stale ``If-Match`` before validation/events; the repository applies the
+    atomic ``WHERE version = :expected`` predicate to close the read/update race."""
+    if expected_version is None:
+        return
+    current = int(row["version"])
+    if current != int(expected_version):
+        raise StaleVersion(
+            f"{resource} version does not match If-Match",
+            details={"expected_version": int(expected_version), "current_version": current},
+        )
 
 
 def _dec(value: Any) -> Decimal:
@@ -514,17 +528,26 @@ class QualityService:
         plan_id: UUID | str,
         values: Mapping[str, Any],
         actor_id: UUID | str | None = None,
+        expected_version: int | None = None,
     ) -> dict[str, Any]:
         await self.require_enabled(tenant_id)
         plan = await self.get_plan(tenant_id, plan_id)
+        _require_version(plan, expected_version, "inspection plan")
         allowed = {"name", "sampling_method", "sample_size", "trigger_condition", "is_active"}
         patch = {key: value for key, value in values.items() if key in allowed}
         if "sampling_method" in patch and str(patch["sampling_method"]).upper() not in q.SAMPLING_METHODS:
             raise ValidationError("invalid sampling method")
         if "sample_size" in patch and int(patch["sample_size"]) <= 0:
             raise ValidationError("sample_size must be positive")
-        updated = await self.repository.update_plan(tenant_id, plan["id"], patch)
-        assert updated is not None
+        updated = await self.repository.update_plan(
+            tenant_id, plan["id"], patch, expected_version=expected_version
+        )
+        if updated is None:
+            if expected_version is not None:
+                raise StaleVersion(
+                    "inspection plan version does not match If-Match", details={"plan_id": str(plan_id)}
+                )
+            raise PlanNotFound("inspection plan not found", details={"plan_id": str(plan_id)})
         await self.repository.emit_event(
             event_type="quality.plan.changed",
             tenant_id=tenant_id,
@@ -570,11 +593,13 @@ class QualityService:
         queue_id: UUID | str,
         values: Mapping[str, Any],
         actor_id: UUID | str | None = None,
+        expected_version: int | None = None,
     ) -> dict[str, Any]:
         await self.require_enabled(tenant_id)
         queue = await self.repository.get_queue(tenant_id, queue_id)
         if queue is None:
             raise QueueNotFound("inspection queue not found", details={"queue_id": str(queue_id)})
+        _require_version(queue, expected_version, "inspection queue")
         allowed = {"name", "location_id", "trigger_id", "assignment_strategy", "is_active"}
         patch = {key: value for key, value in values.items() if key in allowed}
         if "assignment_strategy" in patch:
@@ -582,8 +607,15 @@ class QualityService:
             if strategy not in q.ASSIGNMENT_STRATEGIES:
                 raise ValidationError(f"invalid assignment strategy {strategy!r}")
             patch["assignment_strategy"] = strategy
-        updated = await self.repository.update_queue(tenant_id, queue["id"], patch)
-        assert updated is not None
+        updated = await self.repository.update_queue(
+            tenant_id, queue["id"], patch, expected_version=expected_version
+        )
+        if updated is None:
+            if expected_version is not None:
+                raise StaleVersion(
+                    "inspection queue version does not match If-Match", details={"queue_id": str(queue_id)}
+                )
+            raise QueueNotFound("inspection queue not found", details={"queue_id": str(queue_id)})
         await self.repository.emit_event(
             event_type="quality.queue.changed",
             tenant_id=tenant_id,
@@ -638,15 +670,24 @@ class QualityService:
         trigger_id: UUID | str,
         values: Mapping[str, Any],
         actor_id: UUID | str | None = None,
+        expected_version: int | None = None,
     ) -> dict[str, Any]:
         await self.require_enabled(tenant_id)
         trigger = await self.repository.get_trigger(tenant_id, trigger_id)
         if trigger is None:
             raise TriggerNotFound("inspection trigger not found", details={"trigger_id": str(trigger_id)})
+        _require_version(trigger, expected_version, "inspection trigger")
         allowed = {"condition", "inspection_plan_id", "inspection_queue_id", "priority", "is_active"}
         patch = {key: value for key, value in values.items() if key in allowed}
-        updated = await self.repository.update_trigger(tenant_id, trigger_id, patch)
-        assert updated is not None
+        updated = await self.repository.update_trigger(
+            tenant_id, trigger_id, patch, expected_version=expected_version
+        )
+        if updated is None:
+            if expected_version is not None:
+                raise StaleVersion(
+                    "inspection trigger version does not match If-Match", details={"trigger_id": str(trigger_id)}
+                )
+            raise TriggerNotFound("inspection trigger not found", details={"trigger_id": str(trigger_id)})
         await self.repository.emit_event(
             event_type="quality.trigger.changed",
             tenant_id=tenant_id,
@@ -1320,10 +1361,25 @@ class QualityService:
             values[key] = await self.repository.get_setting(tenant_id, key)
         return values
 
+    async def get_settings_version(self, tenant_id: UUID | str) -> int:
+        return await self.repository.quality_settings_version(tenant_id)
+
     async def update_settings(
-        self, *, tenant_id: UUID | str, values: Mapping[str, Any], actor_id: UUID | str | None = None
+        self,
+        *,
+        tenant_id: UUID | str,
+        values: Mapping[str, Any],
+        actor_id: UUID | str | None = None,
+        expected_version: int | None = None,
     ) -> dict[str, Any]:
         await self.require_enabled(tenant_id)
+        if expected_version is not None:
+            current = await self.repository.quality_settings_version(tenant_id)
+            if current != int(expected_version):
+                raise StaleVersion(
+                    "quality settings version does not match If-Match",
+                    details={"expected_version": int(expected_version), "current_version": current},
+                )
         unknown = set(values) - set(self.SETTING_KEYS)
         if unknown:
             raise ValidationError("unsupported quality settings", details={"keys": sorted(unknown)})
@@ -1333,8 +1389,7 @@ class QualityService:
                 raise QualityHoldStatusInvalid("hold status code is not configured")
             if bool(status.get("is_committable")):
                 raise QualityHoldStatusInvalid("hold status must not be committable")
-        for key, value in values.items():
-            await self.repository.set_setting(tenant_id, key, value)
+        await self.repository.update_quality_settings(tenant_id, values, expected_version=expected_version)
         await self.repository.audit(
             tenant_id=tenant_id,
             actor_id=actor_id,

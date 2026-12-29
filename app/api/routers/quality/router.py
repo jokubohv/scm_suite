@@ -8,6 +8,8 @@ registration is integrator-owned; exports ``router`` + ``ROUTE_SCOPES``.
 
 from __future__ import annotations
 
+import re
+from collections.abc import Mapping
 from datetime import date, datetime
 from typing import Annotated, Any, NoReturn
 from uuid import UUID
@@ -21,7 +23,7 @@ from app.api.schemas.common import PROBLEM_RESPONSES
 from app.api.schemas.quality import QualityRequest, QualityResponse
 from app.core.idempotency_store import IdempotencyStore, build_fingerprint
 from app.core.models import platform as platform_models
-from app.modules.quality.errors import QualityError
+from app.modules.quality.errors import PreconditionInvalid, QualityError
 from app.modules.quality.service import QualityService
 
 router = APIRouter(prefix="/api/v1", responses=PROBLEM_RESPONSES, tags=["quality"], route_class=SCMAPIRoute)
@@ -79,6 +81,40 @@ ROUTE_SCOPES: dict[tuple[str, str], str] = {
 
 IdempotencyKey = Annotated[str, Header(alias="Idempotency-Key")]
 IfMatch = Annotated[str | None, Header(alias="If-Match")]
+
+#: Optional ``If-Match`` precondition forms: positive integer version (``3``), quoted ETag (``"3"``)
+#: or weak ETag (``W/"3"``). ``*``, zero/negative and malformed values are rejected with 422
+#: ``PRECONDITION_INVALID`` so stale and invalid preconditions stay distinguishable.
+_IF_MATCH_RE = re.compile(r'^(?:W/)?(?:"([1-9][0-9]*)"|([1-9][0-9]*))$')
+
+
+def _parse_if_match(if_match: str | None) -> int | None:
+    """Parse the optional ``If-Match`` header; absent preserves existing PATCH behaviour."""
+    if if_match is None:
+        return None
+    match = _IF_MATCH_RE.fullmatch(if_match.strip())
+    if match is None:
+        raise PreconditionInvalid("If-Match must be a positive version or quoted ETag")
+    return int(match.group(1) or match.group(2))
+
+
+def _precondition(if_match: str | None, body: Mapping[str, Any]) -> int | None:
+    """Parse ``If-Match`` and reject a contradicting body-carried ``version`` (422)."""
+    expected = _parse_if_match(if_match)
+    body_version = body.get("version") if isinstance(body, Mapping) else None
+    if expected is not None and body_version is not None:
+        if isinstance(body_version, bool):
+            raise PreconditionInvalid("version must be a positive integer")
+        try:
+            parsed = int(body_version)
+        except (TypeError, ValueError) as exc:
+            raise PreconditionInvalid("version must be a positive integer") from exc
+        if parsed != expected:
+            raise PreconditionInvalid(
+                "body version does not match If-Match",
+                details={"if_match": expected, "body_version": parsed},
+            )
+    return expected
 
 
 def _service(db: DbDep) -> QualityService:
@@ -392,13 +428,23 @@ async def get_plan(plan_id: UUID, db: DbDep, principal: PrincipalDep, gate: Gate
 
 @router.patch("/quality/inspection-plans/{plan_id}", dependencies=[Depends(require_scope(QUALITY_SPEC_WRITE))], response_model=QualityResponse)
 async def patch_plan(
-    plan_id: UUID, body: QualityRequest, db: DbDep, principal: PrincipalDep, gate: Gate
+    plan_id: UUID,
+    body: QualityRequest,
+    db: DbDep,
+    principal: PrincipalDep,
+    gate: Gate,
+    if_match: IfMatch = None,
 ) -> dict[str, Any]:
     body = body.model_dump(exclude_unset=True)
     del gate
     try:
+        expected_version = _precondition(if_match, body)
         plan = await _service(db).update_plan(
-            tenant_id=principal.tenant_id, plan_id=plan_id, values=body, actor_id=principal.identity_id
+            tenant_id=principal.tenant_id,
+            plan_id=plan_id,
+            values=body,
+            actor_id=principal.identity_id,
+            expected_version=expected_version,
         )
     except Exception as exc:  # noqa: BLE001
         _raise(exc)
@@ -509,17 +555,27 @@ async def list_triggers(
 
 @router.patch("/quality/inspection-triggers/{trigger_id}", dependencies=[Depends(require_scope(QUALITY_ADMIN))], response_model=QualityResponse)
 async def patch_trigger(
-    trigger_id: UUID, body: QualityRequest, db: DbDep, principal: PrincipalDep, gate: Gate
+    trigger_id: UUID,
+    body: QualityRequest,
+    db: DbDep,
+    principal: PrincipalDep,
+    gate: Gate,
+    if_match: IfMatch = None,
 ) -> dict[str, Any]:
     body = body.model_dump(exclude_unset=True)
     del gate
     try:
+        expected_version = _precondition(if_match, body)
         trigger = await _service(db).update_trigger(
-            tenant_id=principal.tenant_id, trigger_id=trigger_id, values=body, actor_id=principal.identity_id
+            tenant_id=principal.tenant_id,
+            trigger_id=trigger_id,
+            values=body,
+            actor_id=principal.identity_id,
+            expected_version=expected_version,
         )
     except Exception as exc:  # noqa: BLE001
         _raise(exc)
-    return {"trigger": trigger}
+    return {"trigger": trigger, "version": trigger["version"]}
 
 
 @router.post(
@@ -1001,20 +1057,40 @@ async def revoke_coa(
 @router.get("/quality/settings", dependencies=[Depends(require_scope(QUALITY_READ))], response_model=QualityResponse)
 async def get_settings(db: DbDep, principal: PrincipalDep, gate: Gate) -> dict[str, Any]:
     del gate
-    return {"settings": await _service(db).get_settings(principal.tenant_id)}
+    service = _service(db)
+    return {
+        "settings": await service.get_settings(principal.tenant_id),
+        "version": await service.get_settings_version(principal.tenant_id),
+    }
 
 
 @router.patch("/quality/settings", dependencies=[Depends(require_scope(QUALITY_ADMIN))], response_model=QualityResponse)
-async def patch_settings(body: QualityRequest, db: DbDep, principal: PrincipalDep, gate: Gate) -> dict[str, Any]:
+async def patch_settings(
+    body: QualityRequest,
+    db: DbDep,
+    principal: PrincipalDep,
+    gate: Gate,
+    if_match: IfMatch = None,
+) -> dict[str, Any]:
     body = body.model_dump(exclude_unset=True)
     del gate
     try:
-        settings = await _service(db).update_settings(
-            tenant_id=principal.tenant_id, values=body, actor_id=principal.identity_id
+        expected_version = _precondition(if_match, body)
+        values = body
+        if expected_version is not None:
+            # ``version`` is the precondition token, not a quality setting key.
+            values = {key: value for key, value in body.items() if key != "version"}
+        service = _service(db)
+        settings = await service.update_settings(
+            tenant_id=principal.tenant_id,
+            values=values,
+            actor_id=principal.identity_id,
+            expected_version=expected_version,
         )
+        version = await service.get_settings_version(principal.tenant_id)
     except Exception as exc:  # noqa: BLE001
         _raise(exc)
-    return {"settings": settings}
+    return {"settings": settings, "version": version}
 
 
 # ========================================================== collection updates ================
@@ -1032,14 +1108,23 @@ def _body_id(body: dict[str, Any], *names: str) -> UUID:
 
 @router.patch("/quality/inspection-plans", dependencies=[Depends(require_scope(QUALITY_SPEC_WRITE))], response_model=QualityResponse)
 async def patch_plan_collection(
-    body: QualityRequest, db: DbDep, principal: PrincipalDep, gate: Gate
+    body: QualityRequest,
+    db: DbDep,
+    principal: PrincipalDep,
+    gate: Gate,
+    if_match: IfMatch = None,
 ) -> dict[str, Any]:
     body = body.model_dump(exclude_unset=True)
     del gate
     plan_id = _body_id(body, "id", "plan_id")
     try:
+        expected_version = _precondition(if_match, body)
         plan = await _service(db).update_plan(
-            tenant_id=principal.tenant_id, plan_id=plan_id, values=body, actor_id=principal.identity_id
+            tenant_id=principal.tenant_id,
+            plan_id=plan_id,
+            values=body,
+            actor_id=principal.identity_id,
+            expected_version=expected_version,
         )
     except Exception as exc:  # noqa: BLE001
         _raise(exc)
@@ -1048,14 +1133,23 @@ async def patch_plan_collection(
 
 @router.patch("/quality/inspection-queues", dependencies=[Depends(require_scope(QUALITY_ADMIN))], response_model=QualityResponse)
 async def patch_queue_collection(
-    body: QualityRequest, db: DbDep, principal: PrincipalDep, gate: Gate
+    body: QualityRequest,
+    db: DbDep,
+    principal: PrincipalDep,
+    gate: Gate,
+    if_match: IfMatch = None,
 ) -> dict[str, Any]:
     body = body.model_dump(exclude_unset=True)
     del gate
     queue_id = _body_id(body, "id", "queue_id")
     try:
+        expected_version = _precondition(if_match, body)
         queue = await _service(db).update_queue(
-            tenant_id=principal.tenant_id, queue_id=queue_id, values=body, actor_id=principal.identity_id
+            tenant_id=principal.tenant_id,
+            queue_id=queue_id,
+            values=body,
+            actor_id=principal.identity_id,
+            expected_version=expected_version,
         )
     except Exception as exc:  # noqa: BLE001
         _raise(exc)
@@ -1064,18 +1158,27 @@ async def patch_queue_collection(
 
 @router.patch("/quality/inspection-triggers", dependencies=[Depends(require_scope(QUALITY_ADMIN))], response_model=QualityResponse)
 async def patch_trigger_collection(
-    body: QualityRequest, db: DbDep, principal: PrincipalDep, gate: Gate
+    body: QualityRequest,
+    db: DbDep,
+    principal: PrincipalDep,
+    gate: Gate,
+    if_match: IfMatch = None,
 ) -> dict[str, Any]:
     body = body.model_dump(exclude_unset=True)
     del gate
     trigger_id = _body_id(body, "id", "trigger_id")
     try:
+        expected_version = _precondition(if_match, body)
         trigger = await _service(db).update_trigger(
-            tenant_id=principal.tenant_id, trigger_id=trigger_id, values=body, actor_id=principal.identity_id
+            tenant_id=principal.tenant_id,
+            trigger_id=trigger_id,
+            values=body,
+            actor_id=principal.identity_id,
+            expected_version=expected_version,
         )
     except Exception as exc:  # noqa: BLE001
         _raise(exc)
-    return {"trigger": trigger}
+    return {"trigger": trigger, "version": trigger["version"]}
 
 
 # ------------------------------------------------------------------ canonical {id} aliases ----

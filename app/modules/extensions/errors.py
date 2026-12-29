@@ -30,6 +30,18 @@ class InvalidStateTransition(ExtensionError):
     http_status = 409
 
 
+class StaleVersion(ExtensionError):
+    code = "STALE_VERSION"
+    http_status = 412
+
+
+class PreconditionInvalid(ExtensionError):
+    """Malformed ``If-Match`` / body version precondition (HTTP 422)."""
+
+    code = "PRECONDITION_INVALID"
+    http_status = 422
+
+
 class SerialRequired(ExtensionError):
     code = "SERIAL_REQUIRED"
     http_status = 422
@@ -105,10 +117,12 @@ __all__ = [
     "ItemNotUpcEligible",
     "NotFound",
     "NotInWarranty",
+    "PreconditionInvalid",
     "RegistrationVoided",
     "SerialAlreadyRegistered",
     "SerialNotFound",
     "SerialRequired",
+    "StaleVersion",
     "UpcAlreadyAssigned",
     "UpcChecksumInvalid",
     "UpcRetiredNeverReusable",

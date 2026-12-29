@@ -21,14 +21,22 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from sqlalchemy import and_, delete, func, insert, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.models import platform as p
 from app.core.platform_events import audit_recorded, emit_platform_event
+from app.core.repositories.platform_concurrency import StaleVersionError
 
 ALLOWED_SETTING_NAMESPACES = frozenset(
     {"inventory", "manufacturing", "wms", "replenishment", "costing", "pricing", "platform", "accounting", "rbac", "auth"}
 )
+#: Hidden aggregate optimistic-concurrency anchor for the ``/admin/tenant-settings`` surface.
+#: Stored as an ordinary ``platform.tenant_setting`` row (no migration): the namespace is a valid
+#: catalogue namespace and the key matches the documented setting-key pattern. It is filtered out of
+#: list/GET responses and rejected by the setting validators.
+SETTINGS_VERSION_NAMESPACE = "platform"
+SETTINGS_VERSION_KEY = "tenant_settings.__version"
 INVITATION_TTL = timedelta(days=7)
 AUDIT_ACTOR_TYPES = frozenset({"USER", "SERVICE", "SYSTEM"})
 
@@ -39,6 +47,19 @@ def _now() -> datetime:
 
 def utc(value: datetime | None) -> datetime | None:
     return value.astimezone(UTC) if value is not None else None
+
+
+def _serialize_tenant_setting(row: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "namespace": row["namespace"],
+        "key": row["key"],
+        "value": row["value"],
+        "value_type": row["value_type"],
+        "source": "DEFAULT" if row["is_default"] else "OVERRIDE",
+        "is_default": row["is_default"],
+        "updated_at": utc(row["updated_at"]),
+        "version": int(row["version"]),
+    }
 
 
 def hash_invitation_token(token: str) -> str:
@@ -294,10 +315,18 @@ class RbacRepository:
         description: str | None = None,
         inactive: bool | None = None,
         actor_id: UUID | str | None = None,
+        expected_version: int | None = None,
     ) -> dict[str, Any] | None:
         before = await self.get_role(tenant_id, role_id)
         if before is None:
             return None
+        current_version = int(before.get("version") or 1)
+        if expected_version is not None and expected_version != current_version:
+            raise StaleVersionError(
+                resource="role",
+                expected_version=expected_version,
+                current_version=current_version,
+            )
         values: dict[str, Any] = {}
         if name is not None:
             values["name"] = name
@@ -305,21 +334,37 @@ class RbacRepository:
             values["description"] = description
         if inactive is not None:
             values["inactive_at"] = _now() if inactive else None
-        if values:
-            values["updated_at"] = _now()
-            await self.session.execute(
-                update(p.role)
-                .where(p.role.c.tenant_id == tenant_id, p.role.c.id == role_id)
-                .values(**values)
-            )
+        changes = dict(values)
+        stmt = update(p.role).where(p.role.c.tenant_id == tenant_id, p.role.c.id == role_id)
+        if expected_version is not None:
+            stmt = stmt.where(p.role.c.version == expected_version)
+        result = await self.session.execute(
+            stmt.values(**values, updated_at=_now(), version=p.role.c.version + 1)
+        )
+        if int(getattr(result, "rowcount", 0) or 0) != 1:
+            if expected_version is not None:
+                latest = await self.session.scalar(
+                    select(p.role.c.version).where(p.role.c.tenant_id == tenant_id, p.role.c.id == role_id)
+                )
+                raise StaleVersionError(
+                    resource="role",
+                    expected_version=expected_version,
+                    current_version=int(latest or 0),
+                )
+            return None
         await self.audit(
             tenant_id=tenant_id, actor_id=actor_id, action="role.updated", resource_type="role",
-            resource_id=role_id, diff={"before": {k: str(v) for k, v in before.items() if k in values}, "after": {k: str(v) for k, v in values.items()}},
+            resource_id=role_id,
+            diff={
+                "before": {k: str(v) for k, v in before.items() if k in changes},
+                "after": {k: str(v) for k, v in changes.items()},
+                "version": current_version + 1,
+            },
         )
         await emit_platform_event(
             self.session, "role.updated", tenant_id=str(tenant_id), aggregate_type="role", aggregate_id=str(role_id),
             payload={"tenant_id": str(tenant_id), "role_id": str(role_id), "code": str(before["code"]),
-                     "changed_fields": sorted(values), "inactive": bool(values.get("inactive_at"))},
+                     "changed_fields": sorted(changes), "inactive": bool(changes.get("inactive_at"))},
         )
         return await self.get_role(tenant_id, role_id)
 
@@ -409,6 +454,7 @@ class RbacRepository:
                 p.app_user.c.email.label("user_email"),
                 p.app_user.c.membership_status,
                 p.app_user.c.joined_at,
+                p.app_user.c.version,
                 p.user_identity.c.email.label("identity_email"),
                 p.user_identity.c.display_name.label("identity_display_name"),
             )
@@ -442,6 +488,7 @@ class RbacRepository:
                 "email": str(row["user_email"]), "membership_status": row["membership_status"],
                 "joined_at": row["joined_at"], "identity_email": row["identity_email"],
                 "identity_display_name": row["identity_display_name"],
+                "version": int(row["version"] or 1),
             }
             user["roles"] = await self.user_role_names(tenant_id, user["id"])
             results.append(user)
@@ -461,6 +508,7 @@ class RbacRepository:
                 p.app_user.c.token_version,
                 p.app_user.c.locale,
                 p.app_user.c.timezone,
+                p.app_user.c.version,
                 p.user_identity.c.email.label("identity_email"),
                 p.user_identity.c.display_name.label("identity_display_name"),
                 p.user_identity.c.mfa_enabled,
@@ -481,6 +529,7 @@ class RbacRepository:
             "status": row["user_status"], "membership_status": row["membership_status"],
             "joined_at": row["joined_at"], "is_service_account": row["is_service_account"],
             "token_version": row["token_version"], "locale": row["locale"], "timezone": row["timezone"],
+            "version": int(row["version"] or 1),
         }
         user["identity"] = {
             "id": row["identity_id"], "email": str(row["identity_email"]),
@@ -516,6 +565,37 @@ class RbacRepository:
         )
         return [dict(row) for row in rows.mappings().all()]
 
+    async def claim_user_version(
+        self,
+        tenant_id: UUID | str,
+        app_user_id: UUID | str,
+        *,
+        expected_version: int | None = None,
+    ) -> int | None:
+        """Atomically advance the membership row version, enforcing optional ``If-Match``.
+
+        This is the authoritative optimistic-concurrency write for ``PATCH /admin/users/{user_id}``:
+        it runs *before* role-assignment writes, profile updates, session revocation and auditing so a
+        stale attempt leaves no side effect. ``None`` is returned when the membership no longer exists;
+        a version mismatch raises :class:`StaleVersionError`.
+        """
+        where = (p.app_user.c.tenant_id == tenant_id, p.app_user.c.id == app_user_id)
+        stmt = update(p.app_user).where(*where)
+        if expected_version is not None:
+            stmt = stmt.where(p.app_user.c.version == expected_version)
+        stmt = stmt.values(version=p.app_user.c.version + 1, updated_at=_now()).returning(p.app_user.c.version)
+        new_version = (await self.session.execute(stmt)).scalar_one_or_none()
+        if new_version is not None:
+            return int(new_version)
+        current = await self.session.scalar(select(p.app_user.c.version).where(*where))
+        if current is None:
+            return None
+        raise StaleVersionError(
+            resource="app_user",
+            expected_version=int(expected_version or 0),
+            current_version=int(current),
+        )
+
     async def update_user(
         self,
         tenant_id: UUID | str,
@@ -546,7 +626,11 @@ class RbacRepository:
             await self.session.execute(
                 update(p.user_identity)
                 .where(p.user_identity.c.id == user["identity_id"])
-                .values(display_name=display_name, updated_at=_now())
+                .values(
+                    display_name=display_name,
+                    updated_at=_now(),
+                    version=p.user_identity.c.version + 1,
+                )
             )
         sessions_revoked = 0
         if membership_status in {"SUSPENDED"}:
@@ -831,19 +915,78 @@ class RbacRepository:
         return {"id": invitation_id, "status": "REVOKED"}
 
     # ---------------------------------------------------------------- tenant settings ------
+    async def tenant_settings_version(self, tenant_id: UUID | str) -> int:
+        """Aggregate optimistic-concurrency version for the ``/admin/tenant-settings`` surface.
+
+        Backed by the hidden ``platform.tenant_setting`` anchor row (no schema migration); version
+        ``1`` is the implicit version before the first write materialises the row.
+        """
+        value = await self.session.scalar(
+            select(p.tenant_settings.c.version).where(
+                p.tenant_settings.c.tenant_id == tenant_id,
+                p.tenant_settings.c.namespace == SETTINGS_VERSION_NAMESPACE,
+                p.tenant_settings.c.key == SETTINGS_VERSION_KEY,
+            )
+        )
+        return int(value) if value is not None else 1
+
+    async def _lock_settings_anchor(self, tenant_id: UUID | str) -> int:
+        """Materialise (at version 1) and row-lock the aggregate settings anchor; return its version."""
+        await self.session.execute(
+            pg_insert(p.tenant_settings)
+            .values(
+                id=uuid4(),
+                tenant_id=tenant_id,
+                namespace=SETTINGS_VERSION_NAMESPACE,
+                key=SETTINGS_VERSION_KEY,
+            )
+            .on_conflict_do_nothing(index_elements=["tenant_id", "namespace", "key"])
+        )
+        version = await self.session.scalar(
+            select(p.tenant_settings.c.version)
+            .where(
+                p.tenant_settings.c.tenant_id == tenant_id,
+                p.tenant_settings.c.namespace == SETTINGS_VERSION_NAMESPACE,
+                p.tenant_settings.c.key == SETTINGS_VERSION_KEY,
+            )
+            .with_for_update()
+        )
+        assert version is not None
+        return int(version)
+
+    async def _advance_settings_anchor(self, tenant_id: UUID | str, current_version: int) -> int:
+        result = await self.session.execute(
+            update(p.tenant_settings)
+            .where(
+                p.tenant_settings.c.tenant_id == tenant_id,
+                p.tenant_settings.c.namespace == SETTINGS_VERSION_NAMESPACE,
+                p.tenant_settings.c.key == SETTINGS_VERSION_KEY,
+                p.tenant_settings.c.version == current_version,
+            )
+            .values(version=p.tenant_settings.c.version + 1, updated_at=_now())
+            .returning(p.tenant_settings.c.version)
+        )
+        new_version = result.scalar_one_or_none()
+        if new_version is None:
+            raise StaleVersionError(
+                resource="tenant_settings",
+                expected_version=current_version,
+                current_version=await self.tenant_settings_version(tenant_id),
+            )
+        return int(new_version)
+
     async def list_tenant_settings(self, tenant_id: UUID | str, *, namespace: str | None = None) -> list[dict[str, Any]]:
-        stmt = select(p.tenant_settings).where(p.tenant_settings.c.tenant_id == tenant_id)
+        stmt = select(p.tenant_settings).where(
+            p.tenant_settings.c.tenant_id == tenant_id,
+            ~(
+                (p.tenant_settings.c.namespace == SETTINGS_VERSION_NAMESPACE)
+                & (p.tenant_settings.c.key == SETTINGS_VERSION_KEY)
+            ),
+        )
         if namespace:
             stmt = stmt.where(p.tenant_settings.c.namespace == namespace)
         rows = await self.session.execute(stmt.order_by(p.tenant_settings.c.namespace, p.tenant_settings.c.key))
-        return [
-            {
-                "namespace": row["namespace"], "key": row["key"], "value": row["value"],
-                "value_type": row["value_type"], "source": "DEFAULT" if row["is_default"] else "OVERRIDE",
-                "is_default": row["is_default"], "updated_at": utc(row["updated_at"]),
-            }
-            for row in rows.mappings().all()
-        ]
+        return [_serialize_tenant_setting(dict(row)) for row in rows.mappings().all()]
 
     async def get_tenant_setting(self, tenant_id: UUID | str, namespace: str, key: str) -> Mapping[str, Any] | None:
         row = await self.session.execute(
@@ -856,6 +999,69 @@ class RbacRepository:
         mapping = row.mappings().first()
         return dict(mapping) if mapping else None
 
+    async def _write_tenant_setting_row(
+        self,
+        tenant_id: UUID | str,
+        *,
+        namespace: str,
+        key: str,
+        value: Any,
+        value_type: str,
+        actor_id: UUID | str | None,
+        expected_version: int | None = None,
+    ) -> dict[str, Any]:
+        before = await self.get_tenant_setting(tenant_id, namespace, key)
+        if before is not None:
+            stmt = update(p.tenant_settings).where(
+                p.tenant_settings.c.tenant_id == tenant_id,
+                p.tenant_settings.c.namespace == namespace,
+                p.tenant_settings.c.key == key,
+            )
+            if expected_version is not None:
+                stmt = stmt.where(p.tenant_settings.c.version == expected_version)
+            result = await self.session.execute(
+                stmt.values(
+                    value=value,
+                    value_type=value_type,
+                    is_default=False,
+                    updated_at=_now(),
+                    version=p.tenant_settings.c.version + 1,
+                )
+            )
+            if expected_version is not None and int(getattr(result, "rowcount", 0) or 0) != 1:
+                latest = await self.get_tenant_setting(tenant_id, namespace, key)
+                raise StaleVersionError(
+                    resource="tenant_setting",
+                    expected_version=expected_version,
+                    current_version=int(latest["version"]) if latest is not None else 0,
+                )
+        else:
+            if expected_version is not None:
+                raise StaleVersionError(
+                    resource="tenant_setting",
+                    expected_version=expected_version,
+                    current_version=0,
+                )
+            await self.session.execute(
+                insert(p.tenant_settings).values(
+                    id=uuid4(),
+                    tenant_id=tenant_id,
+                    namespace=namespace,
+                    key=key,
+                    value=value,
+                    value_type=value_type,
+                    is_default=False,
+                    version=1,
+                )
+            )
+        await self.audit(
+            tenant_id=tenant_id, actor_id=actor_id, action="tenant_setting.updated", resource_type="tenant_setting",
+            resource_id=f"{namespace}.{key}", diff={"value": value, "value_type": value_type},
+        )
+        row = await self.get_tenant_setting(tenant_id, namespace, key)
+        assert row is not None
+        return _serialize_tenant_setting(row)
+
     async def set_tenant_setting(
         self,
         tenant_id: UUID | str,
@@ -865,36 +1071,83 @@ class RbacRepository:
         value: Any,
         value_type: str = "JSON",
         actor_id: UUID | str | None = None,
+        expected_version: int | None = None,
     ) -> dict[str, Any]:
+        """Set one tenant setting; optional ``expected_version`` applies to that row's ``version``.
+
+        Also advances the aggregate settings anchor so the bulk ``PATCH /admin/tenant-settings``
+        token becomes stale after any single-key write. Missing keys have implicit row version 0
+        (omit ``If-Match`` to create one).
+        """
         before = await self.get_tenant_setting(tenant_id, namespace, key)
-        if before:
-            await self.session.execute(
-                update(p.tenant_settings)
-                .where(
-                    p.tenant_settings.c.tenant_id == tenant_id,
-                    p.tenant_settings.c.namespace == namespace,
-                    p.tenant_settings.c.key == key,
-                )
-                .values(value=value, value_type=value_type, is_default=False, updated_at=_now())
+        current_row_version = int(before["version"]) if before is not None else 0
+        if expected_version is not None and expected_version != current_row_version:
+            raise StaleVersionError(
+                resource="tenant_setting",
+                expected_version=expected_version,
+                current_version=current_row_version,
             )
-        else:
-            await self.session.execute(
-                insert(p.tenant_settings).values(
-                    id=uuid4(), tenant_id=tenant_id, namespace=namespace, key=key,
-                    value=value, value_type=value_type, is_default=False,
+        anchor_version = await self._lock_settings_anchor(tenant_id)
+        # Re-read the row under the anchor lock; an earlier rbac writer may have changed it while we
+        # waited for the lock. Only ``If-Match`` requests turn that into a stale error.
+        if expected_version is not None:
+            before = await self.get_tenant_setting(tenant_id, namespace, key)
+            current_row_version = int(before["version"]) if before is not None else 0
+            if expected_version != current_row_version:
+                raise StaleVersionError(
+                    resource="tenant_setting",
+                    expected_version=expected_version,
+                    current_version=current_row_version,
                 )
-            )
-        await self.audit(
-            tenant_id=tenant_id, actor_id=actor_id, action="tenant_setting.updated", resource_type="tenant_setting",
-            resource_id=f"{namespace}.{key}", diff={"value": value, "value_type": value_type},
+        item = await self._write_tenant_setting_row(
+            tenant_id,
+            namespace=namespace,
+            key=key,
+            value=value,
+            value_type=value_type,
+            actor_id=actor_id,
+            expected_version=expected_version,
         )
-        row = await self.get_tenant_setting(tenant_id, namespace, key)
-        assert row is not None
-        return {
-            "namespace": row["namespace"], "key": row["key"], "value": row["value"],
-            "value_type": row["value_type"], "source": "OVERRIDE", "is_default": row["is_default"],
-            "updated_at": utc(row["updated_at"]),
-        }
+        await self._advance_settings_anchor(tenant_id, anchor_version)
+        return item
+
+    async def set_tenant_settings_bulk(
+        self,
+        tenant_id: UUID | str,
+        *,
+        entries: Sequence[Mapping[str, Any]],
+        actor_id: UUID | str | None = None,
+        expected_version: int | None = None,
+    ) -> tuple[list[dict[str, Any]], int]:
+        """Apply a validated batch of settings under the aggregate anchor's optimistic guard."""
+        current_anchor = await self.tenant_settings_version(tenant_id)
+        if expected_version is not None and expected_version != current_anchor:
+            raise StaleVersionError(
+                resource="tenant_settings",
+                expected_version=expected_version,
+                current_version=current_anchor,
+            )
+        anchor_version = await self._lock_settings_anchor(tenant_id)
+        if expected_version is not None and expected_version != anchor_version:
+            raise StaleVersionError(
+                resource="tenant_settings",
+                expected_version=expected_version,
+                current_version=anchor_version,
+            )
+        new_anchor_version = await self._advance_settings_anchor(tenant_id, anchor_version)
+        updated: list[dict[str, Any]] = []
+        for entry in entries:
+            updated.append(
+                await self._write_tenant_setting_row(
+                    tenant_id,
+                    namespace=str(entry["namespace"]),
+                    key=str(entry["key"]),
+                    value=entry.get("value"),
+                    value_type=str(entry.get("value_type", "JSON")),
+                    actor_id=actor_id,
+                )
+            )
+        return updated, new_anchor_version
 
     # ------------------------------------------------------------------- tenancy self ------
     async def list_identity_memberships(self, identity_id: UUID | str) -> list[dict[str, Any]]:
@@ -955,5 +1208,7 @@ __all__ = [
     "ALLOWED_SETTING_NAMESPACES",
     "INVITATION_TTL",
     "RbacRepository",
+    "SETTINGS_VERSION_KEY",
+    "SETTINGS_VERSION_NAMESPACE",
     "hash_invitation_token",
 ]

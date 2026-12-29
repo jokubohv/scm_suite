@@ -1473,7 +1473,9 @@ async def get_price_rule(price_rule_id: str, db: DbDep, principal: PrincipalDep,
     result = await _service(db).repo.rule_with_parts(principal.tenant_id, UUID(price_rule_id))
     if result is None:
         raise _not_found()
-    return result
+    # Expose the rule row's version at the top level so the GET can emit an ETag usable as If-Match
+    # on PATCH /price-rules/{price_rule_id}; keep the nested price_rule.version unchanged.
+    return {**result, "version": (result.get("price_rule") or {}).get("version")}
 
 
 @router.patch(

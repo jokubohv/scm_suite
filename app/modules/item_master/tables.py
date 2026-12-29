@@ -25,6 +25,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 
 from app.migrations.base import NAMING_CONVENTION
+from app.modules.costing.methods import COSTING_METHODS
 
 metadata = MetaData(schema="item_master", naming_convention=NAMING_CONVENTION)
 
@@ -223,7 +224,9 @@ item_inventory = Table(
     Column("version", Integer, nullable=False, server_default=text("1")),
     PrimaryKeyConstraint("tenant_id", "item_id", name="pk_item_inventory"),
     ForeignKeyConstraint(["tenant_id", "item_id"], ["item_master.item.tenant_id", "item_master.item.id"], name="fk_item_inventory_item"),
-    CheckConstraint("costing_method IN ('AVERAGE','FIFO','LIFO','STANDARD','GROUP_AVERAGE','SPECIFIC')", name="item_inventory_costing_method"),
+    CheckConstraint(
+        f"costing_method IN {COSTING_METHODS!r}", name="item_inventory_costing_method"
+    ),
     CheckConstraint("reorder_point >= 0 AND preferred_stock_level >= 0 AND safety_stock >= 0 AND seasonal_demand >= 0", name="item_inventory_planning_non_negative"),
     CheckConstraint("yield_percent > 0 AND yield_percent <= 100", name="item_inventory_yield"),
     _tenant_fk("item_inventory"),

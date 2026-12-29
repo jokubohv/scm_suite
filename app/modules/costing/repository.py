@@ -25,7 +25,7 @@ from app.modules.costing.engine import (
     LayerState,
     ValueResult,
 )
-from app.modules.costing.errors import CostingNotFound, CostingValidationError
+from app.modules.costing.errors import CostingNotFound, CostingStaleVersion, CostingValidationError
 
 TWELVE = Decimal("0.000000000001")
 
@@ -92,18 +92,30 @@ class CostingRepository:
             raise CostingValidationError("inserted row could not be read back")
         return row
 
-    async def _update(self, table: Any, row_id: UUID | str, values: Mapping[str, Any]) -> dict[str, Any]:
+    async def _update(
+        self,
+        table: Any,
+        row_id: UUID | str,
+        values: Mapping[str, Any],
+        *,
+        expected_version: int | None = None,
+    ) -> dict[str, Any]:
         payload = dict(values)
         if "version" in table.c and "version" not in payload:
             payload["version"] = table.c.version + 1
-        result = await self.session.execute(
-            update(table)
-            .where(table.c.tenant_id == self.tenant_id, table.c.id == UUID(str(row_id)))
-            .values(**payload)
-            .returning(table)
-        )
+        statement = update(table).where(table.c.tenant_id == self.tenant_id, table.c.id == UUID(str(row_id)))
+        if expected_version is not None:
+            statement = statement.where(table.c.version == int(expected_version))
+        result = await self.session.execute(statement.values(**payload).returning(table))
         mapping = result.mappings().first()
         if mapping is None:
+            if expected_version is not None:
+                current = await self._get(table, row_id)
+                if current is not None:
+                    raise CostingStaleVersion(
+                        f"{table.name} version does not match If-Match",
+                        details={"expected_version": expected_version, "current_version": current["version"]},
+                    )
             raise CostingNotFound(f"{table.name} row not found", code=f"{table.name.upper()}_NOT_FOUND")
         return _row(dict(mapping))
 
@@ -315,8 +327,10 @@ class CostingRepository:
     async def create_category(self, values: Mapping[str, Any]) -> dict[str, Any]:
         return await self._insert(t.cost_category, values)
 
-    async def update_category(self, category_id: str, values: Mapping[str, Any]) -> dict[str, Any]:
-        return await self._update(t.cost_category, category_id, values)
+    async def update_category(
+        self, category_id: str, values: Mapping[str, Any], *, expected_version: int | None = None
+    ) -> dict[str, Any]:
+        return await self._update(t.cost_category, category_id, values, expected_version=expected_version)
 
     # ------------------------------------------------------------------ templates -----------
     async def list_templates(self, *, inactive: bool | None = None) -> list[dict[str, Any]]:
@@ -339,8 +353,15 @@ class CostingRepository:
             await self._insert(t.cost_template_line, {"cost_template_id": template["id"], **dict(line)})
         return await self.get_template(template["id"]) or template
 
-    async def update_template(self, template_id: str, values: Mapping[str, Any], lines: Sequence[Mapping[str, Any]] | None = None) -> dict[str, Any]:
-        await self._update(t.cost_template, template_id, values)
+    async def update_template(
+        self,
+        template_id: str,
+        values: Mapping[str, Any],
+        lines: Sequence[Mapping[str, Any]] | None = None,
+        *,
+        expected_version: int | None = None,
+    ) -> dict[str, Any]:
+        await self._update(t.cost_template, template_id, values, expected_version=expected_version)
         if lines is not None:
             await self.session.execute(
                 delete(t.cost_template_line).where(
@@ -421,6 +442,16 @@ class CostingRepository:
     async def create_standard_cost(self, values: Mapping[str, Any]) -> dict[str, Any]:
         return await self._insert(t.standard_cost, values)
 
+    async def update_standard_cost(self, standard_cost_id: str | UUID, values: Mapping[str, Any]) -> dict[str, Any]:
+        return await self._update(t.standard_cost, standard_cost_id, values)
+
+    async def close_standard_cost_window(self, standard_cost_id: str | UUID, *, effective_to: date, effective_from: date | None = None) -> dict[str, Any]:
+        """End an existing standard-cost window before a superseding version takes effect (M-24)."""
+        values: dict[str, Any] = {"effective_to": effective_to}
+        if effective_from is not None:
+            values["effective_from"] = effective_from
+        return await self._update(t.standard_cost, standard_cost_id, values)
+
     # ------------------------------------------------------------------ rollups -------------
     async def create_rollup_run(self, values: Mapping[str, Any]) -> dict[str, Any]:
         return await self._insert(t.cost_rollup_run, values)
@@ -478,6 +509,18 @@ class CostingRepository:
 
     async def update_revaluation(self, revaluation_id: str, values: Mapping[str, Any]) -> dict[str, Any]:
         return await self._update(t.cost_revaluation, revaluation_id, values)
+
+    async def stamp_revaluation_lines(self, revaluation_id: str, transaction_id: str | UUID) -> int:
+        """Link revaluation lines to the T-24 inventory transaction that posted their value."""
+        result = await self.session.execute(
+            update(t.cost_revaluation_line)
+            .where(
+                t.cost_revaluation_line.c.tenant_id == self.tenant_id,
+                t.cost_revaluation_line.c.cost_revaluation_id == UUID(str(revaluation_id)),
+            )
+            .values(inventory_transaction_id=UUID(str(transaction_id)))
+        )
+        return int(getattr(result, "rowcount", 0) or 0)
 
     # ---------------------------------------------------------------- landed cost ------------
     async def create_landed_cost(self, values: Mapping[str, Any], lines: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
@@ -537,8 +580,15 @@ class CostingRepository:
             await self._insert(t.estimated_landed_cost_template_line, {"template_id": template["id"], **dict(line)})
         return await self.get_elc_template(template["id"]) or template
 
-    async def update_elc_template(self, template_id: str, values: Mapping[str, Any], lines: Sequence[Mapping[str, Any]] | None = None) -> dict[str, Any]:
-        await self._update(t.estimated_landed_cost_template, template_id, values)
+    async def update_elc_template(
+        self,
+        template_id: str,
+        values: Mapping[str, Any],
+        lines: Sequence[Mapping[str, Any]] | None = None,
+        *,
+        expected_version: int | None = None,
+    ) -> dict[str, Any]:
+        await self._update(t.estimated_landed_cost_template, template_id, values, expected_version=expected_version)
         if lines is not None:
             await self.session.execute(
                 delete(t.estimated_landed_cost_template_line).where(
@@ -640,8 +690,10 @@ class CostingRepository:
             )
         return await self.get_group(group["id"]) or group
 
-    async def update_group(self, group_id: str, values: Mapping[str, Any]) -> dict[str, Any]:
-        return await self._update(t.location_costing_group, group_id, values)
+    async def update_group(
+        self, group_id: str, values: Mapping[str, Any], *, expected_version: int | None = None
+    ) -> dict[str, Any]:
+        return await self._update(t.location_costing_group, group_id, values, expected_version=expected_version)
 
     async def add_group_member(self, group_id: str, location_id: str) -> dict[str, Any]:
         await self._insert(t.location_costing_group_member, {"location_costing_group_id": group_id, "location_id": location_id})
@@ -657,13 +709,187 @@ class CostingRepository:
         )
         return await self.get_group(group_id) or {}
 
-    async def list_group_average_balances(self, *, item_id: str | None = None, group_id: str | None = None) -> list[dict[str, Any]]:
-        conditions = []
+    async def group_for_location(self, location_id: str | UUID) -> dict[str, Any] | None:
+        """Resolve the active location-costing group for a location (D-07 / M-20).
+
+        NetSuite assigns costing groups to **locations**, never to items; a location is a member of at
+        most one group (``uq_group_member_location``). The item's method decides whether the group is
+        used (a GROUP_AVERAGE item at a location with no group falls back to Average).
+        """
+        group = t.location_costing_group
+        member = t.location_costing_group_member
+        statement = (
+            select(group)
+            .join(
+                member,
+                (member.c.tenant_id == group.c.tenant_id)
+                & (member.c.location_costing_group_id == group.c.id),
+            )
+            .where(
+                group.c.tenant_id == self.tenant_id,
+                member.c.location_id == UUID(str(location_id)),
+                group.c.is_active.is_(True),
+            )
+            .limit(1)
+        )
+        mapping = (await self.session.execute(statement)).mappings().first()
+        return _row(dict(mapping)) if mapping is not None else None
+
+    async def list_group_member_location_ids(self, group_id: str | UUID) -> list[UUID]:
+        rows = await self._select(
+            t.location_costing_group_member,
+            t.location_costing_group_member.c.location_costing_group_id == UUID(str(group_id)),
+        )
+        return [UUID(str(row["location_id"])) for row in rows]
+
+    async def list_group_average_balances(
+        self, *, item_id: str | None = None, group_id: str | None = None
+    ) -> list[dict[str, Any]]:
+        """Read the group-average projection **derived from canonical ``item_cost``** (D-07 / P4-1).
+
+        The group-average cost object is the ``(item, location_costing_group)`` ``item_cost`` row
+        (``location_id IS NULL``); its qty/value are the group totals and ``avg_cost = value / qty``.
+        There is no separate group-average balance store (NetSuite Group Average Costing keeps one
+        average cost per item across the group locations; ``group_average_balance`` was removed by
+        migration ``0041_group_average_consolidation``).
+        """
+        conditions = [
+            t.item_cost.c.costing_method == "GROUP_AVERAGE",
+            t.item_cost.c.location_id.is_(None),
+            t.item_cost.c.location_costing_group_id.is_not(None),
+        ]
         if item_id is not None:
-            conditions.append(t.group_average_balance.c.item_id == UUID(str(item_id)))
+            conditions.append(t.item_cost.c.item_id == UUID(str(item_id)))
         if group_id is not None:
-            conditions.append(t.group_average_balance.c.location_costing_group_id == UUID(str(group_id)))
-        return await self._select(t.group_average_balance, *conditions)
+            conditions.append(t.item_cost.c.location_costing_group_id == UUID(str(group_id)))
+        rows = await self._select(t.item_cost, *conditions)
+        items: list[dict[str, Any]] = []
+        for row in rows:
+            qty = _q(row["qty_on_hand"])
+            value = _q(row["value_base"])
+            avg = _q(value / qty) if qty > 0 else _q(row["avg_cost"])
+            status = {"UNDERWATER": "UNDERWATER", "PENDING_RECALC": "BALANCING"}.get(row["status"], "CURRENT")
+            items.append(
+                {
+                    "item_id": row["item_id"],
+                    "location_costing_group_id": row["location_costing_group_id"],
+                    "qty_on_hand": row["qty_on_hand"],
+                    "value_base": row["value_base"],
+                    "avg_cost": format(avg, "f"),
+                    "last_cost_ledger_seq": row["last_cost_ledger_seq"],
+                    "status": status,
+                }
+            )
+        return items
+
+    async def lock_cost_version_activation(self) -> None:
+        """Serialise cost-version activations per tenant (one ACTIVE version even under concurrency)."""
+        from sqlalchemy import text as sa_text
+
+        await self.session.execute(
+            sa_text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+            {"key": f"cost-version-activate:{self.tenant_id}"},
+        )
+
+    async def lock_active_versions(self) -> list[dict[str, Any]]:
+        """Lock the tenant's ACTIVE cost versions (M-24 supersede runs under this lock)."""
+        statement = (
+            select(t.cost_version)
+            .where(t.cost_version.c.tenant_id == self.tenant_id, t.cost_version.c.status == "ACTIVE")
+            .with_for_update()
+        )
+        result = await self.session.execute(statement)
+        return [_row(dict(mapping)) for mapping in result.mappings().all()]
+
+    async def resolve_inventory_status_id(self, *, item_id: str | UUID | None = None, location_id: str | UUID | None = None) -> UUID | None:
+        """Pick a real inventory status for a value-only T-24/T-25 line.
+
+        Prefer the status of the largest ON_HAND balance at (item, location) so a revaluation is
+        attributed to the position it revalues; fall back to the tenant's default status.
+        """
+        from sqlalchemy import text as sa_text
+
+        if item_id is not None and location_id is not None:
+            status_row = (
+                await self.session.execute(
+                    sa_text(
+                        "SELECT inventory_status_id FROM inventory_ledger.inventory_balance "
+                        "WHERE tenant_id = :tenant AND item_id = :item AND location_id = :loc "
+                        "AND qty_class = 'ON_HAND' AND qty_on_hand > 0 "
+                        "ORDER BY qty_on_hand DESC, inventory_status_id LIMIT 1"
+                    ),
+                    {"tenant": self.tenant_id, "item": UUID(str(item_id)), "loc": UUID(str(location_id))},
+                )
+            ).first()
+            if status_row is not None:
+                return UUID(str(status_row[0]))
+        row = (
+            await self.session.execute(
+                sa_text(
+                    "SELECT id FROM traceability.inventory_status "
+                    "WHERE tenant_id = :tenant AND is_active AND is_default AND NOT is_consigned "
+                    "ORDER BY created_at, id LIMIT 1"
+                ),
+                {"tenant": self.tenant_id},
+            )
+        ).first()
+        return UUID(str(row[0])) if row is not None else None
+
+    async def cost_object_on_hand(self, *, item_id: str | UUID, location_id: str | UUID) -> Decimal:
+        """On-hand qty of the effective cost object for (item, location) — used to guard T-24 posting.
+
+        Mirrors the adapter's D-07 resolution: a GROUP_AVERAGE item at a grouped location uses the
+        canonical group cost object (location NULL); an ungrouped location or any other method uses
+        the location cost object.
+        """
+        from sqlalchemy import text as sa_text
+
+        method = (
+            await self.session.execute(
+                sa_text(
+                    "SELECT costing_method FROM item_master.item_inventory "
+                    "WHERE tenant_id = :tenant AND item_id = :item"
+                ),
+                {"tenant": self.tenant_id, "item": UUID(str(item_id))},
+            )
+        ).scalar_one_or_none()
+        method = str(method or "AVERAGE").upper()
+        item_uuid, loc_uuid = UUID(str(item_id)), UUID(str(location_id))
+        group_id: UUID | None = None
+        if method == "GROUP_AVERAGE":
+            group = await self.group_for_location(loc_uuid)
+            group_id = UUID(str(group["id"])) if group is not None else None
+        if method == "GROUP_AVERAGE" and group_id is not None:
+            conditions = [
+                t.item_cost.c.item_id == item_uuid,
+                t.item_cost.c.location_id.is_(None),
+                t.item_cost.c.location_costing_group_id == group_id,
+            ]
+        else:
+            conditions = [
+                t.item_cost.c.item_id == item_uuid,
+                t.item_cost.c.location_id == loc_uuid,
+                t.item_cost.c.location_costing_group_id.is_(None),
+            ]
+        rows = [
+            row
+            for row in await self._select(t.item_cost, *conditions)
+            if not row.get("lot_id") and not row.get("serial_id")
+        ]
+        return sum((Decimal(str(row["qty_on_hand"])) for row in rows), Decimal("0"))
+
+    async def resolve_location_for_item_cost(self, item_cost_id: str | UUID) -> UUID | None:
+        """Location a value-only COGS adjustment should reference for a cost object line."""
+        row = await self._get(t.item_cost, item_cost_id)
+        if row is None:
+            return None
+        if row.get("location_id"):
+            return UUID(str(row["location_id"]))
+        if row.get("location_costing_group_id"):
+            members = await self.list_group_member_location_ids(row["location_costing_group_id"])
+            if members:
+                return sorted(members, key=str)[0]
+        return None
 
     # ------------------------------------------------------------------ writes (posting) ----
     async def load_state(self, item_cost_id: str) -> tuple[ItemCostState, list[LayerState]]:
@@ -678,61 +904,92 @@ class CostingRepository:
         result: ValueResult,
         effective_date: date,
         fiscal_period_id: str | None = None,
+        period_shifted: bool = False,
     ) -> dict[str, Any]:
-        """Persist one valuation result inside the caller's transaction (FS-04 step 13)."""
+        """Persist one valuation result inside the caller's transaction (FS-04 step 13).
 
-        state, _layers = await self.item_cost_state(item_cost_id)
+        Layer state is persisted from ``ValueResult.new_layers`` (the engine's final state): newly
+        created layers are inserted with that final state, and existing layers touched by a
+        CONSUME/REVALUE/CLOSE action are updated to it. ``cost_layer_consumption`` is append-only:
+        one row per CONSUME action with a per-layer monotonic ``consumption_seq`` and a link to the
+        movement's single aggregate cost ledger entry (INV-17): the negative OUT/ADJUST/TRANSFER
+        entry for layered outbounds, or the single positive IN rollover entry that the FIFO/LIFO
+        worksheet averaging consumes all old layers into.
+        """
+
         item_cost_row = await self._get(t.item_cost, item_cost_id)
-        method = str(item_cost_row["costing_method"]) if item_cost_row else "AVERAGE"
+        if item_cost_row is None:
+            raise CostingNotFound("item cost not found", code="ITEM_COST_NOT_FOUND")
+        method = str(item_cost_row["costing_method"])
         entry_seq_result = await self.session.execute(
             select(func.coalesce(func.max(t.cost_ledger_entry.c.entry_seq), 0)).where(
                 t.cost_ledger_entry.c.tenant_id == self.tenant_id
             )
         )
         entry_seq = int(entry_seq_result.scalar_one()) + 1
+        new_layers_by_id = {layer.layer_id: layer for layer in result.new_layers}
         layer_ids: dict[str, str] = {}
+        # 1. Create new layers first (using their final state when the engine supplied it) so cost
+        #    entries and consumption rows can reference the persisted ids.
         for action in result.layer_actions:
-            if action.action == "CREATE":
-                values = {
-                    "item_cost_id": item_cost_id,
-                    "layer_seq": action.layer_seq,
-                    "layer_date": action.layer_date or effective_date,
-                    "qty_original": action.qty,
-                    "qty_remaining": action.qty,
-                    "unit_cost": action.unit_cost,
-                    "value_remaining": action.value,
-                    "status": "OPEN",
-                    "estimated": action.estimated,
-                    "derived_from_layer_id": action.derived_from_layer_id,
-                }
-                row = await self._insert(t.cost_layer, values)
-                # CostEntryDraft.layer_id is the engine's in-memory UUID; the database assigns the
-                # persisted layer id. Entries must reference the persisted id or fk_entry_layer fails.
-                layer_ids[action.layer_id] = row["id"]
-            elif action.action == "CONSUME":
-                await self.session.execute(
-                    update(t.cost_layer)
-                    .where(
-                        t.cost_layer.c.tenant_id == self.tenant_id,
-                        t.cost_layer.c.id == UUID(str(action.layer_id)),
-                    )
-                    .values(
-                        qty_remaining=_q(action.qty + Decimal("0")),
-                        value_remaining=_q(action.value),
-                        status="EXHAUSTED" if action.qty == 0 else "OPEN",
-                        version=t.cost_layer.c.version + 1,
-                    )
+            if action.action != "CREATE":
+                continue
+            layer = new_layers_by_id.get(action.layer_id)
+            derived = layer.derived_from_layer_id if layer is not None else action.derived_from_layer_id
+            values = {
+                "item_cost_id": item_cost_id,
+                "layer_seq": layer.layer_seq if layer is not None else action.layer_seq,
+                "layer_date": (layer.layer_date if layer is not None else action.layer_date) or effective_date,
+                "qty_original": layer.qty_original if layer is not None else action.qty,
+                "qty_remaining": layer.qty_remaining if layer is not None else action.qty,
+                "unit_cost": layer.unit_cost if layer is not None else action.unit_cost,
+                "value_remaining": layer.value_remaining if layer is not None else action.value,
+                "status": layer.status if layer is not None else "OPEN",
+                "estimated": layer.estimated if layer is not None else action.estimated,
+                "derived_from_layer_id": layer_ids.get(derived, derived) if derived is not None else None,
+            }
+            row = await self._insert(t.cost_layer, values)
+            # CostEntryDraft.layer_id is the engine's in-memory UUID; the database assigns the
+            # persisted layer id. Entries must reference the persisted id or fk_entry_layer fails.
+            layer_ids[action.layer_id] = row["id"]
+
+        # 2. Update existing layers touched by a layer action to their final state. Untouched layers
+        #    are not rewritten; created layers were already inserted with their final state.
+        touched_layer_ids: list[str] = []
+        for action in result.layer_actions:
+            if action.action in {"CONSUME", "REVALUE", "CLOSE"} and action.layer_id not in touched_layer_ids:
+                touched_layer_ids.append(action.layer_id)
+        for layer_id in touched_layer_ids:
+            if layer_id in layer_ids:
+                continue
+            layer = new_layers_by_id.get(layer_id)
+            if layer is None:
+                raise CostingValidationError(
+                    "valuation result is missing final state for a touched layer",
+                    details={"layer_id": layer_id, "item_cost_id": item_cost_id},
                 )
-                await self._insert(
-                    t.cost_layer_consumption,
-                    {
-                        "cost_layer_id": action.layer_id,
-                        "consuming_transaction_line_id": inventory_transaction_line_id,
-                        "qty": action.qty,
-                        "value": action.value,
-                        "consumption_seq": action.layer_seq or 1,
-                    },
+            updated = await self.session.execute(
+                update(t.cost_layer)
+                .where(
+                    t.cost_layer.c.tenant_id == self.tenant_id,
+                    t.cost_layer.c.id == UUID(str(layer_ids.get(layer_id, layer_id))),
                 )
+                .values(
+                    qty_remaining=layer.qty_remaining,
+                    value_remaining=layer.value_remaining,
+                    unit_cost=layer.unit_cost,
+                    status=layer.status,
+                    version=t.cost_layer.c.version + 1,
+                )
+                .returning(t.cost_layer.c.id)
+            )
+            if updated.first() is None:
+                raise CostingValidationError(
+                    "layer to update does not exist for the cost object",
+                    details={"layer_id": layer_id, "item_cost_id": item_cost_id},
+                )
+
+        # 3. Append the cost ledger entries.
         entries: list[dict[str, Any]] = []
         for draft in result.cost_entries:
             row = await self._insert(
@@ -752,10 +1009,66 @@ class CostingRepository:
                     "rounding_residual": draft.rounding_residual,
                     "effective_date": effective_date,
                     "fiscal_period_id": fiscal_period_id,
+                    "period_shifted": bool(period_shifted),
                 },
             )
             entries.append(row)
             entry_seq += 1
+
+        # 4. Append the layer consumption trail (never update/delete), one row per CONSUME action,
+        #    linked to the aggregate outbound cost entry. ``consumption_seq`` is the next per-layer
+        #    sequence (independent of the layer's own ``layer_seq``).
+        consume_actions = [action for action in result.layer_actions if action.action == "CONSUME"]
+        if consume_actions:
+            if inventory_transaction_line_id is None:
+                raise CostingValidationError("layer consumption requires an inventory transaction line")
+            outbound_entry_ids = [
+                entries[index]["id"]
+                for index, draft in enumerate(result.cost_entries)
+                if draft.qty_delta < 0 and draft.movement_type in {"OUT", "ADJUST", "TRANSFER"}
+            ]
+            single_draft = result.cost_entries[0] if len(result.cost_entries) == 1 else None
+            if len(outbound_entry_ids) == 1:
+                consumption_entry_id = outbound_entry_ids[0]
+            elif (
+                single_draft is not None
+                and single_draft.movement_type == "IN"
+                and single_draft.qty_delta > 0
+            ):
+                # FIFO/LIFO worksheet averaging rollover when the target is above current on-hand:
+                # all old layers are consumed and one aggregate positive IN entry carries the net
+                # delta. Normal layered outbounds still require exactly one negative entry.
+                consumption_entry_id = entries[0]["id"]
+            else:
+                raise CostingValidationError(
+                    "a layered outbound must persist exactly one negative-quantity cost entry (INV-17)",
+                    details={"outbound_entry_count": len(outbound_entry_ids)},
+                )
+            next_seq_by_layer: dict[str, int] = {}
+            for action in consume_actions:
+                db_layer_id = str(layer_ids.get(action.layer_id, action.layer_id))
+                if db_layer_id not in next_seq_by_layer:
+                    current_max = await self.session.execute(
+                        select(func.coalesce(func.max(t.cost_layer_consumption.c.consumption_seq), 0)).where(
+                            t.cost_layer_consumption.c.tenant_id == self.tenant_id,
+                            t.cost_layer_consumption.c.cost_layer_id == UUID(db_layer_id),
+                        )
+                    )
+                    next_seq_by_layer[db_layer_id] = int(current_max.scalar_one()) + 1
+                consumption_seq = next_seq_by_layer[db_layer_id]
+                next_seq_by_layer[db_layer_id] = consumption_seq + 1
+                await self._insert(
+                    t.cost_layer_consumption,
+                    {
+                        "cost_layer_id": db_layer_id,
+                        "consuming_transaction_line_id": inventory_transaction_line_id,
+                        "qty": action.qty,
+                        "value": action.value,
+                        "consumption_seq": consumption_seq,
+                        "cost_ledger_entry_id": consumption_entry_id,
+                    },
+                )
+
         if result.new_state is not None:
             await self.session.execute(
                 update(t.item_cost)

@@ -1,4 +1,4 @@
-"""SQLAlchemy 2.0 Core metadata for the 34 `platform` tables (FS-00).
+"""SQLAlchemy 2.0 Core metadata for the 35 `platform` tables (FS-00).
 
 Authority: `design/DATA-MODEL.md` §3 + §21.1 M00 row, `feature-sets/FS-00.md` §4.1–4.3 and the
 Δ-MT/Δ-SSO/Δ-RBAC addenda. The Alembic revisions (0001–0003) own the explicit DDL; this metadata is
@@ -289,6 +289,32 @@ document_link = mk("document_link", [
     Column("qty", QTY, nullable=True),
     Column("amount_base", MONEY, nullable=True),
 ], extra_constraints=[UniqueConstraint("tenant_id", "link_type", "from_type", "from_id", "to_type", "to_id", name="uq_document_link_key")])
+
+# --------------------------------------------------------- 0042: source-document registry (D-09)
+#: Global, system-managed source-document type registry (Phase 4 P4-3 / D-09, migration 0042).
+#: One row per registered ``source_doc_type`` code. Global reference data like ``currency``: no
+#: ``tenant_id`` and no RLS — every tenant reads the same system codes; only the migration/owner
+#: writes (the application role gets SELECT only). ``code`` is the exact legacy string used by
+#: ``inventory_transaction.source_doc_type`` (case-sensitive; ``quality.inspection`` keeps its
+#: dotted lower-case legacy form). ``domain`` is the owning context; ``is_active`` allows a code
+#: to be retired without deleting historical provenance.
+source_document_type = Table(
+    "source_document_type", metadata,
+    Column("code", Text, primary_key=True, nullable=False),
+    Column("label", Text, nullable=False),
+    Column("domain", Text, nullable=False),
+    Column("description", Text, nullable=True),
+    Column("is_active", Boolean, nullable=False, server_default=text("true")),
+    Column("created_at", STAMP, nullable=False, server_default=text("now()")),
+    Column("updated_at", STAMP, nullable=False, server_default=text("now()")),
+    Column("version", Integer, nullable=False, server_default=text("1")),
+    CheckConstraint("code ~ '^[A-Za-z][A-Za-z0-9_.:-]{0,63}$'", name="code_format"),
+    CheckConstraint(
+        "domain IN ('INVENTORY','PROCUREMENT','COSTING','MANUFACTURING','WMS','QUALITY','CONSIGNED','SALES')",
+        name="domain",
+    ),
+    Index("ix_source_document_type_domain", "domain", "is_active"),
+)
 attachment_metadata = mk("attachment_metadata", [
     Column("entity_type", Text, nullable=False),
     Column("entity_id", UUID_T, nullable=False),
@@ -573,7 +599,12 @@ REVISION_0002_TABLES: tuple[Table, ...] = (
 REVISION_0003_TABLES: tuple[Table, ...] = (
     outbox_event, event_consumer_checkpoint, job_definition, job_run, idempotency_key,
 )
-ALL_TABLES: tuple[Table, ...] = REVISION_0001_TABLES + REVISION_0002_TABLES + REVISION_0003_TABLES
+#: Phase 4 P4-3 / D-09 (0042): global source-document type registry read by the ledger provenance
+#: helper. Not part of 0001 (created by 0042) so fresh rebuilds create and seed it there.
+REVISION_0042_TABLES: tuple[Table, ...] = (source_document_type,)
+ALL_TABLES: tuple[Table, ...] = (
+    REVISION_0001_TABLES + REVISION_0002_TABLES + REVISION_0003_TABLES + REVISION_0042_TABLES
+)
 
 #: Append-only tables (UPDATE/DELETE rejected by trigger).
 APPEND_ONLY_TABLES: tuple[str, ...] = ("audit_event", "outbox_event", "finance_journal_intent", "approval_action", "document_link")

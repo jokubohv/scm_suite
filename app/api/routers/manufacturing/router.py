@@ -8,17 +8,19 @@ via ``require_scope``; errors render as RFC 9457 problem+json. The integrator re
 
 from __future__ import annotations
 
+import re
+from collections.abc import Mapping
 from datetime import date
 from typing import Annotated, Any, NoReturn
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.api.deps import DbDep, PrincipalDep, require_scope
 from app.api.routing import SCMAPIRoute
 from app.api.schemas.common import PROBLEM_RESPONSES
 from app.api.schemas.manufacturing import ManufacturingResponse
-from app.modules.manufacturing.errors import ManufacturingError
+from app.modules.manufacturing.errors import ManufacturingError, PreconditionInvalid
 from app.modules.manufacturing.service import ManufacturingService
 
 router = APIRouter(prefix="/api/v1", responses=PROBLEM_RESPONSES, tags=["manufacturing"], route_class=SCMAPIRoute)
@@ -193,6 +195,52 @@ def _raise(exc: ManufacturingError) -> NoReturn:
     )
 
 
+#: Optional optimistic-concurrency header (``If-Match: 3`` / ``"3"`` / ``W/"3"``).
+IfMatch = Annotated[str | None, Header(alias="If-Match")]
+
+
+def _parse_if_match(if_match: str | None) -> int | None:
+    """Parse an optional ``If-Match`` positive version or (weak) quoted ETag; ``None`` when absent."""
+    if if_match is None:
+        return None
+    raw = if_match.strip()
+    if raw.startswith("W/"):
+        raw = raw[2:].strip()
+    match = re.fullmatch(r'"([1-9][0-9]*)"|([1-9][0-9]*)', raw)
+    if match is None:
+        raise PreconditionInvalid(
+            "If-Match must be a positive integer version or quoted ETag",
+            details={"field": "If-Match", "value": if_match},
+        )
+    return int(match.group(1) or match.group(2))
+
+
+def _expected_version(if_match: str | None, payload: Mapping[str, Any] | None = None) -> int | None:
+    """Resolve the expected version from ``If-Match``; a conflicting body ``version`` is 422."""
+    expected = _parse_if_match(if_match)
+    if expected is None:
+        return None
+    body_version = (payload or {}).get("version")
+    if body_version is not None:
+        try:
+            body_value = int(body_version)
+        except (TypeError, ValueError) as exc:
+            raise PreconditionInvalid(
+                "body version must be an integer", details={"field": "version"}
+            ) from exc
+        if body_value != expected:
+            raise PreconditionInvalid(
+                "If-Match version does not match the body version",
+                details={"if_match": expected, "body_version": body_value},
+            )
+    return expected
+
+
+def _versioned(envelope: str, payload: dict[str, Any]) -> dict[str, Any]:
+    """Expose the resource row's ``version`` at the top level so GET responses emit an ``ETag``."""
+    return {envelope: payload, "version": payload.get("version")}
+
+
 # =================================================================== schemas ==================
 class Body(BaseModel):
     model_config = ConfigDict(extra="allow")
@@ -312,7 +360,7 @@ async def list_assemblies(
 @router.get("/assemblies/{assembly_id}", dependencies=[_scoped("GET", "/api/v1/assemblies/{assembly_id}", MFG_READ)], response_model=ManufacturingResponse)
 async def get_assembly(assembly_id: str, svc: ServiceDep) -> dict[str, Any]:
     try:
-        return {"assembly": await svc.get_assembly_item(assembly_id)}
+        return _versioned("assembly", await svc.get_assembly_item(assembly_id))
     except ManufacturingError as exc:
         _raise(exc)
 
@@ -321,9 +369,13 @@ async def get_assembly(assembly_id: str, svc: ServiceDep) -> dict[str, Any]:
     "/assemblies/{assembly_id}", dependencies=[_scoped("PATCH", "/api/v1/assemblies/{assembly_id}", MFG_WRITE)],
     response_model=ManufacturingResponse,
 )
-async def patch_assembly(assembly_id: str, payload: Body, svc: ServiceDep) -> dict[str, Any]:
+async def patch_assembly(
+    assembly_id: str, payload: Body, svc: ServiceDep, if_match: IfMatch = None
+) -> dict[str, Any]:
+    body = payload.model_dump(exclude_unset=True)
     try:
-        return {"assembly": await svc.update_assembly_item(assembly_id, payload.model_dump(exclude_unset=True))}
+        expected = _expected_version(if_match, body)
+        return {"assembly": await svc.update_assembly_item(assembly_id, body, expected_version=expected)}
     except ManufacturingError as exc:
         _raise(exc)
 
@@ -344,7 +396,7 @@ async def list_boms(svc: ServiceDep, assembly_item_id: str | None = None, status
 @router.get("/boms/{bom_id}", dependencies=[_scoped("GET", "/api/v1/boms/{bom_id}", MFG_READ)], response_model=ManufacturingResponse)
 async def get_bom(bom_id: str, svc: ServiceDep) -> dict[str, Any]:
     try:
-        return {"bom": await svc.get_bom(bom_id)}
+        return _versioned("bom", await svc.get_bom(bom_id))
     except ManufacturingError as exc:
         _raise(exc)
 
@@ -381,7 +433,7 @@ async def list_revisions(bom_id: str, svc: ServiceDep) -> dict[str, Any]:
 )
 async def get_revision(revision_id: str, svc: ServiceDep) -> dict[str, Any]:
     try:
-        return {"revision": await svc.get_bom_revision(revision_id)}
+        return _versioned("revision", await svc.get_bom_revision(revision_id))
     except ManufacturingError as exc:
         _raise(exc)
 
@@ -390,9 +442,13 @@ async def get_revision(revision_id: str, svc: ServiceDep) -> dict[str, Any]:
     "/bom-revisions/{revision_id}", dependencies=[_scoped("PATCH", "/api/v1/bom-revisions/{revision_id}", MFG_WRITE)],
     response_model=ManufacturingResponse,
 )
-async def patch_revision(revision_id: str, payload: Body, svc: ServiceDep) -> dict[str, Any]:
+async def patch_revision(
+    revision_id: str, payload: Body, svc: ServiceDep, if_match: IfMatch = None
+) -> dict[str, Any]:
+    body = payload.model_dump(exclude_unset=True)
     try:
-        return {"revision": await svc.update_bom_revision(revision_id, payload.model_dump(exclude_unset=True))}
+        expected = _expected_version(if_match, body)
+        return {"revision": await svc.update_bom_revision(revision_id, body, expected_version=expected)}
     except ManufacturingError as exc:
         _raise(exc)
 
@@ -436,9 +492,13 @@ async def add_component(revision_id: str, payload: ComponentCreate, svc: Service
     dependencies=[_scoped("PATCH", "/api/v1/bom-components/{component_id}", MFG_WRITE)],
     response_model=ManufacturingResponse,
 )
-async def patch_component(component_id: str, payload: Body, svc: ServiceDep) -> dict[str, Any]:
+async def patch_component(
+    component_id: str, payload: Body, svc: ServiceDep, if_match: IfMatch = None
+) -> dict[str, Any]:
+    body = payload.model_dump(exclude_unset=True)
     try:
-        return {"component": await svc.update_bom_component(component_id, payload.model_dump(exclude_unset=True))}
+        expected = _expected_version(if_match, body)
+        return {"component": await svc.update_bom_component(component_id, body, expected_version=expected)}
     except ManufacturingError as exc:
         _raise(exc)
 
@@ -545,15 +605,19 @@ async def list_routings(svc: ServiceDep, item_id: str | None = None, status: str
 @router.get("/routings/{routing_id}", dependencies=[_scoped("GET", "/api/v1/routings/{routing_id}", MFG_READ)], response_model=ManufacturingResponse)
 async def get_routing(routing_id: str, svc: ServiceDep) -> dict[str, Any]:
     try:
-        return {"routing": await svc.get_routing(routing_id)}
+        return _versioned("routing", await svc.get_routing(routing_id))
     except ManufacturingError as exc:
         _raise(exc)
 
 
 @router.patch("/routings/{routing_id}", dependencies=[_scoped("PATCH", "/api/v1/routings/{routing_id}", MFG_WRITE)], response_model=ManufacturingResponse)
-async def patch_routing(routing_id: str, payload: Body, svc: ServiceDep) -> dict[str, Any]:
+async def patch_routing(
+    routing_id: str, payload: Body, svc: ServiceDep, if_match: IfMatch = None
+) -> dict[str, Any]:
+    body = payload.model_dump(exclude_unset=True)
     try:
-        return {"routing": await svc.update_routing(routing_id, payload.model_dump(exclude_unset=True))}
+        expected = _expected_version(if_match, body)
+        return {"routing": await svc.update_routing(routing_id, body, expected_version=expected)}
     except ManufacturingError as exc:
         _raise(exc)
 
@@ -584,9 +648,13 @@ async def add_routing_step(routing_id: str, payload: Body, svc: ServiceDep) -> d
 
 
 @router.patch("/routing-steps/{step_id}", dependencies=[_scoped("PATCH", "/api/v1/routing-steps/{step_id}", MFG_WRITE)], response_model=ManufacturingResponse)
-async def patch_routing_step(step_id: str, payload: Body, svc: ServiceDep) -> dict[str, Any]:
+async def patch_routing_step(
+    step_id: str, payload: Body, svc: ServiceDep, if_match: IfMatch = None
+) -> dict[str, Any]:
+    body = payload.model_dump(exclude_unset=True)
     try:
-        return {"step": await svc.update_routing_step(step_id, payload.model_dump(exclude_unset=True))}
+        expected = _expected_version(if_match, body)
+        return {"step": await svc.update_routing_step(step_id, body, expected_version=expected)}
     except ManufacturingError as exc:
         _raise(exc)
 
@@ -622,9 +690,13 @@ async def list_work_centers(svc: ServiceDep) -> dict[str, Any]:
     dependencies=[_scoped("PATCH", "/api/v1/work-centers/{work_center_id}", MFG_WRITE)],
     response_model=ManufacturingResponse,
 )
-async def patch_work_center(work_center_id: str, payload: Body, svc: ServiceDep) -> dict[str, Any]:
+async def patch_work_center(
+    work_center_id: str, payload: Body, svc: ServiceDep, if_match: IfMatch = None
+) -> dict[str, Any]:
+    body = payload.model_dump(exclude_unset=True)
     try:
-        return {"work_center": await svc.update_work_center(work_center_id, payload.model_dump(exclude_unset=True))}
+        expected = _expected_version(if_match, body)
+        return {"work_center": await svc.update_work_center(work_center_id, body, expected_version=expected)}
     except ManufacturingError as exc:
         _raise(exc)
 
@@ -718,8 +790,15 @@ async def get_preferences(svc: ServiceDep) -> dict[str, Any]:
     "/manufacturing-preferences", dependencies=[_scoped("PATCH", "/api/v1/manufacturing-preferences", MFG_ADMIN)],
     response_model=ManufacturingResponse,
 )
-async def patch_preferences(payload: Body, svc: ServiceDep) -> dict[str, Any]:
-    return await svc.update_preferences(payload.model_dump(exclude_unset=True))
+async def patch_preferences(
+    payload: Body, svc: ServiceDep, if_match: IfMatch = None
+) -> dict[str, Any]:
+    body = payload.model_dump(exclude_unset=True)
+    try:
+        expected = _expected_version(if_match, body)
+        return await svc.update_preferences(body, expected_version=expected)
+    except ManufacturingError as exc:
+        _raise(exc)
 
 
 # =================================================================== work orders ============
@@ -765,7 +844,7 @@ async def list_work_orders(
 )
 async def get_work_order(work_order_id: str, svc: ServiceDep) -> dict[str, Any]:
     try:
-        return {"work_order": await svc.get_work_order(work_order_id)}
+        return _versioned("work_order", await svc.get_work_order(work_order_id))
     except ManufacturingError as exc:
         _raise(exc)
 
@@ -774,9 +853,13 @@ async def get_work_order(work_order_id: str, svc: ServiceDep) -> dict[str, Any]:
     "/work-orders/{work_order_id}", dependencies=[_scoped("PATCH", "/api/v1/work-orders/{work_order_id}", MFG_WRITE)],
     response_model=ManufacturingResponse,
 )
-async def patch_work_order(work_order_id: str, payload: Body, svc: ServiceDep) -> dict[str, Any]:
+async def patch_work_order(
+    work_order_id: str, payload: Body, svc: ServiceDep, if_match: IfMatch = None
+) -> dict[str, Any]:
+    body = payload.model_dump(exclude_unset=True)
     try:
-        return {"work_order": await svc.update_work_order(work_order_id, payload.model_dump(exclude_unset=True))}
+        expected = _expected_version(if_match, body)
+        return {"work_order": await svc.update_work_order(work_order_id, body, expected_version=expected)}
     except ManufacturingError as exc:
         _raise(exc)
 
@@ -861,7 +944,8 @@ async def close_work_order(work_order_id: str, svc: ServiceDep, payload: Body | 
 )
 async def void_work_order(work_order_id: str, svc: ServiceDep, payload: Body | None = None) -> dict[str, Any]:
     try:
-        return {"work_order": await svc.void_work_order(work_order_id)}
+        reason = (payload.reason if payload and payload.reason else "") or ""
+        return {"work_order": await svc.void_work_order(work_order_id, reason=reason)}
     except ManufacturingError as exc:
         _raise(exc)
 
@@ -873,7 +957,8 @@ async def void_work_order(work_order_id: str, svc: ServiceDep, payload: Body | N
 )
 async def reopen_work_order(work_order_id: str, svc: ServiceDep, payload: Body | None = None) -> dict[str, Any]:
     try:
-        return {"work_order": await svc.reopen_work_order(work_order_id)}
+        reason = (payload.reason if payload and payload.reason else "") or ""
+        return {"work_order": await svc.reopen_work_order(work_order_id, reason=reason)}
     except ManufacturingError as exc:
         _raise(exc)
 
@@ -1291,8 +1376,15 @@ async def create_condition_code(payload: Body, svc: ServiceDep) -> dict[str, Any
     dependencies=[_scoped("PATCH", "/api/v1/manufacturing/condition-codes/{condition_id}", MFG_ADMIN)],
     response_model=ManufacturingResponse,
 )
-async def patch_condition_code(condition_id: str, payload: Body, svc: ServiceDep) -> dict[str, Any]:
-    return {"condition": await svc.update_condition_code(condition_id, payload.model_dump(exclude_unset=True))}
+async def patch_condition_code(
+    condition_id: str, payload: Body, svc: ServiceDep, if_match: IfMatch = None
+) -> dict[str, Any]:
+    body = payload.model_dump(exclude_unset=True)
+    try:
+        expected = _expected_version(if_match, body)
+        return {"condition": await svc.update_condition_code(condition_id, body, expected_version=expected)}
+    except ManufacturingError as exc:
+        _raise(exc)
 
 
 @router.get(
@@ -1319,8 +1411,15 @@ async def create_attribute(payload: Body, svc: ServiceDep) -> dict[str, Any]:
     dependencies=[_scoped("PATCH", "/api/v1/manufacturing/compat/attributes/{attribute_id}", COMPAT_MANAGE)],
     response_model=ManufacturingResponse,
 )
-async def patch_attribute(attribute_id: str, payload: Body, svc: ServiceDep) -> dict[str, Any]:
-    return {"attribute": await svc.update_attribute_def(attribute_id, payload.model_dump(exclude_unset=True))}
+async def patch_attribute(
+    attribute_id: str, payload: Body, svc: ServiceDep, if_match: IfMatch = None
+) -> dict[str, Any]:
+    body = payload.model_dump(exclude_unset=True)
+    try:
+        expected = _expected_version(if_match, body)
+        return {"attribute": await svc.update_attribute_def(attribute_id, body, expected_version=expected)}
+    except ManufacturingError as exc:
+        _raise(exc)
 
 
 @router.get(
@@ -1366,7 +1465,10 @@ async def create_rule_set(payload: Body, svc: ServiceDep) -> dict[str, Any]:
     response_model=ManufacturingResponse,
 )
 async def get_rule_set(rule_set_id: str, svc: ServiceDep) -> dict[str, Any]:
-    return {"rule_set": await svc.get_rule_set(rule_set_id)}
+    try:
+        return _versioned("rule_set", await svc.get_rule_set(rule_set_id))
+    except ManufacturingError as exc:
+        _raise(exc)
 
 
 @router.patch(
@@ -1374,8 +1476,15 @@ async def get_rule_set(rule_set_id: str, svc: ServiceDep) -> dict[str, Any]:
     dependencies=[_scoped("PATCH", "/api/v1/manufacturing/compat/rule-sets/{rule_set_id}", COMPAT_MANAGE)],
     response_model=ManufacturingResponse,
 )
-async def patch_rule_set(rule_set_id: str, payload: Body, svc: ServiceDep) -> dict[str, Any]:
-    return {"rule_set": await svc.update_rule_set(rule_set_id, payload.model_dump(exclude_unset=True))}
+async def patch_rule_set(
+    rule_set_id: str, payload: Body, svc: ServiceDep, if_match: IfMatch = None
+) -> dict[str, Any]:
+    body = payload.model_dump(exclude_unset=True)
+    try:
+        expected = _expected_version(if_match, body)
+        return {"rule_set": await svc.update_rule_set(rule_set_id, body, expected_version=expected)}
+    except ManufacturingError as exc:
+        _raise(exc)
 
 
 @router.post(
@@ -1411,8 +1520,15 @@ async def add_rule(rule_set_id: str, payload: Body, svc: ServiceDep) -> dict[str
     dependencies=[_scoped("PATCH", "/api/v1/manufacturing/compat/rules/{rule_id}", COMPAT_MANAGE)],
     response_model=ManufacturingResponse,
 )
-async def patch_rule(rule_id: str, payload: Body, svc: ServiceDep) -> dict[str, Any]:
-    return {"rule": await svc.update_rule(rule_id, payload.model_dump(exclude_unset=True))}
+async def patch_rule(
+    rule_id: str, payload: Body, svc: ServiceDep, if_match: IfMatch = None
+) -> dict[str, Any]:
+    body = payload.model_dump(exclude_unset=True)
+    try:
+        expected = _expected_version(if_match, body)
+        return {"rule": await svc.update_rule(rule_id, body, expected_version=expected)}
+    except ManufacturingError as exc:
+        _raise(exc)
 
 
 @router.get(
@@ -1438,8 +1554,15 @@ async def create_slot(payload: Body, svc: ServiceDep) -> dict[str, Any]:
     dependencies=[_scoped("PATCH", "/api/v1/manufacturing/compat/slots/{slot_id}", COMPAT_MANAGE)],
     response_model=ManufacturingResponse,
 )
-async def patch_slot(slot_id: str, payload: Body, svc: ServiceDep) -> dict[str, Any]:
-    return {"slot": await svc.update_slot(slot_id, payload.model_dump(exclude_unset=True))}
+async def patch_slot(
+    slot_id: str, payload: Body, svc: ServiceDep, if_match: IfMatch = None
+) -> dict[str, Any]:
+    body = payload.model_dump(exclude_unset=True)
+    try:
+        expected = _expected_version(if_match, body)
+        return {"slot": await svc.update_slot(slot_id, body, expected_version=expected)}
+    except ManufacturingError as exc:
+        _raise(exc)
 
 
 @router.post(
@@ -1515,7 +1638,7 @@ async def compat_report(svc: ServiceDep, assembly_item_id: str | None = None) ->
 )
 async def get_compat_attribute(id: str, svc: ServiceDep) -> dict[str, Any]:
     try:
-        return {"attribute": await svc.get_attribute_def(id)}
+        return _versioned("attribute", await svc.get_attribute_def(id))
     except ManufacturingError as exc:
         _raise(exc)
 
@@ -1577,9 +1700,13 @@ async def get_operation_completions(id: str, svc: ServiceDep) -> dict[str, Any]:
 
 
 @router.patch("/boms/{id}", dependencies=[_scoped("PATCH", "/api/v1/boms/{id}", MFG_WRITE)], response_model=ManufacturingResponse)
-async def patch_bom(id: str, payload: Body, svc: ServiceDep) -> dict[str, Any]:
+async def patch_bom(
+    id: str, payload: Body, svc: ServiceDep, if_match: IfMatch = None
+) -> dict[str, Any]:
+    body = payload.model_dump(exclude_unset=True)
     try:
-        return {"bom": await svc.update_bom(id, payload.model_dump(exclude_unset=True))}
+        expected = _expected_version(if_match, body)
+        return {"bom": await svc.update_bom(id, body, expected_version=expected)}
     except ManufacturingError as exc:
         _raise(exc)
 
@@ -1588,9 +1715,13 @@ async def patch_bom(id: str, payload: Body, svc: ServiceDep) -> dict[str, Any]:
     "/routing-step-charges/{id}", dependencies=[_scoped("PATCH", "/api/v1/routing-step-charges/{id}", MFG_WRITE)],
     response_model=ManufacturingResponse,
 )
-async def patch_routing_step_charge(id: str, payload: Body, svc: ServiceDep) -> dict[str, Any]:
+async def patch_routing_step_charge(
+    id: str, payload: Body, svc: ServiceDep, if_match: IfMatch = None
+) -> dict[str, Any]:
+    body = payload.model_dump(exclude_unset=True)
     try:
-        return {"charge": await svc.update_routing_step_charge(id, payload.model_dump(exclude_unset=True))}
+        expected = _expected_version(if_match, body)
+        return {"charge": await svc.update_routing_step_charge(id, body, expected_version=expected)}
     except ManufacturingError as exc:
         _raise(exc)
 
@@ -1599,9 +1730,13 @@ async def patch_routing_step_charge(id: str, payload: Body, svc: ServiceDep) -> 
     "/work-order-components/{id}", dependencies=[_scoped("PATCH", "/api/v1/work-order-components/{id}", MFG_WRITE)],
     response_model=ManufacturingResponse,
 )
-async def patch_work_order_component(id: str, payload: Body, svc: ServiceDep) -> dict[str, Any]:
+async def patch_work_order_component(
+    id: str, payload: Body, svc: ServiceDep, if_match: IfMatch = None
+) -> dict[str, Any]:
+    body = payload.model_dump(exclude_unset=True)
     try:
-        return {"component": await svc.update_work_order_component(id, payload.model_dump(exclude_unset=True))}
+        expected = _expected_version(if_match, body)
+        return {"component": await svc.update_work_order_component(id, body, expected_version=expected)}
     except ManufacturingError as exc:
         _raise(exc)
 
@@ -1610,9 +1745,13 @@ async def patch_work_order_component(id: str, payload: Body, svc: ServiceDep) ->
     "/work-order-operations/{id}", dependencies=[_scoped("PATCH", "/api/v1/work-order-operations/{id}", MFG_WRITE)],
     response_model=ManufacturingResponse,
 )
-async def patch_work_order_operation(id: str, payload: Body, svc: ServiceDep) -> dict[str, Any]:
+async def patch_work_order_operation(
+    id: str, payload: Body, svc: ServiceDep, if_match: IfMatch = None
+) -> dict[str, Any]:
+    body = payload.model_dump(exclude_unset=True)
     try:
-        return {"operation": await svc.update_work_order_operation(id, payload.model_dump(exclude_unset=True))}
+        expected = _expected_version(if_match, body)
+        return {"operation": await svc.update_work_order_operation(id, body, expected_version=expected)}
     except ManufacturingError as exc:
         _raise(exc)
 
@@ -1687,7 +1826,7 @@ async def delete_bom_components_id_alias(id: str, svc: ServiceDep) -> None:
 )
 async def get_assemblies_id_alias(id: str, svc: ServiceDep) -> dict[str, Any]:
     try:
-        return {"assembly": await svc.get_assembly_item(id)}
+        return _versioned("assembly", await svc.get_assembly_item(id))
     except ManufacturingError as exc:
         _raise(exc)
 
@@ -1748,7 +1887,7 @@ async def get_bom_components_id_control_alias(id: str, svc: ServiceDep) -> dict[
 )
 async def get_bom_revisions_id_alias(id: str, svc: ServiceDep) -> dict[str, Any]:
     try:
-        return {"revision": await svc.get_bom_revision(id)}
+        return _versioned("revision", await svc.get_bom_revision(id))
     except ManufacturingError as exc:
         _raise(exc)
 
@@ -1769,7 +1908,7 @@ async def get_bom_revisions_id_components_alias(id: str, svc: ServiceDep, as_of:
 )
 async def get_boms_id_alias(id: str, svc: ServiceDep) -> dict[str, Any]:
     try:
-        return {"bom": await svc.get_bom(id)}
+        return _versioned("bom", await svc.get_bom(id))
     except ManufacturingError as exc:
         _raise(exc)
 
@@ -1789,7 +1928,10 @@ async def get_boms_id_revisions_alias(id: str, svc: ServiceDep) -> dict[str, Any
     response_model=ManufacturingResponse,
 )
 async def get_manufacturing_compat_rule_sets_id_alias(id: str, svc: ServiceDep) -> dict[str, Any]:
-    return {"rule_set": await svc.get_rule_set(id)}
+    try:
+        return _versioned("rule_set", await svc.get_rule_set(id))
+    except ManufacturingError as exc:
+        _raise(exc)
 
 
 @router.get(
@@ -1808,7 +1950,7 @@ async def get_manufacturing_configurations_id_alias(id: str, svc: ServiceDep) ->
 )
 async def get_routings_id_alias(id: str, svc: ServiceDep) -> dict[str, Any]:
     try:
-        return {"routing": await svc.get_routing(id)}
+        return _versioned("routing", await svc.get_routing(id))
     except ManufacturingError as exc:
         _raise(exc)
 
@@ -1853,7 +1995,7 @@ async def get_wip_transactions_id_alias(id: str, svc: ServiceDep) -> dict[str, A
 )
 async def get_work_orders_id_alias(id: str, svc: ServiceDep) -> dict[str, Any]:
     try:
-        return {"work_order": await svc.get_work_order(id)}
+        return _versioned("work_order", await svc.get_work_order(id))
     except ManufacturingError as exc:
         _raise(exc)
 
@@ -1910,9 +2052,13 @@ async def get_work_orders_id_wip_balance_alias(id: str, svc: ServiceDep) -> dict
     dependencies=[_scoped("PATCH", "/api/v1/assemblies/{id}", "manufacturing.write")],
     response_model=ManufacturingResponse,
 )
-async def patch_assemblies_id_alias(id: str, payload: Body, svc: ServiceDep) -> dict[str, Any]:
+async def patch_assemblies_id_alias(
+    id: str, payload: Body, svc: ServiceDep, if_match: IfMatch = None
+) -> dict[str, Any]:
+    body = payload.model_dump(exclude_unset=True)
     try:
-        return {"assembly": await svc.update_assembly_item(id, payload.model_dump(exclude_unset=True))}
+        expected = _expected_version(if_match, body)
+        return {"assembly": await svc.update_assembly_item(id, body, expected_version=expected)}
     except ManufacturingError as exc:
         _raise(exc)
 
@@ -1922,9 +2068,13 @@ async def patch_assemblies_id_alias(id: str, payload: Body, svc: ServiceDep) -> 
     dependencies=[_scoped("PATCH", "/api/v1/bom-components/{id}", "manufacturing.write")],
     response_model=ManufacturingResponse,
 )
-async def patch_bom_components_id_alias(id: str, payload: Body, svc: ServiceDep) -> dict[str, Any]:
+async def patch_bom_components_id_alias(
+    id: str, payload: Body, svc: ServiceDep, if_match: IfMatch = None
+) -> dict[str, Any]:
+    body = payload.model_dump(exclude_unset=True)
     try:
-        return {"component": await svc.update_bom_component(id, payload.model_dump(exclude_unset=True))}
+        expected = _expected_version(if_match, body)
+        return {"component": await svc.update_bom_component(id, body, expected_version=expected)}
     except ManufacturingError as exc:
         _raise(exc)
 
@@ -1934,9 +2084,13 @@ async def patch_bom_components_id_alias(id: str, payload: Body, svc: ServiceDep)
     dependencies=[_scoped("PATCH", "/api/v1/bom-revisions/{id}", "manufacturing.write")],
     response_model=ManufacturingResponse,
 )
-async def patch_bom_revisions_id_alias(id: str, payload: Body, svc: ServiceDep) -> dict[str, Any]:
+async def patch_bom_revisions_id_alias(
+    id: str, payload: Body, svc: ServiceDep, if_match: IfMatch = None
+) -> dict[str, Any]:
+    body = payload.model_dump(exclude_unset=True)
     try:
-        return {"revision": await svc.update_bom_revision(id, payload.model_dump(exclude_unset=True))}
+        expected = _expected_version(if_match, body)
+        return {"revision": await svc.update_bom_revision(id, body, expected_version=expected)}
     except ManufacturingError as exc:
         _raise(exc)
 
@@ -1946,8 +2100,15 @@ async def patch_bom_revisions_id_alias(id: str, payload: Body, svc: ServiceDep) 
     dependencies=[_scoped("PATCH", "/api/v1/manufacturing/compat/attributes/{id}", "manufacturing.compat.manage")],
     response_model=ManufacturingResponse,
 )
-async def patch_manufacturing_compat_attributes_id_alias(id: str, payload: Body, svc: ServiceDep) -> dict[str, Any]:
-    return {"attribute": await svc.update_attribute_def(id, payload.model_dump(exclude_unset=True))}
+async def patch_manufacturing_compat_attributes_id_alias(
+    id: str, payload: Body, svc: ServiceDep, if_match: IfMatch = None
+) -> dict[str, Any]:
+    body = payload.model_dump(exclude_unset=True)
+    try:
+        expected = _expected_version(if_match, body)
+        return {"attribute": await svc.update_attribute_def(id, body, expected_version=expected)}
+    except ManufacturingError as exc:
+        _raise(exc)
 
 
 @router.patch(
@@ -1955,8 +2116,15 @@ async def patch_manufacturing_compat_attributes_id_alias(id: str, payload: Body,
     dependencies=[_scoped("PATCH", "/api/v1/manufacturing/compat/rule-sets/{id}", "manufacturing.compat.manage")],
     response_model=ManufacturingResponse,
 )
-async def patch_manufacturing_compat_rule_sets_id_alias(id: str, payload: Body, svc: ServiceDep) -> dict[str, Any]:
-    return {"rule_set": await svc.update_rule_set(id, payload.model_dump(exclude_unset=True))}
+async def patch_manufacturing_compat_rule_sets_id_alias(
+    id: str, payload: Body, svc: ServiceDep, if_match: IfMatch = None
+) -> dict[str, Any]:
+    body = payload.model_dump(exclude_unset=True)
+    try:
+        expected = _expected_version(if_match, body)
+        return {"rule_set": await svc.update_rule_set(id, body, expected_version=expected)}
+    except ManufacturingError as exc:
+        _raise(exc)
 
 
 @router.patch(
@@ -1964,8 +2132,15 @@ async def patch_manufacturing_compat_rule_sets_id_alias(id: str, payload: Body, 
     dependencies=[_scoped("PATCH", "/api/v1/manufacturing/compat/rules/{id}", "manufacturing.compat.manage")],
     response_model=ManufacturingResponse,
 )
-async def patch_manufacturing_compat_rules_id_alias(id: str, payload: Body, svc: ServiceDep) -> dict[str, Any]:
-    return {"rule": await svc.update_rule(id, payload.model_dump(exclude_unset=True))}
+async def patch_manufacturing_compat_rules_id_alias(
+    id: str, payload: Body, svc: ServiceDep, if_match: IfMatch = None
+) -> dict[str, Any]:
+    body = payload.model_dump(exclude_unset=True)
+    try:
+        expected = _expected_version(if_match, body)
+        return {"rule": await svc.update_rule(id, body, expected_version=expected)}
+    except ManufacturingError as exc:
+        _raise(exc)
 
 
 @router.patch(
@@ -1973,8 +2148,15 @@ async def patch_manufacturing_compat_rules_id_alias(id: str, payload: Body, svc:
     dependencies=[_scoped("PATCH", "/api/v1/manufacturing/compat/slots/{id}", "manufacturing.compat.manage")],
     response_model=ManufacturingResponse,
 )
-async def patch_manufacturing_compat_slots_id_alias(id: str, payload: Body, svc: ServiceDep) -> dict[str, Any]:
-    return {"slot": await svc.update_slot(id, payload.model_dump(exclude_unset=True))}
+async def patch_manufacturing_compat_slots_id_alias(
+    id: str, payload: Body, svc: ServiceDep, if_match: IfMatch = None
+) -> dict[str, Any]:
+    body = payload.model_dump(exclude_unset=True)
+    try:
+        expected = _expected_version(if_match, body)
+        return {"slot": await svc.update_slot(id, body, expected_version=expected)}
+    except ManufacturingError as exc:
+        _raise(exc)
 
 
 @router.patch(
@@ -1982,8 +2164,15 @@ async def patch_manufacturing_compat_slots_id_alias(id: str, payload: Body, svc:
     dependencies=[_scoped("PATCH", "/api/v1/manufacturing/condition-codes/{id}", "manufacturing.unbuild.dispose")],
     response_model=ManufacturingResponse,
 )
-async def patch_manufacturing_condition_codes_id_alias(id: str, payload: Body, svc: ServiceDep) -> dict[str, Any]:
-    return {"condition": await svc.update_condition_code(id, payload.model_dump(exclude_unset=True))}
+async def patch_manufacturing_condition_codes_id_alias(
+    id: str, payload: Body, svc: ServiceDep, if_match: IfMatch = None
+) -> dict[str, Any]:
+    body = payload.model_dump(exclude_unset=True)
+    try:
+        expected = _expected_version(if_match, body)
+        return {"condition": await svc.update_condition_code(id, body, expected_version=expected)}
+    except ManufacturingError as exc:
+        _raise(exc)
 
 
 @router.patch(
@@ -1991,9 +2180,13 @@ async def patch_manufacturing_condition_codes_id_alias(id: str, payload: Body, s
     dependencies=[_scoped("PATCH", "/api/v1/routing-steps/{id}", "manufacturing.write")],
     response_model=ManufacturingResponse,
 )
-async def patch_routing_steps_id_alias(id: str, payload: Body, svc: ServiceDep) -> dict[str, Any]:
+async def patch_routing_steps_id_alias(
+    id: str, payload: Body, svc: ServiceDep, if_match: IfMatch = None
+) -> dict[str, Any]:
+    body = payload.model_dump(exclude_unset=True)
     try:
-        return {"step": await svc.update_routing_step(id, payload.model_dump(exclude_unset=True))}
+        expected = _expected_version(if_match, body)
+        return {"step": await svc.update_routing_step(id, body, expected_version=expected)}
     except ManufacturingError as exc:
         _raise(exc)
 
@@ -2003,9 +2196,13 @@ async def patch_routing_steps_id_alias(id: str, payload: Body, svc: ServiceDep) 
     dependencies=[_scoped("PATCH", "/api/v1/routings/{id}", "manufacturing.write")],
     response_model=ManufacturingResponse,
 )
-async def patch_routings_id_alias(id: str, payload: Body, svc: ServiceDep) -> dict[str, Any]:
+async def patch_routings_id_alias(
+    id: str, payload: Body, svc: ServiceDep, if_match: IfMatch = None
+) -> dict[str, Any]:
+    body = payload.model_dump(exclude_unset=True)
     try:
-        return {"routing": await svc.update_routing(id, payload.model_dump(exclude_unset=True))}
+        expected = _expected_version(if_match, body)
+        return {"routing": await svc.update_routing(id, body, expected_version=expected)}
     except ManufacturingError as exc:
         _raise(exc)
 
@@ -2015,9 +2212,13 @@ async def patch_routings_id_alias(id: str, payload: Body, svc: ServiceDep) -> di
     dependencies=[_scoped("PATCH", "/api/v1/work-centers/{id}", "manufacturing.write")],
     response_model=ManufacturingResponse,
 )
-async def patch_work_centers_id_alias(id: str, payload: Body, svc: ServiceDep) -> dict[str, Any]:
+async def patch_work_centers_id_alias(
+    id: str, payload: Body, svc: ServiceDep, if_match: IfMatch = None
+) -> dict[str, Any]:
+    body = payload.model_dump(exclude_unset=True)
     try:
-        return {"work_center": await svc.update_work_center(id, payload.model_dump(exclude_unset=True))}
+        expected = _expected_version(if_match, body)
+        return {"work_center": await svc.update_work_center(id, body, expected_version=expected)}
     except ManufacturingError as exc:
         _raise(exc)
 
@@ -2027,9 +2228,13 @@ async def patch_work_centers_id_alias(id: str, payload: Body, svc: ServiceDep) -
     dependencies=[_scoped("PATCH", "/api/v1/work-orders/{id}", "manufacturing.write")],
     response_model=ManufacturingResponse,
 )
-async def patch_work_orders_id_alias(id: str, payload: Body, svc: ServiceDep) -> dict[str, Any]:
+async def patch_work_orders_id_alias(
+    id: str, payload: Body, svc: ServiceDep, if_match: IfMatch = None
+) -> dict[str, Any]:
+    body = payload.model_dump(exclude_unset=True)
     try:
-        return {"work_order": await svc.update_work_order(id, payload.model_dump(exclude_unset=True))}
+        expected = _expected_version(if_match, body)
+        return {"work_order": await svc.update_work_order(id, body, expected_version=expected)}
     except ManufacturingError as exc:
         _raise(exc)
 
@@ -2410,7 +2615,8 @@ async def post_work_orders_id_release_alias(id: str, svc: ServiceDep, payload: B
 )
 async def post_work_orders_id_reopen_alias(id: str, svc: ServiceDep, payload: Body | None = None) -> dict[str, Any]:
     try:
-        return {"work_order": await svc.reopen_work_order(id)}
+        reason = (payload.reason if payload and payload.reason else "") or ""
+        return {"work_order": await svc.reopen_work_order(id, reason=reason)}
     except ManufacturingError as exc:
         _raise(exc)
 
@@ -2422,7 +2628,8 @@ async def post_work_orders_id_reopen_alias(id: str, svc: ServiceDep, payload: Bo
 )
 async def post_work_orders_id_void_alias(id: str, svc: ServiceDep, payload: Body | None = None) -> dict[str, Any]:
     try:
-        return {"work_order": await svc.void_work_order(id)}
+        reason = (payload.reason if payload and payload.reason else "") or ""
+        return {"work_order": await svc.void_work_order(id, reason=reason)}
     except ManufacturingError as exc:
         _raise(exc)
 

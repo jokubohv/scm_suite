@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from app.core.tenant_provisioning import (
     INVENTORY_COUNT_APPROVAL_DEFINITION,
+    INVENTORY_WORKSHEET_APPROVAL_DEFINITION,
     TENANT_FLAG_DEFAULTS,
     TENANT_SEQUENCE_DEFAULTS,
     TENANT_SETTING_DEFAULTS,
@@ -20,7 +21,7 @@ ALLOWED_NAMESPACES = {
 
 def test_expected_counts_are_stable() -> None:
     counts = expected_default_counts()
-    assert counts == {"sequences": 38, "settings": 136, "flags": 26, "approval_definitions": 1}
+    assert counts == {"sequences": 38, "settings": 136, "flags": 26, "approval_definitions": 2}
     assert len(TENANT_SEQUENCE_DEFAULTS) == 38
     assert len(TENANT_SETTING_DEFAULTS) == 136
     assert len(TENANT_FLAG_DEFAULTS) == 26
@@ -76,3 +77,26 @@ def test_default_inventory_count_approval_is_enabled_single_step() -> None:
     assert steps[0]["mode"] == "SEQUENTIAL"
     assert steps[0]["required_approvals"] == 1
     assert steps[0]["roles"]
+
+
+def test_count_default_approval_role_is_preexisting_residual() -> None:
+    """FS-07 pre-existing residual: the count default names warehouse_operator, but only admin
+    holds ``inventory.count.approve``. Left unchanged here (documented in FS-07/FS-04); the
+    worksheet default uses the approver-capable ``admin`` role instead."""
+    assert INVENTORY_COUNT_APPROVAL_DEFINITION["steps"][0]["roles"] == ["warehouse_operator"]
+
+
+def test_default_inventory_worksheet_approval_is_enabled_single_step() -> None:
+    definition = INVENTORY_WORKSHEET_APPROVAL_DEFINITION
+    assert definition["name"] == "Default inventory worksheet approval"
+    assert definition["is_enabled"] is True
+    assert definition["condition"] == {}
+    steps = definition["steps"]
+    assert len(steps) == 1
+    assert steps[0]["step"] == 1
+    assert steps[0]["mode"] == "SEQUENTIAL"
+    assert steps[0]["required_approvals"] == 1
+    # Only the admin role template holds inventory.worksheet.approve; the default must authorize
+    # a role that can actually approve (and admin is the documented SoD break-glass template).
+    assert steps[0]["roles"] == ["admin"]
+    assert INVENTORY_WORKSHEET_APPROVAL_DEFINITION != INVENTORY_COUNT_APPROVAL_DEFINITION

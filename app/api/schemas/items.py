@@ -9,12 +9,13 @@ from uuid import UUID
 from pydantic import Field
 
 from app.api.schemas.common import APIModel, Page
+from app.modules.costing.methods import CostingMethod
 
 
 class ItemInventoryOut(APIModel):
     tenant_id: UUID | None = None
     item_id: UUID | None = None
-    costing_method: str
+    costing_method: CostingMethod
     costing_method_locked: bool | None = None
     initial_cost: Decimal | None = None
     asset_account_ref: str | None = None
@@ -325,6 +326,15 @@ class AvailabilitySettingsOut(APIModel):
     use_statuses: bool | None = None
     default_status_id: UUID | None = None
     planning: PlanningSnapshotOut = Field(default_factory=PlanningSnapshotOut)
+
+
+class PlanningValuesSnapshotOut(APIModel):
+    """Current planning values for an item or item-location with the row version (ETag source)."""
+
+    item_id: UUID
+    location_id: UUID | None = None
+    values: dict[str, Any] = Field(default_factory=dict)
+    version: int
 
 
 class PlanningValuesResultOut(APIModel):
@@ -659,7 +669,7 @@ class PlanningValuesApply(APIModel):
 
 
 class ItemInventorySettingsUpdate(APIModel):
-    costing_method: str | None = None
+    costing_method: CostingMethod | None = None
     initial_cost: Decimal | None = None
     stock_uom_id: UUID | None = None
     asset_account_ref: str | None = None

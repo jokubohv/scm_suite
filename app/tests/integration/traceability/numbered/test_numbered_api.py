@@ -152,8 +152,6 @@ async def test_numbered_validate_and_fefo_plan(client: Any, db_session: Any, see
                 inventory_status_id=seeded["status_id"],
                 ownership="OWNED",
                 qty_on_hand=qty,
-                qty_committed=0,
-                expiry_date=None,
             )
         )
 

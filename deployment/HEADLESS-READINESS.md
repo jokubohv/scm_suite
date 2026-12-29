@@ -11,14 +11,14 @@ production orchestrator, secret integration, DB role bootstrap, metrics stack or
 |---|---|
 | Headless surface | REST-only FastAPI app (no UI); `/api/v1/docs` is disabled and `/api/v1/openapi.json` requires `X-API-Key: $OPENAPI_API_KEY` in production; workers/outbox-relay are separate entrypoints. |
 | Image/runtime | Multi-stage `Dockerfile`, non-root runtime user `10001:10001`, one image for API/worker/relay; `docker-compose.yml` + `docker-compose.dev.yml` for the dev stack. |
-| Database | 30 Alembic migrations, single linear chain, head `0030_rls_grants_verify`; RLS enabled (280 tables/569 policies in dev); `scripts/up.sh`/`deploy_set.sh` run migrations. |
-| Tests | 1,314 passed across the full suite; contract lint 0 errors/0 warnings; deployment state 16/16 feature sets verified. |
-| MCP | API-key-only Streamable HTTP JSON-RPC at `/api/v1/mcp`; 240 curated tools plus `scm_api_request`; discovery at GET `/api/v1/mcp`. |
+| Database | 44 Alembic migrations, single linear chain, head `0044_reporting_completeness`; RLS enabled; `scripts/up.sh`/`deploy_set.sh` run migrations. Existing environments must upgrade to `0044` (adds reporting.revenue_transaction/views; migrate before deploying the new revenue/worksheet/If-Match code). `deploy-app.sh` also revokes `platform_auth` UPDATE/DELETE on the five append-only platform tables after its existing-db grant (amended 0044 gates it; SELECT/INSERT retained). |
+| Tests | **2,462 tests collected in the five suites = 2,462 pass, 0 failures, 0 skipped** — contracts 165, unit 1,178, migrations 106, integration 870, invariants 143 passed (0 skipped; run with production-like `platform_app` + `platform_auth` roles bootstrapped — the runtime-role invariant passes; on a role-less cluster it is the one conditional skip; migrations suite run sequentially because parallel temp-DB migration tests can race on the historical 0030 `ALTER ROLE platform_auth BYPASSRLS`) (head 0044 lead run after tranche 2 + review-23 fixes, UTC fresh PG17; full integration has 0 skips; security + concurrency + seed 61 passed; reviewer 23 independent run + delta verification recorded in `inventory-data-model/verification/23-tranche2-review.md`); contract lint 0 errors/0 warnings; deployment state 16/16 feature sets verified. |
+| MCP | API-key-only Streamable HTTP JSON-RPC at `/api/v1/mcp`; 255 curated tools plus `scm_api_request`; discovery at GET `/api/v1/mcp`. |
 | Auth | JWT access/refresh or tenant-scoped `X-API-Key`, RBAC 255 scopes, tenant isolation/RLS, Dex OIDC SSO + local fallback; deny-by-default route guards. |
 | Health | `/healthz` liveness; `/readyz` now checks DB (SELECT 1 + migration head) and Redis, returning **503** when either dependency is unavailable; `/internal/deps` is a catalogued scoped operation. |
-| Contracts | Runtime OpenAPI 3.1 **982 paths / 1259 operations**, unique operationIds, no TODO operations/unresolved component refs; committed artifact `deployment/runtime.openapi.json` with freshness test. Contract-first aggregate additionally carries 11 deliberate skeleton operations (see §5). |
+| Contracts | Runtime OpenAPI 3.1 **995 paths / 1,282 operations**, unique operationIds, 0 `x-skeleton`/`x-todo` operations, unresolved component refs = 0; committed artifact `deployment/runtime.openapi.json` with freshness test. Runtime now publishes `x-required-scopes` (1,263 scoped ops) and `x-allowlist` (11 public / 6 self-service / 2 api-key); 276 legacy aliases are `deprecated: true`. Contract aggregate == runtime (995 paths / 1,282 ops); 0 `x-skeleton` operations; optional `If-Match` on 141 operations / 107 paths (0 required; 0 gap paths), all spec-promised PATCH routes + FS-00 admin PATCH + FS-04 refresh/reason-code/bulk covered. |
 | Events | 159 canonical event schemas, all implementation-backed (`x-todo` = 0); outbox relay entrypoint; Redis streams. |
-| Feature flags | All deploy-dark by default; enable per tenant after deployment. Tenant provisioning seeds 201 rows (38 sequences, 136 settings, 26 flags, default count approval) and `app.seed.backfill` exists for existing tenants. |
+| Feature flags | All deploy-dark by default; enable per tenant after deployment. Tenant provisioning seeds 202 rows (38 sequences, 136 settings, 26 flags, default count + worksheet approvals) and `app.seed.backfill` exists for existing tenants. |
 
 ## 2. OpenAPI answer
 
@@ -28,9 +28,9 @@ production orchestrator, secret integration, DB role bootstrap, metrics stack or
   unique operationIds and no TODO entries. Generate SDKs from this file.
 - **Do not use the contract aggregate as a strict client spec without filtering:**
   `contracts/openapi/openapi.json|yaml` is the contract-first governance surface (spec declarations +
-  implementation overlays). It includes **11** frozen-spec/infrastructure skeletons (10 malformed
-  path-stitching operations + hidden `/openapi.json` alias) and 99 spec response TODOs that are not
-  mounted. They are intentionally excluded from the runtime artifact.
+  implementation overlays: **995 paths / 1,282 operations**). It has **0 `x-skeleton`** operations: the 11 contract-only skeleton rows were removed in the Phase 4 residual
+  sweep, so the aggregate now matches the runtime artifact exactly (995 paths / 1,282 operations). 276 legacy
+  alias operations are `deprecated: true` in both specs.
 - Regenerate/verify: `make contracts` (contract lint/generation) and
   `python tools/export_runtime_openapi.py --check`; the test
   `app/tests/contracts/test_runtime_openapi_spec.py` enforces freshness.
@@ -77,12 +77,26 @@ Redis 7, S3-compatible object storage, and the tenant IdP/Dex issuer.
 3. **Database roles/RLS:** create login roles and `platform_app`, `platform_auth`, `finance_adapter`
    before migrations; connect the app as a scoped login granted the app roles (not a superuser).
    Migrations grant conditionally only when these roles exist. Use a pooling proxy or per-request
-   `SET app.tenant_id` as designed for RLS.
+   `SET app.tenant_id` as designed for RLS. **R-11:** after roles exist (existing env or fresh
+   rebuild), run `deployment/deploy-app.sh` or `GRANT SELECT, INSERT, UPDATE, DELETE ON
+   platform.idempotency_key TO platform_app` — the shared idempotency guard may `DELETE` a
+   reservation on error responses and 0003's grant helper only grants SELECT/INSERT/UPDATE.
 4. **Migration job:** run `alembic upgrade head` as a pre-deploy job (do not auto-migrate in every API
    replica); verify `/readyz` reports the expected head.
 5. **Scheduler:** run an external scheduler/leader that enqueues the seeded cron jobs; the worker
-   registry handles 46 implemented jobs, but 11 no-ops remain external/payload-driven. Without a
-   dispatcher, scheduled jobs will not run.
+   registry handles 49 implemented jobs, but 10 no-ops remain external/payload-driven. Without a
+   dispatcher, scheduled jobs will not run. The seeded cron metadata lives in `platform.job_definition`
+   (e.g. `ledger.reconcile_balances` = `15 2 * * *`, timeout 1800s). A dispatcher entry per due job is
+   the real worker CLI, e.g.:
+
+   ```
+   python -m app.worker --job ledger.reconcile_balances --tenant <tenant_uuid> --payload '{}'
+   ```
+
+   (`app.worker` resolves the seeded name through the central registry and runs one tenant-scoped
+   transaction with the advisory lock/timeout/retry envelope; `platform.jobs.scheduler` remains a
+   documented no-op because dispatch is external.) The `ledger.reconcile_balances` job is exercised
+   this way on a rebuilt database by `app/tests/integration/phase3/test_worker_reconcile_balances_evidence.py`.
 6. **Observability:** add metrics/tracing/access-log shipping and alerting for `/readyz`, outbox depth,
    worker failures and DB/Redis saturation. Structured logs/correlation IDs exist; there is no
    Prometheus `/metrics` endpoint.
@@ -96,14 +110,15 @@ Redis 7, S3-compatible object storage, and the tenant IdP/Dex issuer.
 
 ## 5. Known limitations that affect production planning
 
-- 11 contract-first skeleton operations in the frozen spec are not mounted; runtime clients are
-  unaffected (use the runtime spec).
+- 0 contract-first skeleton operations remain; the contract aggregate matches the runtime spec exactly.
 - 3 owner-blocked FS-00 events have no producer (`document.closed`, `document.reversed`,
   `finance.journal_intent.recorded`; the latter's writers live in FS-08/FS-13).
 - FS-04 transaction/line tables are not partitioned; review volume expectations and add a plan-approved
   partitioning migration before very large ledgers.
-- Some FS-04 approval/flag/data-scope enforcement is simplified, and 11 job no-ops are
+- Some FS-04 approval/flag/data-scope enforcement is simplified, and 10 job no-ops are
   external/payload/migration-driven.
 - Dev DB lacks runtime grant roles, so grant-level probes are skipped locally.
-- Contract aggregate (not runtime) has 11 skeletons/99 spec TODO responses; do not publish it as the
-  SDK contract.
+- Contract aggregate and runtime both have 0 `x-skeleton` operations; use the runtime spec for SDK generation.
+- The runtime artifact omits 8 live hidden admin alias routes (`/api/v1/admin/attachments*`,
+  `/api/v1/admin/document-links*`) plus the hidden `/openapi.json` route: live `create_app()` has additional mounted routes vs the 1,282 documented runtime operations. They remain mounted/API-key protected; use the
+  live app if you need them, not the exported spec.

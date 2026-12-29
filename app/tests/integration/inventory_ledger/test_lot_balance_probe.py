@@ -91,3 +91,52 @@ async def test_lot_transaction_reverse_preserves_details(ledger_client, world, d
     )).scalar_one()
     from decimal import Decimal
     assert Decimal(str(remaining)) == Decimal("0")
+
+
+async def test_balance_value_is_owned_and_by_lot_expiry_comes_from_lot_master(ledger_client, world, db_session):
+    """W1 (0040): inventory_balance.value_base = Σ detail.value_base; by-lot expiry joins the lot master."""
+    lot_id = uuid.uuid4()
+    await db_session.execute(
+        text(
+            "INSERT INTO traceability.lot (id, tenant_id, item_id, lot_number, expiry_date, is_active) "
+            "VALUES (:id, :tenant, :item, :number, DATE '2028-12-31', true)"
+        ),
+        {"id": lot_id, "tenant": world["tenant_id"], "item": world["item_id"],
+         "number": f"VAL-LOT-{uuid.uuid4().hex[:6]}"},
+    )
+    posted = await ledger_client.post(
+        "/api/v1/inventory-transactions",
+        json={
+            "posting_type": "T-01",
+            "transaction_date": "2026-10-23",
+            "movements": [
+                {
+                    "item_id": str(world["item_id"]), "location_id": str(world["location_id"]),
+                    "inventory_status_id": str(world["status_id"]), "qty": "5",
+                    "movement_type": "RECEIPT", "unit_cost": "4", "source_line_ref": "1",
+                    "details": [{"qty": "5", "lot_id": str(lot_id),
+                                 "inventory_status_id": str(world["status_id"]), "ownership": "OWNED"}],
+                }
+            ],
+        },
+        headers=world["headers"] | {"Idempotency-Key": f"val-lot-{uuid.uuid4().hex}"},
+    )
+    assert posted.status_code == 201, posted.text
+    value = (await db_session.execute(
+        text(
+            "SELECT value_base FROM inventory_ledger.inventory_balance "
+            "WHERE tenant_id = :t AND item_id = :i AND lot_id = :lot AND qty_class = 'ON_HAND'"
+        ),
+        {"t": world["tenant_id"], "i": world["item_id"], "lot": lot_id},
+    )).scalar_one()
+    assert str(value) in {"20.000000000000", "20"}
+    rows = await ledger_client.get(
+        "/api/v1/inventory/balances/by-lot",
+        headers=world["headers"],
+        params={"item_id": str(world["item_id"]), "lot_id": str(lot_id)},
+    )
+    assert rows.status_code == 200, rows.text
+    items = rows.json()["items"]
+    assert len(items) == 1, items
+    assert items[0]["expiry_date"] == "2028-12-31"
+    assert "qty_committed" not in items[0]

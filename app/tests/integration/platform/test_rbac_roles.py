@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from uuid import uuid4
+
 import pytest
 
 from app.tests.integration.platform.support import (
@@ -150,3 +152,38 @@ async def test_assign_unassign_and_effective_permissions(app_client, db_session)
         f"/api/v1/admin/users/{target['app_user_id']}/effective-permissions", headers=actor["headers"]
     )
     assert after.status_code == 200 and "items.read" not in after.json()["scopes"]
+
+
+async def test_role_create_requires_idempotency_key_replays_and_conflicts(app_client, db_session) -> None:
+    """R-11: POST /api/v1/admin/roles is an auto-wrapped admin write."""
+
+    actor, _ = await _seed_actor(db_session, "EGT-RBAC-R11")
+    body = {"code": "r11_role_probe", "name": "R11 Role", "scope_ids": ["items.read"]}
+    missing = await app_client.post(
+        ROLES_URL,
+        headers={**actor["headers"], "X-Test-Omit-Idempotency-Key": "1"},
+        json=body,
+    )
+    assert missing.status_code == 400, missing.text
+    assert missing.headers["content-type"].startswith("application/problem+json")
+    assert missing.json()["code"] == "IDEMPOTENCY_KEY_REQUIRED"
+    listed = await app_client.get(ROLES_URL, headers=actor["headers"])
+    assert "r11_role_probe" not in {item["code"] for item in listed.json()["items"]}
+
+    key = uuid4().hex
+    headers = {**actor["headers"], "Idempotency-Key": key}
+    first = await app_client.post(ROLES_URL, headers=headers, json=body)
+    assert first.status_code == 201, first.text
+    replay = await app_client.post(ROLES_URL, headers=headers, json=body)
+    assert replay.status_code == 201
+    assert replay.json() == first.json()
+    listed = await app_client.get(ROLES_URL, headers=actor["headers"])
+    assert [item["code"] for item in listed.json()["items"] if item["code"] == "r11_role_probe"] == [
+        "r11_role_probe"
+    ]
+
+    conflict = await app_client.post(ROLES_URL, headers=headers, json={**body, "name": "Changed"})
+    assert conflict.status_code == 409, conflict.text
+    assert conflict.json()["code"] == "IDEMPOTENCY_KEY_REUSED"
+    detail = await app_client.get(f"{ROLES_URL}/{first.json()['id']}", headers=actor["headers"])
+    assert detail.json()["role"]["name"] == "R11 Role"

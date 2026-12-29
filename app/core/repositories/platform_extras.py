@@ -749,6 +749,32 @@ class PlatformExtrasRepository:
         return rows
 
     # ------------------------------------------------------------------ approval definitions
+    async def get_approval_definition(
+        self, *, tenant_id: str | UUID, definition_id: str | UUID
+    ) -> dict[str, Any]:
+        definition_uuid = _as_uuid(definition_id)
+        if definition_uuid is None:
+            raise DefinitionNotFoundError(
+                "approval definition not found", details={"definition_id": str(definition_id)}
+            )
+        row = (
+            (
+                await self.session.execute(
+                    select(p.approval_definition).where(
+                        p.approval_definition.c.tenant_id == _as_uuid(tenant_id),
+                        p.approval_definition.c.id == definition_uuid,
+                    )
+                )
+            )
+            .mappings()
+            .first()
+        )
+        if row is None:
+            raise DefinitionNotFoundError(
+                "approval definition not found", details={"definition_id": str(definition_id)}
+            )
+        return serialize_approval_definition(dict(row))
+
     async def patch_approval_definition(
         self,
         *,
@@ -823,6 +849,26 @@ class PlatformExtrasRepository:
         return serialize_approval_definition(dict(updated))
 
     # ------------------------------------------------------------------ number sequences
+    async def get_number_sequence(self, *, tenant_id: str | UUID, sequence_id: str | UUID) -> dict[str, Any]:
+        sequence_uuid = _as_uuid(sequence_id)
+        if sequence_uuid is None:
+            raise SequenceNotFoundError("number sequence not found", details={"sequence_id": str(sequence_id)})
+        row = (
+            (
+                await self.session.execute(
+                    select(p.number_sequence).where(
+                        p.number_sequence.c.tenant_id == _as_uuid(tenant_id),
+                        p.number_sequence.c.id == sequence_uuid,
+                    )
+                )
+            )
+            .mappings()
+            .first()
+        )
+        if row is None:
+            raise SequenceNotFoundError("number sequence not found", details={"sequence_id": str(sequence_id)})
+        return serialize_number_sequence(dict(row))
+
     async def patch_number_sequence(
         self,
         *,

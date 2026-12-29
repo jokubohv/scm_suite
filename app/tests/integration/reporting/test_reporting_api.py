@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 
-async def test_catalogue_lists_21_views(reporting_client) -> None:
+async def test_catalogue_lists_23_views(reporting_client) -> None:
     response = await reporting_client.get("/api/v1/reports")
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["contract"] == "reporting.readmodels" and body["version"] == "1.0.0"
-    assert body["total"] == 21
-    assert len(body["items"]) == 21
+    assert body["total"] == 23
+    assert len(body["items"]) == 23
 
 
 async def test_stock_ledger_pagination_fields_and_freshness(reporting_client) -> None:

@@ -137,7 +137,11 @@ async def test_system_rules_override_and_bin_blocks(client: Any, seeded: dict[st
     assert released.status_code == 200 and released.json()["released_at"] is not None
 
 
-async def test_item_bin_assignment_and_warehouse_inventory(client: Any, seeded: dict[str, Any]) -> None:
+async def test_item_bin_assignment_and_warehouse_inventory(
+    client: Any, db_session: Any, seeded: dict[str, Any]
+) -> None:
+    from app.tests.integration.wms.conftest import assert_ledger_source_edge
+
     assigned = await client.put(
         f"/api/v1/warehouses/{seeded['warehouse_id']}/item-bin-assignments",
         json={"bin_id": seeded["pick_bin"], "item_ids": [seeded["item_id"]]},
@@ -151,6 +155,14 @@ async def test_item_bin_assignment_and_warehouse_inventory(client: Any, seeded: 
     )
     assert created.status_code == 201, created.text
     assert created.json()["inventory_transaction_id"]
+    # P4-3b: WMS inventory creation posts T-07 sourced from the warehouse id (WMS_INVENTORY_CREATE).
+    await assert_ledger_source_edge(
+        db_session,
+        tenant_id=seeded["tenant_id"],
+        source_type="WMS_INVENTORY_CREATE",
+        source_id=seeded["warehouse_id"],
+        transaction_id=created.json()["inventory_transaction_id"],
+    )
     inventory = await client.get(f"/api/v1/warehouses/{seeded['warehouse_id']}/inventory")
     assert inventory.status_code == 200, inventory.text
     assert any(row["bin_id"] == seeded["storage_bin"] for row in inventory.json()["items"])

@@ -71,6 +71,11 @@ async def tenant_config_client(currency_key_client: Any, db_session: Any) -> Any
     await db_session.execute(
         text(f"REVOKE UPDATE ON platform.finance_journal_intent, inventory_ledger.inventory_transaction FROM {role}")
     )
+    # R-11: every mutating route uses the shared idempotency guard; the restricted role needs the
+    # same platform.idempotency_key privileges as the production platform_app role.
+    await db_session.execute(
+        text(f"GRANT SELECT, INSERT, UPDATE, DELETE ON platform.idempotency_key TO {role}")
+    )
     hasher = ApiKeyHasher(derive_api_key_pepper(deps._settings().jwt_secret))
     for name, tenant_id in (("admin", TENANT_ID), ("other_admin", OTHER_TENANT_ID)):
         material = hasher.generate()

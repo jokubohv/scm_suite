@@ -112,9 +112,7 @@ serial_number = mk(
         Column("current_bin_id", UUID_T, nullable=True),
         Column("current_status_id", UUID_T, nullable=True),
         Column("ownership", Text, nullable=False, server_default=text("'OWNED'")),
-        Column("specific_cost", MONEY, nullable=True),
         Column("last_transaction_id", UUID_T, nullable=True),
-        Column("customer_ref", Text, nullable=True),
     ],
     extra=[
         UniqueConstraint("tenant_id", "item_id", "serial_number", name="uq_serial_number"),
@@ -124,7 +122,6 @@ serial_number = mk(
             "ownership IN (" + ",".join(f"'{value}'" for value in OWNERSHIP_VALUES) + ")",
             name="ck_serial_ownership",
         ),
-        CheckConstraint("specific_cost IS NULL OR specific_cost >= 0", name="ck_serial_specific_cost"),
         ForeignKeyConstraint(
             ["tenant_id", "item_id"], ["item_master.item.tenant_id", "item_master.item.id"], name="fk_serial_item"
         ),
@@ -166,7 +163,6 @@ serial_number_history = Table(
     Column("to_bin_id", UUID_T, nullable=True),
     Column("to_status_id", UUID_T, nullable=True),
     Column("ownership", Text, nullable=False, server_default=text("'OWNED'")),
-    Column("customer_ref", Text, nullable=True),
     Column("occurred_at", STAMP, nullable=False, server_default=text("now()")),
     PrimaryKeyConstraint("id", "occurred_at", name="pk_serial_number_history"),
     UniqueConstraint("tenant_id", "id", "occurred_at", name="uq_serial_number_history_tenant_id_id"),
