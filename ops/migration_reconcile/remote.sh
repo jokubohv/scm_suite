@@ -6,7 +6,7 @@
 set -euo pipefail
 umask 077
 
-: "${MODE:?MODE is required (inspect|delete-legacy-imports)}"
+: "${MODE:?MODE is required (inspect|reclassify-legacy-imports|delete-legacy-imports)}"
 VPS_DEPLOY_DIR="${VPS_DEPLOY_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 cd "$VPS_DEPLOY_DIR"
 
@@ -52,6 +52,26 @@ SELECT 'linked_transactions' AS item,
  ORDER BY a.created_at;
 SQL
     ;;
+  reclassify-legacy-imports)
+    if [ "${CONFIRMATION:-}" != "RECLASSIFY LEGACY IMPORT ADJUSTMENTS AS MANUAL" ]; then
+      echo "FATAL: confirmation required: RECLASSIFY LEGACY IMPORT ADJUSTMENTS AS MANUAL"
+      exit 1
+    fi
+    psql_stdin <<'SQL'
+BEGIN;
+-- Keep the linked posted T-07 ledger transaction and document intact: no import batch/row exists,
+-- so reclassify the legacy IMPORT header as MANUAL (non-IMPORT requires no batch links). Audited
+-- maintenance exception allows the POSTED-document header update.
+SET LOCAL app.immutable_maintenance = '0038 legacy import reconciliation (operator-approved: reclassify linked legacy IMPORT adjustment with no import batch as MANUAL)';
+UPDATE inventory_ledger.inventory_adjustment
+   SET adjustment_source = 'MANUAL', updated_at = now(), version = version + 1
+ WHERE adjustment_source = 'IMPORT';
+COMMIT;
+SELECT 'remaining_import_adjustments' AS item, count(*)::text AS value
+  FROM inventory_ledger.inventory_adjustment WHERE adjustment_source = 'IMPORT';
+SELECT 'alembic_version' AS item, version_num AS value FROM public.alembic_version;
+SQL
+    ;;
   delete-legacy-imports)
     if [ "${CONFIRMATION:-}" != "DELETE LEGACY IMPORT ADJUSTMENTS" ]; then
       echo "FATAL: confirmation required: DELETE LEGACY IMPORT ADJUSTMENTS"
@@ -74,7 +94,7 @@ SELECT 'alembic_version' AS item, version_num AS value FROM public.alembic_versi
 SQL
     ;;
   *)
-    echo "FATAL: unknown mode '$MODE' (expected inspect|delete-legacy-imports)"
+    echo "FATAL: unknown mode '$MODE' (expected inspect|reclassify-legacy-imports|delete-legacy-imports)"
     exit 1
     ;;
 esac
