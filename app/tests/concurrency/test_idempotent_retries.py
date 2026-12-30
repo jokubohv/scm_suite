@@ -42,7 +42,11 @@ async def test_concurrent_same_key_posts_once(db_engine) -> None:
         _post(db_engine, world, "idem-concurrent"),
     )
     assert first["transaction_id"] == second["transaction_id"]
-    assert second.get("replayed") is True
+    # asyncio.gather preserves argument order, not completion order: either concurrent task may win
+    # the insert and be the original post, while the other receives the replay. Exactly one replay
+    # (and one committed transaction below) is the invariant.
+    replay_flags = [first.get("replayed"), second.get("replayed")]
+    assert replay_flags.count(True) == 1, (first, second)
     async with AsyncSession(db_engine) as session:
         count = (
             await session.execute(
