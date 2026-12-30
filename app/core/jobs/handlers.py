@@ -220,7 +220,7 @@ async def platform_sso_health_monitor_job(ctx: JobContext) -> dict[str, Any]:
 
 
 async def platform_scheduler_job(ctx: JobContext) -> dict[str, Any]:
-    return _skip("external scheduler/RQ cron drives jobs; this worker executes resolved job names")
+    return _skip("external scheduler (python -m app.workers.scheduler) consumes platform.job_run; this worker executes resolved job names")
 
 
 async def platform_partition_maintenance_job(ctx: JobContext) -> dict[str, Any]:
@@ -714,8 +714,21 @@ async def extensions_registration_import_job(ctx: JobContext) -> dict[str, Any]:
 # =========================================================================== FS-15 reporting ======
 async def reporting_refresh_views_job(ctx: JobContext) -> dict[str, Any]:
     from app.modules.reporting.refresh import refresh_materialized_views
+    from app.modules.reporting.service import ReportingError
 
     refreshed = await refresh_materialized_views(ctx.session, concurrent=bool(ctx.get("concurrent", True)))
+    # ``reporting.refresh_materialized_views`` returns a ``refreshed=false`` row for a view whose
+    # REFRESH failed (e.g. lock timeout) instead of raising. Treat any such row as a real failure so
+    # the dispatcher retries/marks FAILED and freshness degrades honestly rather than recording a
+    # SUCCEEDED refresh that did not happen.
+    failed = [str(row.get("view_name")) for row in refreshed if not row.get("refreshed")]
+    if failed:
+        raise ReportingError(
+            "REPORT_REFRESH_FAILED",
+            f"reporting refresh failed for view(s): {', '.join(failed)}",
+            status_code=500,
+            details={"views": refreshed, "failed_views": failed},
+        )
     return {"refreshed": len(refreshed), "views": refreshed}
 
 
@@ -1053,8 +1066,9 @@ JOB_SPECS: dict[str, JobSpec] = {
         _noop(
             "platform.jobs.scheduler",
             "FS-00",
-            "external scheduler/RQ cron drives due jobs; the worker executes resolved names",
-            "Scheduler tick (leader lock handled by the external scheduler)",
+            "external scheduler (python -m app.workers.scheduler) consumes platform.job_run; "
+            "the worker executes resolved names",
+            "Scheduler tick (legacy no-op; cron dispatch owned by app.workers.scheduler)",
         ),
         _noop(
             "platform.outbox.relay",
