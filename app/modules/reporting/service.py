@@ -33,6 +33,10 @@ from app.modules.reporting.views import ViewSpec
 
 MAX_PAGE = 500
 DEFAULT_PAGE = 100
+#: FS-15 freshness budget for the materialised reporting views (seconds); plain views are live (0).
+MATERIALIZED_MAX_STALENESS_SECONDS = 900
+#: Run outcomes after which the previously refreshed snapshot remains served but freshness degrades.
+_DEGRADED_RUN_STATUSES = frozenset({"FAILED", "CANCELLED"})
 #: FS-15 §8 export defaults (used when a tenant has no ``reporting.export_*`` setting row).
 DEFAULT_EXPORT_MAX_ROWS = 100000
 DEFAULT_EXPORT_PAGE_SIZE = 10000
@@ -386,34 +390,86 @@ class ReportService:
 
     # ------------------------------------------------------------------ freshness ----------
     async def get_freshness(self, view: str) -> dict[str, Any]:
+        """Return freshness metadata for one reporting view (FS-15 §5/§7, DM-RPT-02).
+
+        ``last_refreshed_at`` is derived **only** from a SUCCEEDED ``reporting.refresh_views`` run's
+        ``finished_at``; queued/running/failed/cancelled runs never masquerade as a refresh time.
+        ``refresh_status`` reports the latest attempt (latest run by ``created_at DESC, id DESC``),
+        so a newer retry reports ``QUEUED``/``RUNNING`` while the previous success remains served.
+        ``degraded`` for materialised views uses the latest **finished** run outcome (ordered
+        ``finished_at DESC, created_at DESC, id DESC``): true when there has been no successful
+        refresh, when the latest finished run is FAILED/CANCELLED, or when the last successful
+        refresh is older than :data:`MATERIALIZED_MAX_STALENESS_SECONDS` (the previous successful
+        snapshot remains served). A fresh success followed by a newer unfinished retry keeps
+        ``degraded=false``; a failed/cancelled latest finished run stays degraded even while a new
+        retry is queued/running. Plain (non-materialised) views are always fresh
+        (``degraded=false``, ``max_staleness_seconds=0``).
+        """
         spec = VIEWS_BY_NAME.get(view)
         if spec is None:
             raise ReportingError("REPORT_NOT_FOUND", f"unknown report view {view!r}", status_code=404)
+        max_staleness = MATERIALIZED_MAX_STALENESS_SECONDS if spec.materialized else 0
         last_refresh: Any = None
+        last_refreshed_at: datetime | None = None
         status = "UNKNOWN"
+        latest_finished_status: str | None = None
         try:
             result = await self.session.execute(
                 text(
-                    "SELECT r.status, r.finished_at FROM platform.job_run r "
+                    "SELECT "
+                    "(SELECT r.status FROM platform.job_run r "
                     "JOIN platform.job_definition d ON d.tenant_id = r.tenant_id AND d.id = r.job_definition_id "
                     "WHERE r.tenant_id = CAST(:tenant AS uuid) AND d.name = 'reporting.refresh_views' "
-                    "ORDER BY r.finished_at DESC NULLS LAST LIMIT 1"
+                    "ORDER BY r.created_at DESC, r.id DESC LIMIT 1) AS latest_status, "
+                    "(SELECT f.status FROM platform.job_run f "
+                    "JOIN platform.job_definition fd ON fd.tenant_id = f.tenant_id AND fd.id = f.job_definition_id "
+                    "WHERE f.tenant_id = CAST(:tenant AS uuid) AND fd.name = 'reporting.refresh_views' "
+                    "AND f.finished_at IS NOT NULL "
+                    "ORDER BY f.finished_at DESC, f.created_at DESC, f.id DESC LIMIT 1) AS latest_finished_status, "
+                    "(SELECT max(s.finished_at) FROM platform.job_run s "
+                    "JOIN platform.job_definition sd ON sd.tenant_id = s.tenant_id AND sd.id = s.job_definition_id "
+                    "WHERE s.tenant_id = CAST(:tenant AS uuid) AND sd.name = 'reporting.refresh_views' "
+                    "AND s.status = 'SUCCEEDED') AS last_success"
                 ),
                 {"tenant": self.tenant_id},
             )
             row = result.first()
-            if row:
+            if row and row[0] is not None:
                 status = str(row[0])
-                last_refresh = json_safe(row[1])
+            if row and row[1] is not None:
+                latest_finished_status = str(row[1])
+            success_at = row[2] if row else None
+            if success_at is not None:
+                refreshed_at = (
+                    success_at if isinstance(success_at, datetime) else datetime.fromisoformat(str(success_at))
+                )
+                if refreshed_at.tzinfo is None:
+                    refreshed_at = refreshed_at.replace(tzinfo=UTC)
+                last_refreshed_at = refreshed_at
+                last_refresh = json_safe(success_at)
         except Exception:  # freshness is best-effort; a missing job history must not break reports
             status = "UNKNOWN"
+            latest_finished_status = None
+            last_refresh = None
+            last_refreshed_at = None
+        if not spec.materialized:
+            degraded = False
+        else:
+            stale = last_refreshed_at is not None and (
+                (datetime.now(UTC) - last_refreshed_at).total_seconds() > max_staleness
+            )
+            degraded = (
+                last_refreshed_at is None
+                or latest_finished_status in _DEGRADED_RUN_STATUSES
+                or stale
+            )
         return {
             "view_name": view,
             "materialized": spec.materialized,
             "last_refreshed_at": last_refresh,
             "refresh_status": status,
-            "max_staleness_seconds": 900 if spec.materialized else 0,
-            "degraded": spec.materialized and last_refresh is None,
+            "max_staleness_seconds": max_staleness,
+            "degraded": degraded,
         }
 
     # ------------------------------------------------------------------ catalogue ----------

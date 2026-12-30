@@ -1689,3 +1689,51 @@ a single matview failure still lets the other four refresh; a function-level fai
 function/EXECUTE) propagates and is not reported as success. MySQL/Postgres 16 `MAINTAIN` is not
 relied on (SECURITY DEFINER + owner privileges work on PG15/16/17); `REVOKE ALL ... FROM PUBLIC` keeps
 the functions callable only by the owner and `platform_app` (and its members).
+
+---
+
+# Freshness projection semantics (`ReportService.get_freshness`) — E2E-261229-FF2C45 BUG-046
+
+The `reporting.refresh_views` job history in `platform.job_run` is the only source for
+`FreshnessOut` (`{view_name, materialized, last_refreshed_at, refresh_status, max_staleness_seconds,
+degraded}`; response shape unchanged). The projection is best-effort: a missing/unavailable job
+history must not break reports and yields `refresh_status=UNKNOWN`, `last_refreshed_at=null`,
+`degraded=materialized`.
+
+**Derivation (BUG-046 fix):**
+
+* **`last_refreshed_at`** = `max(finished_at)` over the tenant's `reporting.refresh_views` runs whose
+  `status = 'SUCCEEDED'`. A `QUEUED`/`RUNNING`/`FAILED`/`CANCELLED` run never supplies a refresh
+  time (`cancel_job_run`/failure handling may set `finished_at` without executing a refresh). Wire
+  format is unchanged (`isoformat()` with `+00:00` or `null`).
+* **`refresh_status`** = status of the **latest attempt**: the latest run ordered by
+  `created_at DESC, id DESC`. A newer queued/running retry is therefore reported as
+  `QUEUED`/`RUNNING` even when a previous run succeeded or failed. With no runs (or query failure)
+  the status is `UNKNOWN`.
+* **`max_staleness_seconds`** = 900 for the five materialised views
+  (`v_inventory_valuation_detail` V-04, `v_inventory_turnover_inputs` V-11,
+  `v_inventory_profitability_inputs` V-12, `v_manufacturing_workbench` V-16,
+  `v_available_to_build` V-21; §8 default), 0 for the plain security-invoker views (live at request
+  time).
+* **`degraded`**: always `false` for non-materialised views. For a materialised view it is `true`
+  when **any** of:
+  1. there is no successful refresh (`last_refreshed_at is null`, e.g. no runs, QUEUED-only,
+     RUNNING-only, first run FAILED/CANCELLED);
+  2. the latest **finished** run outcome (ordered `finished_at DESC, created_at DESC, id DESC`) is
+     `FAILED` or `CANCELLED` (including when a prior `SUCCEEDED` run exists — the prior success
+     timestamp is retained as `last_refreshed_at` and the previous snapshot stays served per
+     FS-15 §5/§7);
+  3. the last successful `finished_at` is older than 900 s (`age > 900`; exactly 900 s is within the
+     budget).
+  A fresh `SUCCEEDED` run followed by a newer `QUEUED`/`RUNNING` retry reports the retry as
+  `refresh_status`, keeps `last_refreshed_at` from the success and stays `degraded=false` while
+  within 900 s. A `FAILED`/`CANCELLED` latest finished outcome followed by a newer
+  `QUEUED`/`RUNNING` retry reports the retry as `refresh_status` but remains `degraded=true`.
+
+Out of scope / unchanged: tenant-setting override of `max_staleness_seconds`; per-view
+`result_summary.views[].refreshed=false` is not folded into `degraded`; the external-scheduler
+dispatch residual (§5) is unchanged.
+
+Tests: `app/tests/integration/reporting/test_reporting_freshness_bug046.py` (UNKNOWN, QUEUED-only,
+RUNNING-only, CANCELLED, FAILED, SUCCEEDED, SUCCEEDED→CANCELLED, SUCCEEDED→FAILED, stale SUCCEEDED
+> 900 s, fresh SUCCEEDED, non-materialised view, HTTP `/reports/turnover` + `/reports` catalogue).

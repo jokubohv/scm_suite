@@ -8,13 +8,15 @@ from __future__ import annotations
 
 import hmac
 import json
-from collections.abc import AsyncIterator, Iterable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import lru_cache
 from typing import Annotated, Any, cast
+from uuid import UUID
 
 from fastapi import Depends, Header, HTTPException, Request
+from pydantic_core import PydanticUndefined
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -363,6 +365,33 @@ _ACTION_BODY_OPTIONAL_TAILS = frozenset({
 })
 
 
+_MISSING = object()
+
+
+def _body_field_allows_empty_object(body_field: Any) -> bool:
+    """Return whether the matched route's body schema accepts an empty JSON object ``{}``.
+
+    FastAPI 0.138 (Pydantic v2) exposes ``APIRoute.body_field`` as a ``ModelField | None`` without a
+    ``required`` flag: a body-less route has ``body_field is None``; a required body has
+    ``default is PydanticUndefined``; an optional body (``Body(default=None)``, ``Model | None = None``
+    or a default model instance) carries a defined default. This mirrors OpenAPI ``requestBody``
+    absent/optional semantics. Unknown metadata shapes return ``False`` (keep rejecting ``{}``;
+    fail-safe) while callers keep the tail allow-list fallback for requests without route metadata.
+    """
+    if body_field is None:
+        return True
+    required = getattr(body_field, "required", None)
+    if isinstance(required, bool):
+        return not required
+    default = getattr(body_field, "default", _MISSING)
+    if default is _MISSING:
+        field_info = getattr(body_field, "field_info", None)
+        default = getattr(field_info, "default", _MISSING)
+    if default is _MISSING:
+        return False
+    return default is not PydanticUndefined
+
+
 async def reject_empty_create_body(request: Request) -> None:
     """Return 422 for an authenticated create-style JSON request with an empty object body.
 
@@ -370,6 +399,13 @@ async def reject_empty_create_body(request: Request) -> None:
     service layer. Empty objects reached those services and raised ``KeyError``/DB NOT NULL errors
     (500). Action endpoints (submit/post/approve/...) legitimately accept an empty body; create
     endpoints require the caller to supply the payload.
+
+    BUG-047: the guard is route/schema-aware. When the matched FastAPI route is available in
+    ``request.scope``, endpoints with no request body or an optional/default body skip the guard
+    (matching their OpenAPI ``requestBody`` optionality), while required-body endpoints — including
+    free-form ``dict`` creates — still reject ``{}``. When route metadata is unavailable (direct
+    unit calls, custom routes), the legacy final-path-segment allow-list remains the fallback and
+    everything else keeps rejecting ``{}``.
     """
     if request.method not in {"POST", "PUT", "PATCH"}:
         return
@@ -383,6 +419,10 @@ async def reject_empty_create_body(request: Request) -> None:
     tail = path.rsplit("/", 1)[-1]
     if tail in _ACTION_BODY_OPTIONAL_TAILS:
         return
+    route = request.scope.get("route")
+    if route is not None and hasattr(route, "body_field"):
+        if _body_field_allows_empty_object(route.body_field):
+            return
     content_type = request.headers.get("content-type", "")
     if "json" not in content_type:
         return
@@ -395,6 +435,102 @@ async def reject_empty_create_body(request: Request) -> None:
         return
     if parsed == {}:
         raise HTTPException(status_code=422, detail="request body must contain the required fields")
+
+
+def parse_uuid_param(value: Any, *, field: str, location: str) -> UUID:
+    """Parse a UUID path/query parameter or raise the standard 422 problem response (BUG-048).
+
+    Only parameters explicitly routed through this helper are parsed; arbitrary ``ValueError``s are
+    deliberately not mapped globally (they can mask real defects). Malformed values yield 422
+    ``VALIDATION_FAILED`` with the offending field/location in ``details`` instead of a Python
+    ``ValueError`` escaping to the generic 500 handler.
+    """
+    try:
+        return UUID(str(value))
+    except (AttributeError, TypeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "VALIDATION_FAILED",
+                "message": f"{location} parameter '{field}' must be a UUID",
+                "details": [{"field": field, "location": location, "kind": "invalid_uuid"}],
+            },
+        ) from exc
+
+
+def _is_uuid_path_param(name: str) -> bool:
+    """All ``id`` / ``*_id`` path parameters in the routers using this dependency are UUIDs."""
+    return name == "id" or name.endswith("_id")
+
+
+def _query_param_is_required(route: Any, name: str) -> bool:
+    """Return whether the matched route declares query parameter ``name`` as required.
+
+    FastAPI 0.138 exposes query params on ``route.dependant.query_params`` as ``ModelField``
+    objects whose ``default`` is ``PydanticUndefined`` for required params and ``None`` (or another
+    default) for optional ones.
+    """
+    dependant = getattr(route, "dependant", None)
+    for field in getattr(dependant, "query_params", None) or ():
+        if getattr(field, "name", None) != name:
+            continue
+        required = getattr(field, "required", None)
+        if isinstance(required, bool):
+            return required
+        default = getattr(field, "default", _MISSING)
+        if default is _MISSING:
+            field_info = getattr(field, "field_info", None)
+            default = getattr(field_info, "default", _MISSING)
+        if default is _MISSING:
+            return False
+        return default is PydanticUndefined
+    return False
+
+
+def validate_uuid_request_params(request: Request, *, query_names: Iterable[str] = ()) -> None:
+    """Validate UUID-shaped path and query parameters on a request (BUG-048).
+
+    * Every matched path parameter named ``id`` or ending in ``_id`` is validated as a UUID. The
+      affected routers expose only UUID identifiers under those names (their only non-id path
+      parameters are ``code`` and ``external_customer_ref``, which are left untouched).
+    * ``query_names`` lists the router's UUID query filters. Every repeated value is validated. An
+      empty-string value is rejected (422) only when the matched route declares that query parameter
+      as **required** (e.g. ``/atp?item_id=``); an empty optional filter (e.g. ``/items?category_id=``)
+      is skipped so existing list/ignore-empty semantics stay 200.
+    * Valid values are passed through untouched as strings so existing handlers/services keep
+      working; malformed values fail fast with 422 ``VALIDATION_FAILED`` before the endpoint body,
+      preserving valid-existing 200 / valid-unknown 404 / hyphenless-UUID 404 controls.
+    """
+    names = tuple(dict.fromkeys(query_names))
+    for name, value in request.path_params.items():
+        if _is_uuid_path_param(name) and value is not None and value != "":
+            parse_uuid_param(value, field=name, location="path")
+    if not names:
+        return
+    route = request.scope.get("route")
+    for name in names:
+        required = _query_param_is_required(route, name)
+        for value in request.query_params.getlist(name):
+            if value is None:
+                continue
+            if value == "" and not required:
+                continue
+            parse_uuid_param(value, field=name, location="query")
+
+
+def validate_uuid_params(*, query_names: Iterable[str] = ()) -> Callable[[Request], Awaitable[None]]:
+    """Build a FastAPI dependency wrapper around :func:`validate_uuid_request_params`.
+
+    Routers use the ordering-safe endpoint wrapper in :mod:`app.api.routing` (which runs after
+    authentication and capability-scope dependencies) rather than attaching this dependency at the
+    router level; this factory remains for direct use/tests and dependency composition.
+    """
+    names = tuple(dict.fromkeys(query_names))
+
+    async def _dependency(request: Request) -> None:
+        validate_uuid_request_params(request, query_names=names)
+
+    return _dependency
 
 
 DbDep = Annotated[AsyncSession, Depends(get_request_db)]

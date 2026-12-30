@@ -684,7 +684,7 @@ class ConsignedService:
 
         data = await BalanceReadPort(self.session, self.tenant_id).balances(ownership="CONSIGNED", limit=1000)
         items = data.get("items", [])
-        if agreement_id is not None:
+        if agreement_id:
             covered = await self._all(
                 "SELECT item_id, location_id FROM consigned.consignment_agreement_item WHERE tenant_id = :tenant_id AND consignment_agreement_id = :id",
                 id=_as_uuid(agreement_id),
@@ -1346,7 +1346,7 @@ class ConsignedService:
             filters["location_id"] = location_id
         consigned = await port.balances(ownership="CONSIGNED", **filters)
         owned = await port.balances(ownership="OWNED", **filters)
-        if agreement_id is not None:
+        if agreement_id:
             covered = await self._all(
                 "SELECT item_id, location_id FROM consigned.consignment_agreement_item WHERE tenant_id = :tenant_id AND consignment_agreement_id = :id",
                 id=_as_uuid(agreement_id),

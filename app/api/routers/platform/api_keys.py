@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field
 
 from app.api.deps import DbDep, PrincipalDep, SettingsDep, require_scope, scope_registry
 from app.api.idempotency import IdempotencyHeader
-from app.api.routing import SCMAPIRoute
+from app.api.routing import uuid_validated_route_class
 from app.api.schemas.common import PROBLEM_RESPONSES
 from app.api.schemas.platform import PlatformObject
 from app.core.config import Settings
@@ -34,7 +34,14 @@ from app.core.repositories.api_keys import (
 )
 from app.core.security.tokens import ApiKeyHasher
 
-router = APIRouter(prefix="/api/v1", responses=PROBLEM_RESPONSES, tags=["platform-api-keys"], route_class=SCMAPIRoute)
+#: BUG-048: ``key_id`` path params (DELETE / rotate / revoke) are UUIDs; validate at the API boundary
+#: so malformed ids return 422 VALIDATION_FAILED instead of the repository's UUID ValueError (500).
+router = APIRouter(
+    prefix="/api/v1",
+    responses=PROBLEM_RESPONSES,
+    tags=["platform-api-keys"],
+    route_class=uuid_validated_route_class(),
+)
 
 API_KEY_ADMIN = "platform.admin"
 

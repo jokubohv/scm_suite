@@ -20,7 +20,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import DbDep, PrincipalDep, require_scope
-from app.api.routing import SCMAPIRoute
+from app.api.routing import uuid_validated_route_class
 from app.api.schemas import costing as costing_dto
 from app.api.schemas.common import PROBLEM_RESPONSES
 from app.contracts.costing import schemas as contracts
@@ -29,7 +29,18 @@ from app.core.models import platform as platform_models
 from app.modules.costing.errors import CostingError, CostingPreconditionInvalid
 from app.modules.costing.service import CostingService
 
-router = APIRouter(prefix="/api/v1", responses=PROBLEM_RESPONSES, tags=["costing"], route_class=SCMAPIRoute)
+#: BUG-048: UUID-valued query filters validated at the API boundary (``cursor`` is ignored by the
+#: costing list handler and is intentionally not treated as a UUID here).
+UUID_QUERY_PARAMS = frozenset({
+    "cost_category_id", "cost_version_id", "fiscal_period_id", "group_id", "item_id", "line_id",
+    "location_costing_group_id", "location_id", "lot_id", "serial_id", "work_order_id",
+})
+router = APIRouter(
+    prefix="/api/v1",
+    responses=PROBLEM_RESPONSES,
+    tags=["costing"],
+    route_class=uuid_validated_route_class(UUID_QUERY_PARAMS),
+)
 
 COST_READ = "costing.cost.read"
 COST_MANAGE = "costing.cost.manage"

@@ -9,13 +9,21 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, Header
 
 from app.api.deps import DbDep, PrincipalDep, require_scope
-from app.api.routing import SCMAPIRoute
+from app.api.routing import uuid_validated_route_class
 from app.api.schemas import extensions as extensions_dto
 from app.api.schemas.common import PROBLEM_RESPONSES
 from app.modules.extensions.errors import PreconditionInvalid
 from app.modules.extensions.service import ExtensionService
 
-router = APIRouter(prefix="/api/v1", responses=PROBLEM_RESPONSES, tags=["extensions"], route_class=SCMAPIRoute)
+#: BUG-048: UUID-valued query filters validated at the API boundary. ``customer_ref`` /
+#: ``external_customer_ref`` are external strings, not UUIDs.
+UUID_QUERY_PARAMS = frozenset({"claim_id", "item_id", "serial_id"})
+router = APIRouter(
+    prefix="/api/v1",
+    responses=PROBLEM_RESPONSES,
+    tags=["extensions"],
+    route_class=uuid_validated_route_class(UUID_QUERY_PARAMS),
+)
 
 READ = "extensions.read"
 WARRANTY = "extensions.warranty.write"

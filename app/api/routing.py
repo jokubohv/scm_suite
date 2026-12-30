@@ -5,11 +5,17 @@ generated document. Public/auth endpoints get explicit empty or bearer-only requ
 """
 from __future__ import annotations
 
+import inspect
 import json
+from collections.abc import Iterable
 from typing import Any
 
+from fastapi import Request
+from fastapi.dependencies.utils import get_typed_signature
 from fastapi.routing import APIRoute
+from starlette.concurrency import run_in_threadpool
 
+from app.api.deps import validate_uuid_request_params
 from app.api.idempotency import (
     WRITE_METHODS,
     IdempotencyReplay,
@@ -129,3 +135,82 @@ class SCMAPIRoute(APIRoute):
             return response
 
         return _handler
+
+
+def wrap_uuid_validated_endpoint(endpoint: Any, *, query_names: Iterable[str] = ()) -> Any:
+    """Wrap an endpoint so UUID parameter validation runs after FastAPI solves its dependencies.
+
+    **BUG-048 ordering fix:** FS-00 requires authenticate → membership/tenant → capability scope
+    before request validation. A router-level dependency runs before route/handler auth and scope
+    dependencies, which turned unauthenticated/invalid-token malformed-UUID requests into 422
+    instead of 401 and readonly scope-denied requests into 422 instead of 403.
+
+    This wrapper preserves the endpoint's signature and appends (or reuses) a keyword-only
+    ``Request`` parameter — the same ordering-safe pattern as ``wrap_idempotent_endpoint``. FastAPI
+    solves all original route dependencies (including ``dependencies=[Depends(require_scope(...))]``),
+    handler parameter dependencies (``principal: ReadDep``), body and path/query params first; only
+    then is the wrapper invoked. The wrapper validates raw path/query UUIDs (``query_names`` are the
+    router's configured UUID filters) before calling the original endpoint. Unauthenticated/invalid
+    callers therefore keep their baseline 401 ``TOKEN_INVALID`` and unauthorised callers keep 403
+    ``FORBIDDEN_SCOPE``; authenticated+authorised callers with malformed UUIDs get 422
+    ``VALIDATION_FAILED``.
+    """
+    if getattr(endpoint, "_uuid_validated", False):
+        return endpoint
+    names = tuple(dict.fromkeys(query_names))
+    signature = get_typed_signature(endpoint)
+    request_param: str | None = None
+    for parameter in signature.parameters.values():
+        annotation = parameter.annotation
+        if isinstance(annotation, type) and issubclass(annotation, Request):
+            request_param = parameter.name
+            break
+    parameters = list(signature.parameters.values())
+    added_request = request_param is None
+    if request_param is None:
+        request_param = "_uuid_request"
+        request_parameter = inspect.Parameter(
+            request_param, inspect.Parameter.KEYWORD_ONLY, annotation=Request
+        )
+        var_keyword_index = next(
+            (
+                index
+                for index, parameter in enumerate(parameters)
+                if parameter.kind is inspect.Parameter.VAR_KEYWORD
+            ),
+            None,
+        )
+        if var_keyword_index is None:
+            parameters.append(request_parameter)
+        else:
+            parameters.insert(var_keyword_index, request_parameter)
+    wrapper_signature = signature.replace(parameters=parameters)
+
+    async def _uuid_validated_endpoint(**kwargs: Any) -> Any:
+        request: Request = kwargs.pop(request_param) if added_request else kwargs[request_param]
+        validate_uuid_request_params(request, query_names=names)
+        if inspect.iscoroutinefunction(endpoint):
+            return await endpoint(**kwargs)
+        return await run_in_threadpool(endpoint, **kwargs)
+
+    _uuid_validated_endpoint.__name__ = getattr(endpoint, "__name__", "uuid_validated_endpoint")
+    _uuid_validated_endpoint.__doc__ = getattr(endpoint, "__doc__", None)
+    _uuid_validated_endpoint.__qualname__ = getattr(
+        endpoint, "__qualname__", _uuid_validated_endpoint.__name__
+    )
+    _uuid_validated_endpoint.__module__ = getattr(endpoint, "__module__", __name__)
+    _uuid_validated_endpoint.__signature__ = wrapper_signature  # type: ignore[attr-defined]
+    _uuid_validated_endpoint._uuid_validated = True  # type: ignore[attr-defined]
+    return _uuid_validated_endpoint
+
+
+def uuid_validated_route_class(query_names: Iterable[str] = ()) -> type[SCMAPIRoute]:
+    """Return an ``SCMAPIRoute`` subclass whose endpoints validate UUID params after auth/scope."""
+    names = tuple(dict.fromkeys(query_names))
+
+    class _UUIDValidatedSCMAPIRoute(SCMAPIRoute):
+        def __init__(self, path: str, endpoint: Any, **kwargs: Any) -> None:
+            super().__init__(path, wrap_uuid_validated_endpoint(endpoint, query_names=names), **kwargs)
+            self._uuid_validated = True
+
+    return _UUIDValidatedSCMAPIRoute

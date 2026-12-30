@@ -21,7 +21,7 @@ from fastapi import APIRouter, Body, Depends, Header, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import DbDep, PrincipalDep, require_scope
-from app.api.routing import SCMAPIRoute
+from app.api.routing import uuid_validated_route_class
 from app.api.schemas import procurement as procurement_dto
 from app.api.schemas.common import PROBLEM_RESPONSES, ActionResult
 from app.api.schemas.procurement import (
@@ -48,7 +48,15 @@ from app.modules.procurement.errors import ProcurementError
 from app.modules.procurement.preconditions import resolve_expected_version
 from app.modules.procurement.service import ProcurementService
 
-router = APIRouter(prefix="/api/v1", responses=PROBLEM_RESPONSES, tags=["procurement"], route_class=SCMAPIRoute)
+#: BUG-048: UUID-valued query filters validated at the API boundary. ``tax_id`` is a tax identifier
+#: string (not a UUID) and is intentionally excluded; all procurement cursors are row UUIDs.
+UUID_QUERY_PARAMS = frozenset({"category_id", "cursor", "item_id", "purchase_order_id", "vendor_id"})
+router = APIRouter(
+    prefix="/api/v1",
+    responses=PROBLEM_RESPONSES,
+    tags=["procurement"],
+    route_class=uuid_validated_route_class(UUID_QUERY_PARAMS),
+)
 
 VENDOR_READ = "procurement.vendor.read"
 VENDOR_WRITE = "procurement.vendor.write"

@@ -60,6 +60,11 @@ def _one_or_none(mapping: Any) -> dict[str, Any] | None:
     return _row(dict(mapping)) if mapping is not None else None
 
 
+def _filter_present(value: Any) -> bool:
+    """Optional UUID filters treat ``None`` and empty/whitespace strings as absent."""
+    return value is not None and not (isinstance(value, str) and not value.strip())
+
+
 class CostingRepository:
     """Read/write repository for the 25 costing tables (tenant-scoped)."""
 
@@ -145,7 +150,7 @@ class CostingRepository:
             (t.item_cost.c.lot_id, lot_id),
             (t.item_cost.c.serial_id, serial_id),
         ):
-            if value is not None:
+            if _filter_present(value):
                 conditions.append(column == UUID(str(value)))
         if status is not None:
             conditions.append(t.item_cost.c.status == status.upper())
@@ -260,9 +265,9 @@ class CostingRepository:
 
     async def valuation_summary(self, *, item_id: str | None = None, location_id: str | None = None) -> dict[str, Any]:
         conditions = []
-        if item_id is not None:
+        if _filter_present(item_id):
             conditions.append(t.item_cost.c.item_id == UUID(str(item_id)))
-        if location_id is not None:
+        if _filter_present(location_id):
             conditions.append(t.item_cost.c.location_id == UUID(str(location_id)))
         rows = await self._select(t.item_cost, *conditions)
         items = [
@@ -284,9 +289,9 @@ class CostingRepository:
 
     async def valuation_by_layer(self, *, item_id: str | None = None, location_id: str | None = None) -> dict[str, Any]:
         conditions = []
-        if item_id is not None:
+        if _filter_present(item_id):
             conditions.append(t.item_cost.c.item_id == UUID(str(item_id)))
-        if location_id is not None:
+        if _filter_present(location_id):
             conditions.append(t.item_cost.c.location_id == UUID(str(location_id)))
         costs = await self._select(t.item_cost, *conditions)
         items: list[dict[str, Any]] = []
@@ -309,7 +314,7 @@ class CostingRepository:
 
     async def pending_recalculations(self, *, item_id: str | None = None) -> dict[str, Any]:
         conditions = [t.item_cost.c.status == "PENDING_RECALC"]
-        if item_id is not None:
+        if _filter_present(item_id):
             conditions.append(t.item_cost.c.item_id == UUID(str(item_id)))
         rows = await self._select(t.item_cost, *conditions)
         return {"items": rows, "counts": {"PENDING_RECALC": len(rows)}}
@@ -391,7 +396,7 @@ class CostingRepository:
 
     async def list_planned_standards(self, version_id: str, *, item_id: str | None = None, approved: bool | None = None) -> list[dict[str, Any]]:
         conditions = [t.planned_standard_cost.c.cost_version_id == UUID(str(version_id))]
-        if item_id is not None:
+        if _filter_present(item_id):
             conditions.append(t.planned_standard_cost.c.item_id == UUID(str(item_id)))
         if approved is not None:
             conditions.append(t.planned_standard_cost.c.is_approved.is_(approved))
@@ -430,9 +435,9 @@ class CostingRepository:
 
     async def list_standard_costs(self, *, item_id: str | None = None, cost_category_id: str | None = None, as_of: date | None = None) -> list[dict[str, Any]]:
         conditions = []
-        if item_id is not None:
+        if _filter_present(item_id):
             conditions.append(t.standard_cost.c.item_id == UUID(str(item_id)))
-        if cost_category_id is not None:
+        if _filter_present(cost_category_id):
             conditions.append(t.standard_cost.c.cost_category_id == UUID(str(cost_category_id)))
         if as_of is not None:
             conditions.append(t.standard_cost.c.effective_from <= as_of)
@@ -460,7 +465,7 @@ class CostingRepository:
         conditions = []
         if status is not None:
             conditions.append(t.cost_rollup_run.c.status == status.upper())
-        if cost_version_id is not None:
+        if _filter_present(cost_version_id):
             conditions.append(t.cost_rollup_run.c.cost_version_id == UUID(str(cost_version_id)))
         return await self._select(t.cost_rollup_run, *conditions)
 
@@ -472,9 +477,9 @@ class CostingRepository:
 
     async def list_rollup_lines(self, run_id: str, *, item_id: str | None = None, cost_category_id: str | None = None, bom_level: int | None = None) -> list[dict[str, Any]]:
         conditions = [t.cost_rollup_line.c.cost_rollup_run_id == UUID(str(run_id))]
-        if item_id is not None:
+        if _filter_present(item_id):
             conditions.append(t.cost_rollup_line.c.item_id == UUID(str(item_id)))
-        if cost_category_id is not None:
+        if _filter_present(cost_category_id):
             conditions.append(t.cost_rollup_line.c.cost_category_id == UUID(str(cost_category_id)))
         if bom_level is not None:
             conditions.append(t.cost_rollup_line.c.bom_level == bom_level)
@@ -557,7 +562,7 @@ class CostingRepository:
 
     async def list_allocations(self, landed_cost_id: str, *, line_id: str | None = None) -> list[dict[str, Any]]:
         conditions = [t.landed_cost_allocation.c.landed_cost_id == UUID(str(landed_cost_id))]
-        if line_id is not None:
+        if _filter_present(line_id):
             conditions.append(t.landed_cost_allocation.c.landed_cost_line_id == UUID(str(line_id)))
         return await self._select(t.landed_cost_allocation, *conditions)
 
@@ -639,14 +644,15 @@ class CostingRepository:
         limit: int = 200,
     ) -> dict[str, Any]:
         conditions = []
+        if variance_type is not None:
+            conditions.append(t.cost_variance.c.variance_type == variance_type)
         for column, value in (
-            (t.cost_variance.c.variance_type, variance_type),
             (t.cost_variance.c.item_id, item_id),
             (t.cost_variance.c.fiscal_period_id, fiscal_period_id),
             (t.cost_variance.c.work_order_id, work_order_id),
         ):
-            if value is not None:
-                conditions.append(column == value if column is t.cost_variance.c.variance_type else column == UUID(str(value)))
+            if _filter_present(value):
+                conditions.append(column == UUID(str(value)))
         if status is not None:
             conditions.append(t.cost_variance.c.status == status.upper())
         items = await self._select(t.cost_variance, *conditions, limit=max(1, min(limit, 500)))
@@ -758,9 +764,9 @@ class CostingRepository:
             t.item_cost.c.location_id.is_(None),
             t.item_cost.c.location_costing_group_id.is_not(None),
         ]
-        if item_id is not None:
+        if _filter_present(item_id):
             conditions.append(t.item_cost.c.item_id == UUID(str(item_id)))
-        if group_id is not None:
+        if _filter_present(group_id):
             conditions.append(t.item_cost.c.location_costing_group_id == UUID(str(group_id)))
         rows = await self._select(t.item_cost, *conditions)
         items: list[dict[str, Any]] = []
