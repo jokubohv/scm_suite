@@ -36,7 +36,7 @@ echo "deploy: applying existing-db RLS/flag backfills"
 compose exec -T postgres sh -c \
   'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f -' < deployment/backfill-existing-db.sql
 echo "deploy: recreating application containers"
-compose up -d --remove-orphans --force-recreate api worker outbox-relay caddy
+compose up -d --remove-orphans --force-recreate api worker outbox-relay scheduler caddy
 echo "deploy: waiting for readiness"
 compose exec -T api python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=10).read().decode())"
 echo "deploy: complete"

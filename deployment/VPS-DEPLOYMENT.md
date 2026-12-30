@@ -8,7 +8,7 @@ bootstrap, migrations and the compose stack. TLS is handled by Caddy.
 
 | File | Purpose |
 |---|---|
-| `docker-compose.prod.yml` | api / worker / outbox-relay / postgres / redis / caddy / migrate |
+| `docker-compose.prod.yml` | api / worker / outbox-relay / scheduler / postgres / redis / caddy / migrate |
 | `.env.production.example` | the only env file the operator maintains on the VPS |
 | `deployment/Caddyfile` | HTTPS reverse proxy for `{$DOMAIN}` |
 | `deployment/provision-db-roles.sh` | creates the non-superuser app login + RLS roles before migrations |
@@ -52,6 +52,39 @@ git tag v0.1.0 && git push origin v0.1.0
 The workflow runs static/tests gates, builds/pushes `ghcr.io/<owner>/scm-suite-api:<sha>`, then on the VPS:
 `pull → provision DB roles → alembic upgrade head → start api/worker/outbox-relay/caddy → GET /readyz`.
 `/readyz` must return 200 with `database=ok` and `redis=ok`; the deploy fails otherwise.
+The deploy step recreates `api`, `worker`, `outbox-relay`, `scheduler` and `caddy` (`deploy-app.sh`).
+
+### Job scheduler service (`scheduler`)
+
+The `scheduler` service (`python -m app.workers.scheduler`) is the external dispatcher/cron for
+`platform.job_run`: it claims queued runs (admin "run job" actions) and enqueues recurring runs from
+enabled `platform.job_definition.cron_expr` rows (UTC; 46 seeded definitions per tenant, e.g.
+`reporting.refresh_views` every 5 minutes), then executes the registered handler and records
+`RUNNING → SUCCEEDED/FAILED/CANCELLED` with timings, attempts and result summary.
+
+- **DB roles:** the scheduler control plane (tenant enumeration under RLS, claim/finalize, stale
+  recovery, cron dedupe) uses `SCHEDULER_DATABASE_URL`, which the compose file sets from
+  `MIGRATIONS_DATABASE_URL` (owner/migration role) — no extra `.env.production` key is needed.
+  Handlers run on `DATABASE_URL` (`inventory_app`/`platform_app`, RLS with `app.tenant_id` per run);
+  only the three partition-maintenance jobs run their handler on the owner connection because their
+  contract requires parent-table ownership + schema `CREATE`. A plain app-role connection cannot
+  enumerate tenants (`platform.tenant` RLS) and would silently schedule nothing, so the scheduler
+  refuses to start if its control connection is neither privileged nor able to `SET LOCAL ROLE
+  platform_auth`.
+- **Health:** the container healthcheck is a heartbeat file refreshed after each healthy tick
+  (`/tmp/scm-scheduler.heartbeat`, stale after 45s), not just a process-cmdline check; a healthy
+  tick has no DB/phase failures. Logs: `docker compose ... logs -f scheduler`.
+- **Operations:** `docker compose --env-file .env.production -f docker-compose.prod.yml exec
+  scheduler python -m app.workers.scheduler --once` runs one deterministic tick (exit 1 if any
+  claimed run ended FAILED or a phase errored). Per-job enable/disable is `platform.job_definition.
+  is_enabled`; `SCHEDULER_TENANT_ALLOWLIST=<uuid,...>` stages rollout to selected tenants;
+  `SCHEDULER_MAX_QUEUED_AGE_SECONDS` (default 86400, 0 disables) expires stale QUEUED backlog;
+  `SCHEDULER_CONCURRENCY` (default 4). SIGTERM drains in-flight runs up to 20s, then requeues them.
+  Jobs are at-least-once across a crash; handlers are idempotent sweeps/commands.
+- **Health scope:** the scheduler heartbeat covers the scheduler loop + `platform.job_run` dispatch
+  only. It does not indicate that `outbox-relay` is publishing events — monitor `outbox-relay` logs
+  separately (see `residuals/OUTBOX-RELAY-ADDENDUM.md`); `/internal/deps` `jobs/scheduler` remains
+  null until that residual is updated.
 
 ## Create the first account (operator only)
 
@@ -83,7 +116,7 @@ rotate it by updating `.env.production` and restarting the API.
 ## Operations
 
 - **Updates:** push a new tag → workflow redeploys. Migrations run in the one-shot `migrate` service.
-- **Logs:** `docker compose --env-file .env.production -f docker-compose.prod.yml logs -f api worker`.
+- **Logs:** `docker compose --env-file .env.production -f docker-compose.prod.yml logs -f api worker outbox-relay scheduler`.
 - **Health:** `curl -fsS https://$DOMAIN/readyz` (Caddy) or `docker compose ... exec api python -c ...`.
 - **Backups:** back up the `postgres_data` volume (and any external S3 bucket); Redis is not authoritative.
 - **Rollback:** deploy a previous image tag with the same workflow/manual compose; Alembic downgrades are

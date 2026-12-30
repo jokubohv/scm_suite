@@ -1,15 +1,19 @@
-"""Job worker entrypoint: resolve seeded job names from ``app.core.jobs`` and execute them.
+"""Job worker execution engine: resolve seeded job names from ``app.core.jobs`` and execute them.
 
 The worker owns the execution envelope that feature-set services do not: one tenant-scoped DB
-transaction per attempt, ``app.tenant_id`` for RLS, a session-level advisory lock for singleton jobs,
-per-job timeout/retry from ``platform.job_definition``, and the standard result envelope. Scheduled
-dispatch itself is external (RQ/cron or a future in-process scheduler with the same leader lock):
-``platform.jobs.scheduler`` remains a documented no-op until that scheduler lands.
+transaction per attempt, ``app.tenant_id`` for RLS, an advisory lock for singleton jobs, per-job
+timeout from ``platform.job_definition``, and the standard result envelope.
+
+Scheduled dispatch of ``platform.job_run`` rows (and cron scheduling of job definitions) is owned by
+the external scheduler process in :mod:`app.workers.scheduler`; this module exposes both the
+multi-attempt :meth:`JobWorker.run_job` (manual/RQ/CLI path) and the single-attempt
+:meth:`JobWorker.run_attempt` the scheduler composes with its own run-row lifecycle.
 
 Usage::
 
     python -m app.worker --list
     python -m app.worker --job reporting.refresh_views --tenant <uuid> --payload '{"concurrent": false}'
+    python -m app.workers.scheduler --once
 """
 
 from __future__ import annotations
@@ -36,13 +40,20 @@ from app.core.jobs import (
 from app.core.jobs.types import JobHandler
 from app.db.session import session_scope
 
-__all__ = ["JobExecutionError", "JobWorker", "UnknownJobError", "main"]
+__all__ = [
+    "JobExecutionError",
+    "JobSingletonBusy",
+    "JobWorker",
+    "UnknownJobError",
+    "main",
+]
 
 log = logging.getLogger("app.worker")
 
 SessionFactory = Callable[[], Any]
 DEFAULT_TIMEOUT_SECONDS = 300.0
 DEFAULT_MAX_ATTEMPTS = 3
+SYSTEM_TENANT_ID = "00000000-0000-0000-0000-000000000000"
 
 
 class JobExecutionError(RuntimeError):
@@ -55,6 +66,20 @@ class JobExecutionError(RuntimeError):
         self.job_name = job_name
         self.attempts = attempts
         self.cause = cause
+
+
+class JobSingletonBusy(RuntimeError):
+    """Raised by :meth:`JobWorker.run_attempt` when another run holds the singleton job lock.
+
+    ``run_job`` maps this to its historical ``status="skipped"`` / ``reason="singleton_lock_held"``
+    envelope; the scheduler instead requeues the ``platform.job_run`` for a later tick.
+    """
+
+    code = "JOB_SINGLETON_BUSY"
+
+    def __init__(self, job_name: str) -> None:
+        super().__init__(f"job {job_name!r} is already running (singleton lock held)")
+        self.job_name = job_name
 
 
 class _LockNotAcquired(RuntimeError):
@@ -75,7 +100,7 @@ def _is_domain_disabled(exc: Exception) -> bool:
 
 
 class JobWorker:
-    """Resolve and execute seeded jobs with tenant scoping, singleton locks, timeouts and retries."""
+    """Resolve and execute seeded jobs with tenant scoping, singleton locks and timeouts."""
 
     def __init__(
         self,
@@ -98,20 +123,26 @@ class JobWorker:
         """Resolve a seeded job spec; raises ``UnknownJobError`` for unknown names."""
         return get_spec(job_name)
 
-    async def run_job(
+    async def run_attempt(
         self,
         job_name: str,
         *,
         tenant_id: str,
         payload: Mapping[str, Any] | None = None,
         actor_id: str | None = None,
-        run_key: str | None = None,
+        run_key: str = "",
+        attempt: int = 1,
+        timeout: float | None = None,
+        singleton: bool | None = None,
         use_definition: bool = True,
     ) -> dict[str, Any]:
-        """Execute one job and return the standard envelope.
+        """Execute exactly one attempt of a job and return the standard envelope.
 
-        Unknown names raise :class:`UnknownJobError`; documented no-ops return ``status="noop"`` without
-        opening a transaction; deploy-dark domain-disabled handlers return ``status="skipped"``.
+        No retry loop runs here: failures (other than domain-disabled skips) propagate to the
+        caller, and a held singleton lock raises :class:`JobSingletonBusy`. Documented no-ops
+        return a ``status="noop"`` envelope without opening a transaction. When ``timeout`` or
+        ``singleton`` is omitted they are loaded from the tenant's ``platform.job_definition`` row
+        (SYSTEM definition fallback) or the worker defaults.
         """
         spec = get_spec(job_name)
         started = time.perf_counter()
@@ -126,7 +157,77 @@ class JobWorker:
                 attempts=0,
                 result={"reason": spec.noop_reason, "feature_set": spec.feature_set},
             )
-        definition = await self._load_definition(job_name) if use_definition else None
+        if timeout is None or singleton is None:
+            definition = await self._load_definition(job_name, tenant_id=tenant_id) if use_definition else None
+            if timeout is None:
+                timeout = (
+                    float(definition.get("timeout_seconds") or self.default_timeout_seconds)
+                    if definition
+                    else self.default_timeout_seconds
+                )
+            if singleton is None:
+                singleton = bool(definition.get("singleton", True)) if definition else True
+        assert spec.handler is not None
+        try:
+            result = await self._execute_attempt(
+                spec,
+                spec.handler,
+                tenant_id=tenant_id,
+                payload=payload,
+                actor_id=actor_id,
+                run_key=run_key,
+                attempt=attempt,
+                timeout=float(timeout),
+                singleton=bool(singleton),
+            )
+        except _LockNotAcquired as exc:
+            raise JobSingletonBusy(spec.name) from exc
+        except Exception as exc:  # noqa: BLE001 - classify domain-disabled skips; propagate the rest
+            if _is_domain_disabled(exc):
+                return self._envelope(
+                    spec,
+                    started,
+                    tenant_id=tenant_id,
+                    status="skipped",
+                    attempts=attempt,
+                    result={"reason": "domain_disabled", "error": str(exc)},
+                )
+            raise
+        mapped = _jsonable(result)
+        inner_status = mapped.get("status") if isinstance(mapped, dict) else None
+        status = "skipped" if inner_status == "skipped" else "succeeded"
+        return self._envelope(spec, started, tenant_id=tenant_id, status=status, attempts=attempt, result=mapped)
+
+    async def run_job(
+        self,
+        job_name: str,
+        *,
+        tenant_id: str,
+        payload: Mapping[str, Any] | None = None,
+        actor_id: str | None = None,
+        run_key: str | None = None,
+        use_definition: bool = True,
+    ) -> dict[str, Any]:
+        """Execute one job (with the worker's own retry loop) and return the standard envelope.
+
+        Unknown names raise :class:`UnknownJobError`; documented no-ops return ``status="noop"`` without
+        opening a transaction; deploy-dark domain-disabled handlers return ``status="skipped"``; a held
+        singleton lock returns ``status="skipped"`` with ``result.reason="singleton_lock_held"``.
+        """
+        spec = get_spec(job_name)
+        started = time.perf_counter()
+        payload = dict(payload or {})
+        run_key = run_key or f"{job_name}:{tenant_id}:{int(time.time() * 1000)}"
+        if spec.kind is JobKind.NOOP:
+            return self._envelope(
+                spec,
+                started,
+                tenant_id=tenant_id,
+                status="noop",
+                attempts=0,
+                result={"reason": spec.noop_reason, "feature_set": spec.feature_set},
+            )
+        definition = await self._load_definition(job_name, tenant_id=tenant_id) if use_definition else None
         timeout = (
             float(definition.get("timeout_seconds") or self.default_timeout_seconds)
             if definition
@@ -142,9 +243,8 @@ class JobWorker:
         last_error: Exception | None = None
         for attempt in range(1, max(1, max_attempts) + 1):
             try:
-                result = await self._execute_attempt(
-                    spec,
-                    spec.handler,
+                return await self.run_attempt(
+                    job_name,
                     tenant_id=tenant_id,
                     payload=payload,
                     actor_id=actor_id,
@@ -152,8 +252,9 @@ class JobWorker:
                     attempt=attempt,
                     timeout=timeout,
                     singleton=singleton,
+                    use_definition=False,
                 )
-            except _LockNotAcquired:
+            except JobSingletonBusy:
                 return self._envelope(
                     spec,
                     started,
@@ -177,10 +278,6 @@ class JobWorker:
                 if attempt < max_attempts:
                     await asyncio.sleep(min(0.05 * attempt, 0.5))
                 continue
-            mapped = _jsonable(result)
-            inner_status = mapped.get("status") if isinstance(mapped, dict) else None
-            status = "skipped" if inner_status == "skipped" else "succeeded"
-            return self._envelope(spec, started, tenant_id=tenant_id, status=status, attempts=attempt, result=mapped)
         assert last_error is not None
         raise JobExecutionError(job_name, max_attempts, last_error) from last_error
 
@@ -190,21 +287,47 @@ class JobWorker:
             return self._session_factory()
         return session_scope()
 
-    async def _load_definition(self, job_name: str) -> dict[str, Any] | None:
+    async def _load_definition(self, job_name: str, tenant_id: str | None = None) -> dict[str, Any] | None:
+        """Load timeout/attempt/singleton settings for a job.
+
+        When ``tenant_id`` is given the tenant's own cloned definition wins and the SYSTEM definition
+        is the fallback; the tenant context is set for RLS. Without ``tenant_id`` the historical
+        lookup (lowest tenant id, i.e. SYSTEM) is kept for direct callers/tests.
+        """
         async with self._factory() as session:
-            row = (
-                (
-                    await session.execute(
-                        text(
-                            "SELECT name, queue, cron_expr, timeout_seconds, max_attempts, singleton, is_enabled "
-                            "FROM platform.job_definition WHERE name = :name ORDER BY tenant_id LIMIT 1"
-                        ),
-                        {"name": job_name},
-                    )
+            if tenant_id is not None:
+                await session.execute(
+                    text("SELECT set_config('app.tenant_id', :tenant, true)"), {"tenant": str(tenant_id)}
                 )
-                .mappings()
-                .first()
-            )
+                row = (
+                    (
+                        await session.execute(
+                            text(
+                                "SELECT name, queue, cron_expr, timeout_seconds, max_attempts, singleton, is_enabled "
+                                "FROM platform.job_definition WHERE name = :name "
+                                "AND tenant_id IN (CAST(:tid AS uuid), CAST(:system AS uuid)) "
+                                "ORDER BY (tenant_id = CAST(:tid AS uuid)) DESC LIMIT 1"
+                            ),
+                            {"name": job_name, "tid": str(tenant_id), "system": SYSTEM_TENANT_ID},
+                        )
+                    )
+                    .mappings()
+                    .first()
+                )
+            else:
+                row = (
+                    (
+                        await session.execute(
+                            text(
+                                "SELECT name, queue, cron_expr, timeout_seconds, max_attempts, singleton, is_enabled "
+                                "FROM platform.job_definition WHERE name = :name ORDER BY tenant_id LIMIT 1"
+                            ),
+                            {"name": job_name},
+                        )
+                    )
+                    .mappings()
+                    .first()
+                )
             return dict(row) if row else None
 
     async def _execute_attempt(
@@ -231,29 +354,35 @@ class JobWorker:
                         text("SELECT set_config('app.actor_id', :actor, true)"), {"actor": str(actor_id)}
                     )
                 if singleton:
+                    # Transaction-scoped advisory lock: serializes singleton jobs across manual
+                    # workers, RQ and scheduler instances, and is always released on
+                    # commit/rollback/cancel (no leaked session locks on pooled connections).
                     acquired = await session.scalar(
-                        text("SELECT pg_try_advisory_lock(hashtext(:key))"), {"key": lock_key}
+                        text("SELECT pg_try_advisory_xact_lock(hashtext(:key))"), {"key": lock_key}
                     )
                     if not acquired:
                         raise _LockNotAcquired(lock_key)
+                ctx = JobContext(
+                    session=session,
+                    job_name=spec.name,
+                    tenant_id=str(tenant_id),
+                    payload=payload,
+                    run_key=run_key,
+                    actor_id=actor_id,
+                    attempt=attempt,
+                )
+                result = await asyncio.wait_for(handler(ctx), timeout=timeout)
+                # Own the transaction boundary: commit only a fully successful attempt, roll back
+                # on any error/timeout/cancellation. This keeps injected session factories
+                # (scheduler/lease tests, owner-DSN maintenance worker) durable without relying on
+                # a wrapping session_scope(); with session_scope() the extra commit is a no-op.
+                await session.commit()
+                return result
+            except BaseException:
                 try:
-                    ctx = JobContext(
-                        session=session,
-                        job_name=spec.name,
-                        tenant_id=str(tenant_id),
-                        payload=payload,
-                        run_key=run_key,
-                        actor_id=actor_id,
-                        attempt=attempt,
-                    )
-                    return await asyncio.wait_for(handler(ctx), timeout=timeout)
-                finally:
-                    if singleton:
-                        try:
-                            await session.execute(text("SELECT pg_advisory_unlock(hashtext(:key))"), {"key": lock_key})
-                        except Exception:  # noqa: BLE001 - connection teardown releases the lock anyway
-                            log.warning("job.lock_release_failed", extra={"job": spec.name})
-            except _LockNotAcquired:
+                    await session.rollback()
+                except Exception:  # noqa: BLE001 - teardown best effort
+                    pass
                 raise
 
     def _envelope(

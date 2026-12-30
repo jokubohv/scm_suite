@@ -100,6 +100,30 @@ services:
       timeout: 5s
       retries: 8
 
+  # External job dispatcher + cron scheduler for platform.job_run (T90). The control plane needs
+  # the owner/migration role so it can enumerate tenants under RLS and run partition maintenance;
+  # handlers still execute on DATABASE_URL (inventory_app/platform_app, RLS) with app.tenant_id set
+  # per run, except the three partition-maintenance jobs which their handler contract requires to
+  # run as the table owner. See deployment/VPS-DEPLOYMENT.md and
+  # verification/evidence/E2E/prod/SWARM-20261230/scheduler/DESIGN.md.
+  scheduler:
+    <<: *app-service
+    command: ["python", "-m", "app.workers.scheduler"]
+    environment:
+      SCHEDULER_DATABASE_URL: ${MIGRATIONS_DATABASE_URL:?set MIGRATIONS_DATABASE_URL in .env.production}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    stop_grace_period: 30s
+    healthcheck:
+      # Real liveness: the heartbeat file is refreshed after each healthy scheduler tick (the loop
+      # tolerates transient errors but stops refreshing the heartbeat while DB/tick failures persist).
+      test: ["CMD", "python", "-c", "import os,sys,time; p='/tmp/scm-scheduler.heartbeat'; sys.exit(0 if os.path.exists(p) and time.time()-os.path.getmtime(p) < 45 else 1)"]
+      interval: 20s
+      timeout: 5s
+      retries: 8
+      start_period: 45s
+
   caddy:
     image: caddy:2.8-alpine
     restart: unless-stopped
