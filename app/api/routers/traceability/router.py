@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 
 from app.api.deps import DbDep, PrincipalDep, require_scope
-from app.api.routing import SCMAPIRoute
+from app.api.routing import uuid_validated_route_class
 from app.api.schemas.common import PROBLEM_RESPONSES
 from app.api.schemas.traceability import (
     InventoryStatusCreate,
@@ -32,7 +32,14 @@ from app.core.models import platform as platform_models
 from app.modules.traceability.errors import TraceabilityError
 from app.modules.traceability.service import TraceabilityService
 
-router = APIRouter(prefix="/api/v1", responses=PROBLEM_RESPONSES, tags=["traceability"], route_class=SCMAPIRoute)
+#: BUG-048: UUID path params validated at the API boundary. Traceability's UUID query filters are
+#: already declared as ``UUID`` (FastAPI 422 VALIDATION_ERROR), so no query-name set is needed.
+router = APIRouter(
+    prefix="/api/v1",
+    responses=PROBLEM_RESPONSES,
+    tags=["traceability"],
+    route_class=uuid_validated_route_class(),
+)
 
 LOCATION_READ = "inventory.location.read"
 LOCATION_MANAGE = "inventory.location.manage"

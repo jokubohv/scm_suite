@@ -9,13 +9,20 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, Header
 
 from app.api.deps import DbDep, PrincipalDep, require_scope
-from app.api.routing import SCMAPIRoute
+from app.api.routing import uuid_validated_route_class
 from app.api.schemas import consigned as consigned_dto
 from app.api.schemas.common import PROBLEM_RESPONSES
 from app.modules.consigned.errors import PreconditionInvalid
 from app.modules.consigned.service import ConsignedService
 
-router = APIRouter(prefix="/api/v1", responses=PROBLEM_RESPONSES, tags=["consigned"], route_class=SCMAPIRoute)
+#: BUG-048: UUID-valued query filters validated at the API boundary.
+UUID_QUERY_PARAMS = frozenset({"agreement_id", "item_id", "location_id", "vendor_bill_id", "vendor_id"})
+router = APIRouter(
+    prefix="/api/v1",
+    responses=PROBLEM_RESPONSES,
+    tags=["consigned"],
+    route_class=uuid_validated_route_class(UUID_QUERY_PARAMS),
+)
 
 READ = "consigned.read"
 AGREEMENT_WRITE = "consigned.agreement.write"

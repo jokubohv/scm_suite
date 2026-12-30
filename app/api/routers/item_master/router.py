@@ -14,7 +14,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import DbDep, PrincipalDep, require_scope
-from app.api.routing import SCMAPIRoute
+from app.api.routing import uuid_validated_route_class
 from app.api.schemas.common import PROBLEM_RESPONSES, ActionResult
 from app.api.schemas.items import (
     AliasResolveOut,
@@ -95,7 +95,14 @@ from app.core.security.idempotency import IdempotencyOutcome
 from app.modules.item_master.errors import IdempotencyKeyRequired, item_error
 from app.modules.item_master.service import ItemMasterService
 
-router = APIRouter(prefix="/api/v1", responses=PROBLEM_RESPONSES, tags=["item-master"], route_class=SCMAPIRoute)
+#: BUG-048: UUID-valued query filters validated at the API boundary (items cursor is a UUID).
+UUID_QUERY_PARAMS = frozenset({"category_id", "cursor", "location_id", "parent_id", "uom_type_id"})
+router = APIRouter(
+    prefix="/api/v1",
+    responses=PROBLEM_RESPONSES,
+    tags=["item-master"],
+    route_class=uuid_validated_route_class(UUID_QUERY_PARAMS),
+)
 
 READ = "items.read"
 CREATE = "items.create"

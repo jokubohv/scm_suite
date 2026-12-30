@@ -18,7 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import DbDep, PrincipalDep, require_scope
-from app.api.routing import SCMAPIRoute
+from app.api.routing import uuid_validated_route_class
 from app.api.schemas.common import PROBLEM_RESPONSES
 from app.api.schemas.replenishment import (
     AllocationExceptionPage,
@@ -78,7 +78,15 @@ from app.core.idempotency_store import IdempotencyStore, build_fingerprint
 from app.modules.replenishment.engine import PlanningError
 from app.modules.replenishment.service import PlanningService
 
-router = APIRouter(prefix="/api/v1", responses=PROBLEM_RESPONSES, tags=["replenishment"], route_class=SCMAPIRoute)
+#: BUG-048: UUID-valued query filters validated at the API boundary. Path params also cover the
+#: allocation-strategies rules route whose safe ``_uuid`` error previously escaped without ``_raise``.
+UUID_QUERY_PARAMS = frozenset({"item_id", "location_id", "network_id", "plan_id"})
+router = APIRouter(
+    prefix="/api/v1",
+    responses=PROBLEM_RESPONSES,
+    tags=["replenishment"],
+    route_class=uuid_validated_route_class(UUID_QUERY_PARAMS),
+)
 
 READ = "replenishment.read"
 WRITE = "replenishment.write"

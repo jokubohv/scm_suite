@@ -1244,7 +1244,10 @@ class LedgerService:
             clauses.append("t.transaction_date <= :date_to")
             params["date_to"] = _as_date(date_to)
         if cursor:
-            params["cursor"] = int(cursor)
+            try:
+                params["cursor"] = int(cursor)
+            except (TypeError, ValueError) as exc:
+                raise ValidationFailed("cursor must be an integer", details={"field": "cursor"}) from exc
             clauses.append("t.ledger_sequence > :cursor")
         rows = await self._all(
             "SELECT t.* FROM inventory_ledger.inventory_transaction t WHERE " + " AND ".join(clauses) +
