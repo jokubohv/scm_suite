@@ -21,6 +21,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 import asyncpg
 
+from app.tests.utils.migration_lock import serialized_migrations
 from app.tests.utils.phase2_fixtures import seed_core
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -95,14 +96,15 @@ def run_alembic(dsn: str, *args: str) -> subprocess.CompletedProcess[str]:
     env = dict(os.environ)
     env["ALEMBIC_DATABASE_URL"] = dsn
     env.pop("DATABASE_URL", None)
-    return subprocess.run(
-        [sys.executable, "-m", "alembic", "-c", "alembic.ini", *args],
-        cwd=ROOT,
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=300,
-    )
+    with serialized_migrations():
+        return subprocess.run(
+            [sys.executable, "-m", "alembic", "-c", "alembic.ini", *args],
+            cwd=ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
 
 
 def run_tool(dsn: str, *args: str, timeout: int = 180) -> subprocess.CompletedProcess[str]:
