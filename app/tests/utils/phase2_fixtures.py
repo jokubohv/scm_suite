@@ -15,6 +15,8 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
+from app.tests.utils.migration_lock import serialized_migrations
+
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_URL = "postgresql+asyncpg://inventory:inventory-dev-password@localhost:5432/inventory"
 SYSTEM_TENANT_ID = uuid.UUID("00000000-0000-0000-0000-000000000000")
@@ -34,14 +36,15 @@ def run_alembic(url: str, *args: str) -> subprocess.CompletedProcess[str]:
     env = dict(os.environ)
     env["ALEMBIC_DATABASE_URL"] = url
     env.pop("DATABASE_URL", None)
-    return subprocess.run(
-        [sys.executable, "-m", "alembic", "-c", "alembic.ini", *args],
-        cwd=REPO_ROOT,
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=300,
-    )
+    with serialized_migrations():
+        return subprocess.run(
+            [sys.executable, "-m", "alembic", "-c", "alembic.ini", *args],
+            cwd=REPO_ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
 
 
 async def create_temp_db(prefix: str = "inv_p2_s3") -> tuple[str, str]:

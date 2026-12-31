@@ -28,6 +28,7 @@ from app.modules.costing import tables as costing_tables
 from app.modules.inventory_ledger import tables as ledger_tables
 from app.modules.manufacturing import tables as manufacturing_tables
 from app.modules.procurement import tables as procurement_tables
+from app.tests.utils.migration_lock import serialized_migrations
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_URL = "postgresql+asyncpg://inventory:inventory-dev-password@localhost:5432/inventory"
@@ -397,14 +398,15 @@ def _run_alembic(url: str, *args: str) -> subprocess.CompletedProcess[str]:
     env = dict(os.environ)
     env["ALEMBIC_DATABASE_URL"] = url
     env.pop("DATABASE_URL", None)
-    return subprocess.run(
-        [sys.executable, "-m", "alembic", "-c", "alembic.ini", *args],
-        cwd=REPO_ROOT,
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=300,
-    )
+    with serialized_migrations():
+        return subprocess.run(
+            [sys.executable, "-m", "alembic", "-c", "alembic.ini", *args],
+            cwd=REPO_ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
 
 
 async def _create_temp_db() -> tuple[str, str]:

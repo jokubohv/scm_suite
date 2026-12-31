@@ -37,7 +37,10 @@ class _RetryingTenantConfigClient:
 
     async def patch(self, *args: Any, **kwargs: Any) -> httpx.Response:
         response = await self._client.patch(*args, **kwargs)
-        for attempt in range(60):
+        # SHARE/NOWAIT conflicts are transient but can outlast a short retry window when a
+        # long-running costing/ledger test in another xdist worker holds a valuation-table lock.
+        # Wait up to ~2 minutes (interleaved 25-500 ms) before surfacing the documented busy code.
+        for attempt in range(240):
             if response.status_code != 409:
                 break
             try:
@@ -46,7 +49,7 @@ class _RetryingTenantConfigClient:
                 busy = False
             if not busy:
                 break
-            await asyncio.sleep(min(0.02 * (attempt + 1), 0.25))
+            await asyncio.sleep(min(0.025 * (attempt + 1), 0.5))
             response = await self._client.patch(*args, **kwargs)
         return response
 

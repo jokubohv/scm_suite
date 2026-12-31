@@ -23,6 +23,7 @@ from urllib.parse import urlparse, urlunparse
 
 import asyncpg
 
+from app.tests.utils.migration_lock import serialized_migrations
 from app.tests.utils.phase2_fixtures import create_temp_db, drop_temp_db, raw_url, run_alembic
 
 ROLE_LOCK_KEY = "outbox_fo1_role_fixture"
@@ -44,25 +45,26 @@ async def prod_like_database(prefix: str, *, target: str = "head") -> AsyncItera
     app_role = f"outbox_app_{uuid.uuid4().hex[:10]}"
     password = f"pw{uuid.uuid4().hex[:16]}"
     role_conn = await asyncpg.connect(admin_dsn())
-    try:
-        await role_conn.execute("SELECT pg_advisory_lock(hashtext($1))", ROLE_LOCK_KEY)
-        for role in ("platform_app", "platform_auth", "finance_adapter"):
-            await role_conn.execute(
-                f"DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{role}') "
-                f"THEN CREATE ROLE {role} NOLOGIN; END IF; END $$;"
-            )
-        # Production bootstrap marks the auth service role BYPASSRLS (0030 does the same).
-        await role_conn.execute("ALTER ROLE platform_auth BYPASSRLS")
-        await role_conn.execute(f'DROP ROLE IF EXISTS "{app_role}"')
-        await role_conn.execute(
-            f'CREATE ROLE "{app_role}" LOGIN PASSWORD \'{password}\' '
-            "IN ROLE platform_app, platform_auth, finance_adapter"
-        )
-    finally:
+    with serialized_migrations():
         try:
-            await role_conn.execute("SELECT pg_advisory_unlock(hashtext($1))", ROLE_LOCK_KEY)
+            await role_conn.execute("SELECT pg_advisory_lock(hashtext($1))", ROLE_LOCK_KEY)
+            for role in ("platform_app", "platform_auth", "finance_adapter"):
+                await role_conn.execute(
+                    f"DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{role}') "
+                    f"THEN CREATE ROLE {role} NOLOGIN; END IF; END $$;"
+                )
+            # Production bootstrap marks the auth service role BYPASSRLS (0030 does the same).
+            await role_conn.execute("ALTER ROLE platform_auth BYPASSRLS")
+            await role_conn.execute(f'DROP ROLE IF EXISTS "{app_role}"')
+            await role_conn.execute(
+                f'CREATE ROLE "{app_role}" LOGIN PASSWORD \'{password}\' '
+                "IN ROLE platform_app, platform_auth, finance_adapter"
+            )
         finally:
-            await role_conn.close()
+            try:
+                await role_conn.execute("SELECT pg_advisory_unlock(hashtext($1))", ROLE_LOCK_KEY)
+            finally:
+                await role_conn.close()
 
     db_name: str | None = None
     try:

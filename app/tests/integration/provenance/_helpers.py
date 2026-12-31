@@ -16,6 +16,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
+from app.tests.utils.migration_lock import serialized_migrations
+
 ROOT = Path(__file__).resolve().parents[4]
 TOOL = ROOT / "tools" / "provenance_checks.py"
 DSN_ENV_NAMES = ("PROVENANCE_TEST_DSN", "TEST_DATABASE_URL", "DATABASE_URL")
@@ -85,14 +87,15 @@ def run_alembic(dsn: str, *args: str) -> subprocess.CompletedProcess[str]:
     env = dict(os.environ)
     env["ALEMBIC_DATABASE_URL"] = dsn
     env.pop("DATABASE_URL", None)
-    return subprocess.run(
-        [sys.executable, "-m", "alembic", "-c", "alembic.ini", *args],
-        cwd=ROOT,
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=300,
-    )
+    with serialized_migrations():
+        return subprocess.run(
+            [sys.executable, "-m", "alembic", "-c", "alembic.ini", *args],
+            cwd=ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
 
 
 def run_provenance_tool(dsn: str, *args: str, timeout: int = 180) -> subprocess.CompletedProcess[str]:
