@@ -482,6 +482,12 @@ class ValueMovement:
     #: (which includes any T-24 revaluation). ``variance_override`` is that signed PPV delta
     #: (negative of the original variance); it produces a VARIANCE/PURCHASE_PRICE cost entry.
     variance_override: Decimal | None = None
+    #: F2 (T-10/T-11): when ``False`` the movement is fully valued (cost entries, layers,
+    #: item_cost) but emits **no** finance GL instructions. Used for the paired IN_TRANSIT leg of
+    #: a transfer-order fulfilment/receipt, whose offsetting XFROUT/XFRIN pair would otherwise
+    #: cancel the ON_HAND leg and net the posting to zero; the ON_HAND leg records the single
+    #: reclassification (T-10 Dr IN_TRANSIT/Cr ASSET; T-11 Dr ASSET/Cr IN_TRANSIT, FS-04 §5.18).
+    emit_gl: bool = True
 
     def __post_init__(self) -> None:
         movement_type = str(self.movement_type).upper()
@@ -524,6 +530,7 @@ class ValueMovement:
             if self.qty_delta >= ZERO:
                 raise CostingValidationError("variance_override is only valid for outbound movements (qty_delta < 0)")
             object.__setattr__(self, "variance_override", override)
+        object.__setattr__(self, "emit_gl", bool(self.emit_gl))
         if movement_type in VALUE_ONLY_MOVEMENTS:
             if self.qty_delta != ZERO:
                 raise CostingValidationError(f"{movement_type} movements must be value-only (qty_delta=0)")
@@ -744,15 +751,30 @@ def revalue_layers(
 def default_offset_account(posting_rule_id: str) -> str:
     mapping = {
         "RCPT": "ACCRUED_PURCHASES",
+        "RCPT_REV": "ACCRUED_PURCHASES",
+        "VRET": "ACCRUED_PURCHASES",
         "COGS": "COGS",
         "ADJ": "INVENTORY_ADJUSTMENT",
+        "RET": "COGS",
         "REVALUE": "INVENTORY_REVALUATION",
+        "STDREVAL": "INVENTORY_REVALUATION",
         "LANDED": "ACCRUED_LANDED_COST",
         "LANDEDEST": "ACCRUED_LANDED_COST",
         "BILLVAR": "PURCHASE_PRICE_VARIANCE",
         "COGSADJ": "COGS_ADJUSTMENT",
         "XFROUT": "IN_TRANSIT",
         "XFRIN": "IN_TRANSIT",
+        "XFRMEMO": "ASSET",
+        "WIPISS": "WIP_ASSET",
+        "WIPCMP": "WIP_ASSET",
+        "WIPCLS": "PRODUCTION_VARIANCE",
+        "BLD": "ASSET",
+        "UNBLD": "ASSET",
+        "CNTVAR": "COUNT_VARIANCE",
+        "CONSRCPT": "CONSIGNED_OFFSET",
+        "CONSOWN": "ACCOUNTS_PAYABLE",
+        "CONSADJ": "CONSIGNED_ADJUSTMENT",
+        "DROPSHIP": "ACCRUED_PURCHASES",
     }
     return mapping.get(posting_rule_id, "INVENTORY_OFFSET")
 
@@ -812,14 +834,19 @@ class CostingEngine:
         method = ctx.costing_method
         movement_type = movement.movement_type
         if movement_type in VALUE_ONLY_MOVEMENTS:
-            return self._value_only(movement, ctx, current, layers, engine_settings)
-        if method in {"AVERAGE", "GROUP_AVERAGE"}:
-            return self._value_average(movement, ctx, current, layers, engine_settings)
-        if method == "STANDARD":
-            return self._value_standard(movement, ctx, current, layers, engine_settings)
-        if method in LAYER_METHODS:
-            return self._value_layered(movement, ctx, current, layers, engine_settings)
-        raise CostingValidationError(f"unsupported costing method {method!r}")
+            result = self._value_only(movement, ctx, current, layers, engine_settings)
+        elif method in {"AVERAGE", "GROUP_AVERAGE"}:
+            result = self._value_average(movement, ctx, current, layers, engine_settings)
+        elif method == "STANDARD":
+            result = self._value_standard(movement, ctx, current, layers, engine_settings)
+        elif method in LAYER_METHODS:
+            result = self._value_layered(movement, ctx, current, layers, engine_settings)
+        else:
+            raise CostingValidationError(f"unsupported costing method {method!r}")
+        if not movement.emit_gl:
+            # F2 (T-10/T-11): value the leg but emit no finance instructions (see ValueMovement).
+            result = replace(result, gl_intents=())
+        return result
 
     # typed helpers (FS-04 hook names)
     def value_inbound(self, movement: ValueMovement, ctx: CostObject, state: ItemCostState | None, layers: Sequence[LayerState], settings: CostingSettings | None = None) -> ValueResult:
@@ -981,7 +1008,16 @@ class CostingEngine:
                 avg_cost=avg,
                 last_purchase_price=unit if unit > ZERO else current.last_purchase_price,
             )
-            gl = self._gl("RCPT" if movement_type in {"IN", "ADJUST"} else "XFRIN", movement, unit, value, qty)
+            # F2/F7: the ledger adapter resolves the canonical posting rule / account refs for the
+            # posting type on the ValueMovement; engine defaults are kept for direct engine callers.
+            gl = self._gl(
+                movement.posting_rule_id
+                or ("RCPT" if movement_type in {"IN", "ADJUST"} else "XFRIN"),
+                movement,
+                unit,
+                value,
+                qty,
+            )
         elif movement_type in {"OUT", "ADJUST", "TRANSFER"}:
             require = q12(abs(qty))
             if movement.exact_outbound_value is not None:
@@ -1004,7 +1040,16 @@ class CostingEngine:
                 avg_cost=avg,
                 status="UNDERWATER" if new_qty < ZERO else "CURRENT",
             )
-            gl = self._gl("COGS" if movement_type == "OUT" else "XFROUT", movement, unit, abs(value), require)
+            gl = self._gl(
+                movement.posting_rule_id or ("COGS" if movement_type == "OUT" else "XFROUT"),
+                movement,
+                unit,
+                # With an explicit canonical rule override the signed value drives the Dr/Cr
+                # direction (outbound => Dr offset / Cr asset); the legacy default path is kept
+                # byte-identical to the previous release.
+                value if movement.posting_rule_id else abs(value),
+                require,
+            )
         else:  # pragma: no cover - VALUE_ONLY handled earlier
             raise CostingValidationError(f"unsupported movement {movement_type}")
         provisional = new_state.status == "PENDING_RECALC" or current.status == "PENDING_RECALC"
@@ -1069,11 +1114,42 @@ class CostingEngine:
                 )
             new_qty, new_value, _ = self._inventory_state_changes(current, qty, value)
             new_state = current.with_qty_value(new_qty, new_value, avg_cost=standard)
+            primary_rule = movement.posting_rule_id or "RCPT"
+            offset_ref = movement.offset_account_ref or "ACCRUED_PURCHASES"
+            # BILLVAR stays the PPV line's rule for receipt/accrual postings even when the primary
+            # rule is overridden (cost_variance lookup reads the BILLVAR intent); other overrides
+            # (e.g. WIPS) keep their own rule for the variance component.
+            variance_rule = "BILLVAR" if primary_rule in {"RCPT", "RCPT_REV"} else primary_rule
+            # F2 (balanced PPV, FS-04 §5.18 / FS-05 §5.14 / RULE-PLAT-10): Dr inventory @ standard,
+            # Dr/Cr PPV for (actual - standard) x qty, and Cr accrual @ ACTUAL cost (value +
+            # variance) so Σ debit == Σ credit. Previously the accrual was credited only at
+            # standard, leaving the instruction set unbalanced by the variance.
+            accrual = q12(value + variance)
             if value != ZERO:
-                gl.append(self._intent("RCPT", movement.asset_account_ref, debit=value))
-                gl.append(self._intent("RCPT", movement.offset_account_ref or "ACCRUED_PURCHASES", credit=value))
+                gl.append(self._intent(primary_rule, movement.asset_account_ref, debit=value))
+                if accrual > ZERO:
+                    gl.append(self._intent(primary_rule, offset_ref, credit=accrual))
+                elif accrual < ZERO:
+                    gl.append(self._intent(primary_rule, offset_ref, debit=abs(accrual)))
             if variance != ZERO:
-                gl.append(self._intent("BILLVAR", movement.variance_account_ref, debit=variance if variance > 0 else 0, credit=abs(variance) if variance < 0 else 0))
+                gl.append(
+                    self._intent(
+                        variance_rule,
+                        movement.variance_account_ref,
+                        debit=variance if variance > 0 else 0,
+                        credit=abs(variance) if variance < 0 else 0,
+                    )
+                )
+                if value == ZERO:
+                    # Defensive: with no primary pair the PPV line balances against the offset.
+                    gl.append(
+                        self._intent(
+                            variance_rule,
+                            offset_ref,
+                            debit=abs(variance) if variance < 0 else 0,
+                            credit=variance if variance > 0 else 0,
+                        )
+                    )
         else:
             require = q12(abs(qty))
             # F1/BUG-007: STANDARD cost objects carry value at the current standard (T-24
@@ -1101,16 +1177,29 @@ class CostingEngine:
                     )
             new_qty, new_value, _ = self._inventory_state_changes(current, -require, value)
             new_state = current.with_qty_value(new_qty, new_value, avg_cost=standard)
+            primary_rule = movement.posting_rule_id or "COGS"
+            offset_ref = movement.offset_account_ref or "COGS"
+            variance_rule = "BILLVAR" if primary_rule in {"COGS", "RCPT", "RCPT_REV"} else primary_rule
+            abs_value = abs(value)
             if value != ZERO:
-                gl.append(self._intent("COGS", "COGS", debit=abs(value)))
-                gl.append(self._intent("COGS", movement.asset_account_ref, credit=abs(value)))
+                gl.append(self._intent(primary_rule, offset_ref, debit=abs_value))
+                gl.append(self._intent(primary_rule, movement.asset_account_ref, credit=abs_value))
             if variance != ZERO:
                 gl.append(
                     self._intent(
-                        "BILLVAR",
+                        variance_rule,
                         movement.variance_account_ref,
                         debit=variance if variance > ZERO else 0,
                         credit=abs(variance) if variance < ZERO else 0,
+                    )
+                )
+                # Balance the PPV adjustment against the same offset account as the primary pair.
+                gl.append(
+                    self._intent(
+                        variance_rule,
+                        offset_ref,
+                        debit=abs(variance) if variance < ZERO else 0,
+                        credit=variance if variance > ZERO else 0,
                     )
                 )
             inbound_estimated = False
@@ -1241,19 +1330,31 @@ class CostingEngine:
         )
         gl: list[GLIntent] = []
         if qty_delta > ZERO:
-            gl.extend(self._gl("RCPT", movement, entry_unit, delta_value, qty_delta))
+            gl.extend(
+                self._gl(
+                    movement.posting_rule_id or "RCPT",
+                    movement,
+                    entry_unit,
+                    delta_value,
+                    qty_delta,
+                )
+            )
         elif delta_value != ZERO:
             # Same GL shape as the normal layered outbound branch.
+            rule_id = movement.posting_rule_id or ("COGS" if movement.movement_type == "OUT" else "XFROUT")
+            debit_account = movement.offset_account_ref or (
+                "COGS" if movement.movement_type == "OUT" else movement.asset_account_ref
+            )
             gl.append(
                 self._intent(
-                    "COGS" if movement.movement_type == "OUT" else "XFROUT",
-                    "COGS" if movement.movement_type == "OUT" else movement.asset_account_ref,
+                    rule_id,
+                    debit_account,
                     debit=abs(delta_value),
                 )
             )
             gl.append(
                 self._intent(
-                    "COGS" if movement.movement_type == "OUT" else "XFROUT",
+                    rule_id,
                     movement.asset_account_ref,
                     credit=abs(delta_value),
                 )
@@ -1343,8 +1444,16 @@ class CostingEngine:
                 last_purchase_price=unit if unit > ZERO else current.last_purchase_price,
             )
             if value != ZERO:
-                gl.append(self._intent("RCPT", movement.asset_account_ref, debit=value))
-                gl.append(self._intent("RCPT", movement.offset_account_ref or "ACCRUED_PURCHASES", credit=value))
+                gl.append(
+                    self._intent(movement.posting_rule_id or "RCPT", movement.asset_account_ref, debit=value)
+                )
+                gl.append(
+                    self._intent(
+                        movement.posting_rule_id or "RCPT",
+                        movement.offset_account_ref or "ACCRUED_PURCHASES",
+                        credit=value,
+                    )
+                )
             estimated = unit_estimated
         else:
             require = q12(abs(qty))
@@ -1389,8 +1498,12 @@ class CostingEngine:
                 status="UNDERWATER" if new_qty < ZERO else current.status,
             )
             if consumed_total != ZERO:
-                gl.append(self._intent("COGS" if movement_type == "OUT" else "XFROUT", "COGS" if movement_type == "OUT" else movement.asset_account_ref, debit=abs(consumed_total)))
-                gl.append(self._intent("COGS" if movement_type == "OUT" else "XFROUT", movement.asset_account_ref, credit=abs(consumed_total)))
+                rule_id = movement.posting_rule_id or ("COGS" if movement_type == "OUT" else "XFROUT")
+                debit_account = movement.offset_account_ref or (
+                    "COGS" if movement_type == "OUT" else movement.asset_account_ref
+                )
+                gl.append(self._intent(rule_id, debit_account, debit=abs(consumed_total)))
+                gl.append(self._intent(rule_id, movement.asset_account_ref, credit=abs(consumed_total)))
         events = self._events(ctx, new_state, entries, estimated)
         return ValueResult(
             unit_cost=entries[0].unit_cost if entries else ZERO,
@@ -1418,14 +1531,15 @@ class CostingEngine:
         movement_type = movement.movement_type
         if movement_type == "VARIANCE":
             if not movement.affects_inventory:
+                variance_rule = movement.posting_rule_id or "BILLVAR"
                 return ValueResult(
                     unit_cost=ZERO,
                     value_delta=delta,
                     qty_delta=ZERO,
                     cost_entries=(CostEntryDraft("VARIANCE", ZERO, ZERO, delta, cost_category_id=movement.cost_category_id),),
                     gl_intents=(
-                        self._intent("BILLVAR", movement.variance_account_ref, debit=delta if delta > 0 else 0, credit=abs(delta) if delta < 0 else 0),
-                        self._intent("BILLVAR", movement.offset_account_ref or "ACCRUED_PURCHASES", debit=abs(delta) if delta < 0 else 0, credit=delta if delta > 0 else 0),
+                        self._intent(variance_rule, movement.variance_account_ref, debit=delta if delta > 0 else 0, credit=abs(delta) if delta < 0 else 0),
+                        self._intent(variance_rule, movement.offset_account_ref or "ACCRUED_PURCHASES", debit=abs(delta) if delta < 0 else 0, credit=delta if delta > 0 else 0),
                     ),
                     new_state=current,
                     new_layers=tuple(layers),
@@ -1455,7 +1569,7 @@ class CostingEngine:
                 variance_type="WIP_REVALUATION" if movement_type == "REVALUE" else None,
             ),
         )
-        rule = {
+        rule = movement.posting_rule_id or {
             "REVALUE": "REVALUE",
             "LANDED": "LANDED",
             "COGS_ADJUST": "COGSADJ",

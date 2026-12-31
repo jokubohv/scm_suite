@@ -17,7 +17,7 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from fastapi import APIRouter, Depends, Header, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select, update
+from sqlalchemy import select, text, update
 
 from app import __version__
 from app.api.deps import DbDep, PrincipalDep, require_scope
@@ -35,6 +35,7 @@ from app.api.routing import SCMAPIRoute
 from app.api.schemas.common import PROBLEM_RESPONSES
 from app.api.schemas.platform import PlatformObject
 from app.core.models import platform as p
+from app.core.outbox import MAX_DELIVERY_ATTEMPTS
 from app.core.platform_events import emit_platform_event
 from app.core.repositories.boundary import (
     BoundaryError,
@@ -80,15 +81,63 @@ class FiscalPeriodsIn(BaseModel):
 
 
 @router.get("/internal/deps", response_model=PlatformObject)
-async def internal_deps(request: Request, _: InternalService) -> dict[str, Any]:
+async def internal_deps(request: Request, _: InternalService, db: DbDep) -> dict[str, Any]:
+    """Dependency/operational health snapshot for the L2 entry gate and operators.
+
+    Real metrics, no hardcoded head/placeholder values:
+
+    * ``migrations_head`` — applied Alembic revision from ``public.alembic_version``.
+    * ``outbox`` — global (all-tenant) unpublished depth, age of the oldest unpublished event and
+      the poison/failed count (``attempts >= OUTBOX_MAX_ATTEMPTS``), via the pinned SECURITY DEFINER
+      aggregate ``platform.deps_metrics`` (migration 0046). Exposes counts only, no tenant rows.
+    * ``jobs`` — global ``platform.job_run`` queue state: QUEUED count, RUNNING count and age of the
+      oldest pending run (``null`` when nothing is queued).
+    * ``scheduler`` — ``last_tick`` is the latest real ``job_run`` start/finish timestamp set by the
+      external scheduler dispatcher (``null`` when it has never executed a run); ``leader`` names
+      the deployment's dispatcher service (``scheduler``; the old ``worker`` value predated T90).
+
+    Auth is unchanged (``platform.internal`` service scope only); the response keeps every existing
+    key and only adds additive fields (``outbox.failed``, ``metrics_scope``).
+    """
+    migrations_head = await db.scalar(text("SELECT version_num FROM public.alembic_version"))
+    row = (
+        await db.execute(
+            text(
+                "SELECT outbox_depth, outbox_oldest_age_s, outbox_failed, "
+                "       jobs_queued, jobs_running, jobs_oldest_pending_s, scheduler_last_tick "
+                "  FROM platform.deps_metrics(CAST(:max_attempts AS integer))"
+            ),
+            {"max_attempts": MAX_DELIVERY_ATTEMPTS},
+        )
+    ).mappings().one()
+    last_tick = row["scheduler_last_tick"]
     return {
         "platform_version": __version__,
         "plan_version": "1.5.0",
-        "migrations_head": "0031_count_post_txn_idx",
-        "outbox": {"depth": None, "oldest_age_s": None},
-        "jobs": {"queued": None, "running": None, "oldest_pending_s": None},
-        "scheduler": {"leader": "worker", "last_tick": datetime.now(UTC).isoformat()},
+        "metrics_scope": "global",
+        "migrations_head": migrations_head,
+        "outbox": {
+            "depth": int(row["outbox_depth"] or 0),
+            "oldest_age_s": _seconds(row["outbox_oldest_age_s"]),
+            "failed": int(row["outbox_failed"] or 0),
+        },
+        "jobs": {
+            "queued": int(row["jobs_queued"] or 0),
+            "running": int(row["jobs_running"] or 0),
+            "oldest_pending_s": _seconds(row["jobs_oldest_pending_s"]),
+        },
+        "scheduler": {
+            "leader": "scheduler",
+            "last_tick": last_tick.isoformat() if last_tick is not None else None,
+        },
     }
+
+
+def _seconds(value: Any) -> float | None:
+    """Normalise an age in seconds from the DB aggregate (``None`` when there is nothing pending)."""
+    if value is None:
+        return None
+    return round(max(0.0, float(value)), 3)
 
 
 @router.get("/openapi.json", include_in_schema=False)

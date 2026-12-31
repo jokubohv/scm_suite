@@ -618,7 +618,8 @@
         "0041_group_average_consolidation",
         "0042_source_document_registry",
         "0043_partition_defaults",
-        "0045_defaults_approval_rounds"
+        "0045_defaults_approval_rounds",
+        "0046_outbox_relay"
       ],
       "contract_freezes": [],
       "start_after_tasks": [],
@@ -927,7 +928,8 @@
       "migration_revisions": [
         "0015_procurement_vendors",
         "0016_procurement_ordering",
-        "0017_procurement_billing"
+        "0017_procurement_billing",
+        "0047_vendor_credit_location"
       ],
       "contract_freezes": [
         "C2"

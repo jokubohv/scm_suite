@@ -381,7 +381,9 @@ def build_tool_registry(spec: dict[str, Any]) -> list[ToolSpec]:
             name="scm_api_request",
             description=(
                 "Call any SCM business REST endpoint with this API key. Path must start /api/v1/ and "
-                "auth/admin/internal/MCP paths are blocked. The key's scopes and tenant RLS apply."
+                "auth/admin/internal/MCP paths are blocked. The key's scopes and tenant RLS apply. "
+                "POST/PUT/PATCH/DELETE calls automatically carry an Idempotency-Key; pass "
+                "idempotency_key (or an outer Idempotency-Key header) to control replay."
             ),
             method="CALL",
             path="",
@@ -392,6 +394,13 @@ def build_tool_registry(spec: dict[str, Any]) -> list[ToolSpec]:
                     "path": {"type": "string", "pattern": "^/api/v1/"},
                     "query": {"type": "object", "additionalProperties": True},
                     "body": {"type": "object", "additionalProperties": True},
+                    "idempotency_key": {
+                        "type": "string",
+                        "description": (
+                            "Optional Idempotency-Key for POST/PUT/PATCH/DELETE; caller-supplied "
+                            "keys are preserved and a fresh key is generated when omitted. Ignored for GET."
+                        ),
+                    },
                 },
                 "required": ["method", "path"],
                 "additionalProperties": False,
@@ -458,7 +467,16 @@ async def _call_tool(tool: ToolSpec, arguments: dict[str, Any], request: Request
             raise ValueError("path is not available through MCP")
         proxy_query = arguments.get("query") or None
         proxy_body = arguments.get("body")
-        return await _proxy_http(request, method, path, api_key=api_key, query=proxy_query, body=proxy_body)
+        proxy_headers = _generic_write_headers(method, arguments, request)
+        return await _proxy_http(
+            request,
+            method,
+            path,
+            api_key=api_key,
+            query=proxy_query,
+            body=proxy_body,
+            headers=proxy_headers,
+        )
 
     args = dict(arguments)
     path = tool.path
@@ -493,6 +511,25 @@ async def _call_tool(tool: ToolSpec, arguments: dict[str, Any], request: Request
 
 def method_requires_idempotency(method: str) -> bool:
     return method.upper() in {"POST", "PUT", "PATCH", "DELETE"}
+
+
+def _generic_write_headers(method: str, arguments: dict[str, Any], request: Request) -> dict[str, str]:
+    """Attach the R-11 ``Idempotency-Key`` to generic write calls via ``scm_api_request``.
+
+    Mirrors curated tools (which auto-generate a key for POST/PUT/PATCH/DELETE) without changing
+    read behavior: GET carries no key. A caller-supplied key is preserved for replay — either the
+    explicit ``idempotency_key`` tool argument or an outer ``Idempotency-Key`` request header — and
+    a fresh key is generated only when absent/blank.
+    """
+    if not method_requires_idempotency(method):
+        return {}
+    supplied = arguments.get("idempotency_key")
+    if supplied is not None and not isinstance(supplied, str):
+        raise ValueError("idempotency_key must be a string")
+    if supplied is None or not supplied.strip():
+        supplied = request.headers.get("idempotency-key")
+    key = (supplied or "").strip()
+    return {"Idempotency-Key": key or secrets.token_hex(16)}
 
 
 async def _proxy_http(

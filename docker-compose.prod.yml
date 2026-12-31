@@ -94,11 +94,19 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    stop_grace_period: 20s
     healthcheck:
-      test: ["CMD", "python", "-c", "import glob,sys; needle='app.core.outbox_relay'; sys.exit(0 if any(needle in open(f,'rb').read().decode('utf-8','ignore') for f in glob.glob('/proc/[0-9]*/cmdline')) else 1)"]
+      # Real liveness: the heartbeat file is refreshed after each healthy loop tick (claim + publish
+      # + commit succeeded, even when idle) and stops refreshing while DB/Redis failures persist or
+      # the process is stuck/not running, so a stalled relay becomes unhealthy. Path honours
+      # OUTBOX_HEARTBEAT_FILE (default /tmp/scm-outbox-relay.heartbeat, same default as the relay).
+      test: ["CMD", "python", "-c", "import os,sys,time; p=os.environ.get('OUTBOX_HEARTBEAT_FILE') or '/tmp/scm-outbox-relay.heartbeat'; sys.exit(0 if os.path.exists(p) and time.time()-os.path.getmtime(p) < 45 else 1)"]
       interval: 20s
       timeout: 5s
       retries: 8
+      start_period: 45s
 
   # External job dispatcher + cron scheduler for platform.job_run (T90). The control plane needs
   # the owner/migration role so it can enumerate tenants under RLS and run partition maintenance;

@@ -406,12 +406,27 @@ async def test_failed_inspection_hold_and_release(client: Any, db_session: Any, 
     assert by_status[seeded["available_status"]] == Decimal("3")
     assert by_status[seeded["hold_status"]] == Decimal("2")
 
+    # F10/m4 compatibility mode: this seeded tenant has no ``quality.waiver_external_ref_enabled``
+    # row, which resolves compat-on, so the legacy arbitrary external approval_ref path still works
+    # (and creates no FS-00 request). Strict FS-00-bound mode is covered in
+    # ``test_waiver_approval.py``.
     waived = await client.post(
         f"/api/v1/quality/inspections/{inspection['id']}/waive",
         json={"reason": "customer concession", "approval_ref": "APPROVAL-1"},
         headers=idem(),
     )
     assert waived.status_code == 200, waived.text
+    assert waived.json()["inspection"]["approval_ref"] == "APPROVAL-1"
+    waive_requests = (
+        await db_session.execute(
+            text(
+                "SELECT count(*) FROM platform.approval_request "
+                "WHERE tenant_id = :t AND document_type = 'WAIVE_INSPECTION'"
+            ),
+            {"t": seeded["tenant_id"]},
+        )
+    ).scalar_one()
+    assert waive_requests == 0
     release_positions = [
         {
             "item_id": str(seeded["item_id"]),

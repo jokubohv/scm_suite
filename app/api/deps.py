@@ -392,6 +392,211 @@ def _body_field_allows_empty_object(body_field: Any) -> bool:
     return default is not PydanticUndefined
 
 
+@dataclass(frozen=True, slots=True)
+class _GuardCredential:
+    """Outcome of guard-level credential resolution (ordering hardening; never admits a request)."""
+
+    valid: bool
+    scopes: frozenset[str] = frozenset()
+    kind: str = ""
+    identity_id: str = ""
+    tenant_id: str = ""
+
+
+def _route_dependency_names(route: Any) -> frozenset[str]:
+    """Return the callable names in the matched route's FastAPI dependency graph.
+
+    Used only to detect special authentication dependencies (``require_api_key_auth`` /
+    ``require_account_creation_authority``) that the app-level empty-body guard must respect before
+    rejecting. Missing/exotic metadata yields an empty set (the guard keeps its legacy decision).
+    """
+    dependant = getattr(route, "dependant", None)
+    if dependant is None:
+        return frozenset()
+    names: set[str] = set()
+    stack: list[Any] = [dependant]
+    seen: set[int] = set()
+    while stack:
+        dependency = stack.pop()
+        if dependency is None or id(dependency) in seen:
+            continue
+        seen.add(id(dependency))
+        call = getattr(dependency, "call", None)
+        if call is not None:
+            names.add(getattr(call, "__name__", ""))
+        stack.extend(getattr(dependency, "dependencies", ()) or ())
+    return frozenset(names)
+
+
+def _required_capability_scopes(route: Any) -> frozenset[str]:
+    """Collect capability scopes declared by ``require_scope(...)`` dependencies on a route.
+
+    ``require_scope(scope)`` returns a closure named ``_dependency`` with ``scope`` as a free
+    variable; walking the route dependant mirrors what FastAPI enforces after this app-level
+    dependency runs. Missing/unrecognised metadata yields an empty set: the guard then keeps its
+    legacy reject decision and never turns an uninspectable scope into an allow.
+    """
+    dependant = getattr(route, "dependant", None)
+    if dependant is None:
+        return frozenset()
+    scopes: set[str] = set()
+    stack: list[Any] = [dependant]
+    seen: set[int] = set()
+    while stack:
+        dependency = stack.pop()
+        if dependency is None or id(dependency) in seen:
+            continue
+        seen.add(id(dependency))
+        call = getattr(dependency, "call", None)
+        if (
+            call is not None
+            and getattr(call, "__name__", "") == "_dependency"
+            and "require_scope" in getattr(call, "__qualname__", "")
+        ):
+            code = getattr(call, "__code__", None)
+            for name, cell in zip(
+                getattr(code, "co_freevars", ()),
+                getattr(call, "__closure__", None) or (),
+                strict=False,
+            ):
+                if name != "scope":
+                    continue
+                try:
+                    required = cell.cell_contents
+                except ValueError:
+                    continue
+                if isinstance(required, str):
+                    scopes.add(required)
+        stack.extend(getattr(dependency, "dependencies", ()) or ())
+    return frozenset(scopes)
+
+
+def _guard_super_admin_supplied(request: Request) -> str | None:
+    supplied = request.headers.get("x-super-admin-token")
+    if supplied:
+        return supplied
+    authorization = request.headers.get("authorization", "")
+    if authorization.lower().startswith("bearer "):
+        return authorization.split(" ", 1)[1].strip()
+    return None
+
+
+async def _guard_is_platform_admin(identity_id: str) -> bool:
+    """Resolve the global ``is_platform_admin`` flag for ``_platform_admin_principal`` ordering.
+
+    Mirrors the DB check that route dependency performs after authentication. Used only when the
+    guard would otherwise reject a required-body ``{}`` request on the two platform-tenant write
+    routes; a lookup failure is handled by the caller (deferred to route auth, never admitted).
+    """
+    from app.core.repositories.platform_admin import PlatformAdminRepository
+
+    async with session_scope() as lookup_db:
+        return await PlatformAdminRepository(lookup_db).is_platform_admin(identity_id)
+
+
+async def _guard_credential(request: Request) -> _GuardCredential:
+    """Resolve request credentials the way ``get_request_auth`` will, for ordering only.
+
+    The empty-body guard is an app-level dependency and therefore runs before route-level
+    authentication/authorisation dependencies. When it would reject an empty ``{}`` body it first
+    checks whether the supplied credential is valid for the matched route: if not, it defers to the
+    route's own dependencies so callers receive the baseline 401 (or bootstrap 503) instead of a
+    validation 422 masking it. A deferred request is never admitted by this guard; route
+    authentication/authorisation still runs and rejects before the handler.
+    """
+    path = request.url.path
+    if path.startswith("/api/v1/bootstrap"):
+        try:
+            _require_super_admin_token(_guard_super_admin_supplied(request))
+        except HTTPException:
+            return _GuardCredential(valid=False, kind="super_admin")
+        return _GuardCredential(valid=True, kind="super_admin")
+    if _is_public_auth_path(path):
+        # Public auth routes perform no token authentication; keep the legacy guard decision.
+        return _GuardCredential(valid=True, kind="public")
+    api_key = request.headers.get("x-api-key")
+    if api_key:
+        # Mirrors get_request_auth: machine credentials are rejected on identity/session routes.
+        if path.startswith("/api/v1/auth/") or path == "/api/v1/me" or path.startswith("/api/v1/me/"):
+            return _GuardCredential(valid=False, kind="api_key")
+        try:
+            auth = await authenticate_api_key(api_key)
+        except Exception:  # noqa: BLE001 - never mask auth infrastructure failures as guard 422s
+            return _GuardCredential(valid=False, kind="api_key")
+        if auth is None:
+            return _GuardCredential(valid=False, kind="api_key")
+        return _GuardCredential(
+            valid=True,
+            scopes=frozenset(auth.scopes),
+            kind="api_key",
+            identity_id=auth.identity_id,
+            tenant_id=auth.tenant_id,
+        )
+    authorization = request.headers.get("authorization", "")
+    if authorization.lower().startswith("bearer "):
+        token = authorization.split(" ", 1)[1].strip()
+        if not token:
+            return _GuardCredential(valid=False, kind="bearer")
+        try:
+            claims = token_service().decode_access_token(token)
+        except SecurityError:
+            return _GuardCredential(valid=False, kind="bearer")
+        return _GuardCredential(
+            valid=True,
+            scopes=frozenset(claims.scopes),
+            kind="bearer",
+            identity_id=claims.sub,
+            tenant_id=claims.tid,
+        )
+    # Only an X-Super-Admin-Token (or non-bearer Authorization) on a tenant route: route auth rejects.
+    return _GuardCredential(valid=False, kind="")
+
+
+async def _guard_ordering_defers(request: Request) -> bool:
+    """Return whether credential/scope failure must be reported by route auth (401/403) first."""
+    credential = await _guard_credential(request)
+    if not credential.valid:
+        return True
+    route = request.scope.get("route")
+    dependency_names = _route_dependency_names(route)
+    if "require_api_key_auth" in dependency_names and credential.kind != "api_key":
+        return True
+    if (
+        "require_account_creation_authority" in dependency_names
+        and _settings().account_creation_super_admin_only
+    ):
+        try:
+            _require_super_admin_token(_guard_super_admin_supplied(request))
+        except HTTPException:
+            return True
+    required_scopes = _required_capability_scopes(route)
+    if required_scopes:
+        permissions = EffectivePermissions(scopes=credential.scopes)
+        registry = scope_registry()
+        for required_scope in required_scopes:
+            try:
+                registry.require_scope(permissions, required_scope)
+            except Exception:  # noqa: BLE001 - route dependency re-runs and reports the exact 403
+                return True
+    if "_platform_admin_principal" in dependency_names:
+        # R1 (T95 review): ``_platform_admin_principal`` is a route-level custom authorization
+        # dependency (SYSTEM tenant claim + global ``is_platform_admin`` flag), not a
+        # ``require_scope``. Mirror it so valid credentials failing only that check get route auth's
+        # 403 FORBIDDEN_PLATFORM_ADMIN instead of the guard's 422. The request is still rejected by
+        # route auth: this guard never admits it.
+        from app.core.security.tenant_context import SYSTEM_TENANT_ID_TEXT
+
+        if str(credential.tenant_id) != SYSTEM_TENANT_ID_TEXT:
+            return True
+        try:
+            is_platform_admin = await _guard_is_platform_admin(credential.identity_id)
+        except Exception:  # noqa: BLE001 - never mask auth/DB failures as guard 422s
+            return True
+        if not is_platform_admin:
+            return True
+    return False
+
+
 async def reject_empty_create_body(request: Request) -> None:
     """Return 422 for an authenticated create-style JSON request with an empty object body.
 
@@ -434,6 +639,14 @@ async def reject_empty_create_body(request: Request) -> None:
     except (TypeError, ValueError):
         return
     if parsed == {}:
+        # Ordering hardening (T95): app-level dependencies run before route-level authentication
+        # and capability-scope dependencies. If this request would fail those checks, defer to them
+        # so the caller sees the baseline 401/403 instead of masking it with this guard's 422. The
+        # request is never admitted: route authentication/authorisation still runs and rejects
+        # before the endpoint handler. Valid, authorised callers still get this guard's 422
+        # (BUG-047 body semantics unchanged).
+        if await _guard_ordering_defers(request):
+            return
         raise HTTPException(status_code=422, detail="request body must contain the required fields")
 
 

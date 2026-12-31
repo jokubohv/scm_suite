@@ -776,6 +776,7 @@ class VendorCreditOut(ProcurementDTO):
     created_by: UUID | None = None
     updated_by: UUID | None = None
     version: int | None = None
+    lines: list[VendorCreditLineOut] | None = None
 
 
 class VendorCreditLineOut(ProcurementDTO):
@@ -788,6 +789,7 @@ class VendorCreditLineOut(ProcurementDTO):
     qty: Decimal | None = None
     unit_price: Decimal | None = None
     amount: Decimal | None = None
+    location_id: UUID | None = None
     item_receipt_line_id: UUID | None = None
     vendor_return_line_id: UUID | None = None
     created_at: datetime | None = None
@@ -795,6 +797,24 @@ class VendorCreditLineOut(ProcurementDTO):
     created_by: UUID | None = None
     updated_by: UUID | None = None
     version: int | None = None
+
+
+class VendorCreditLineCreate(APIModel):
+    """Vendor credit line input; ``location_id`` is an optional explicit T-05 posting location (F6).
+
+    Fields stay optional and unknown extras pass through so existing permissive callers keep working.
+    """
+
+    model_config = ConfigDict(extra="allow", from_attributes=True, populate_by_name=True)
+
+    item_id: UUID | None = None
+    expense_account_ref: str | None = None
+    qty: Decimal | None = None
+    unit_price: Decimal | None = None
+    amount: Decimal | None = None
+    item_receipt_line_id: UUID | None = None
+    vendor_return_line_id: UUID | None = None
+    location_id: UUID | None = None
 
 
 class VendorReturnAuthorizationOut(ProcurementDTO):
@@ -1221,7 +1241,14 @@ class ProcurementCreateContractIn(ProcurementRequestDTO):
 
 
 class ProcurementCreateCreditIn(ProcurementRequestDTO):
-    pass
+    """Vendor credit create payload.
+
+    Lines accept the optional explicit ``location_id`` (F6); it must be an active, non-UNALLOCATED
+    location of the caller's tenant. When omitted, posting keeps the linked-document then
+    non-UNALLOCATED fallback resolution.
+    """
+
+    lines: list[VendorCreditLineCreate] | None = None
 
 
 class ProcurementCreatePoReleaseIn(ProcurementRequestDTO):

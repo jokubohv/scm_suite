@@ -816,6 +816,9 @@ vendor_credit_line = mk(
         Column("amount", MONEY, nullable=False, server_default=text("0")),
         Column("item_receipt_line_id", UUID_T, nullable=True),
         Column("vendor_return_line_id", UUID_T, nullable=True),
+        # F6 (0047): optional explicit T-05 posting location for this credit line. NULL keeps the
+        # legacy resolution (linked return/receipt/PO/bill, then oldest active non-UNALLOCATED).
+        Column("location_id", UUID_T, nullable=True),
     ],
     extra=[
         UniqueConstraint("tenant_id", "vendor_credit_id", "line_number", name="uq_vendor_credit_line"),
@@ -823,6 +826,7 @@ vendor_credit_line = mk(
         _fk("vendor_credit_id", "procurement", "vendor_credit"),
         _fk("item_id", "item_master", "item", nullable=True),
         _fk("item_receipt_line_id", "procurement", "item_receipt_line", nullable=True),
+        _fk("location_id", "traceability", "location", nullable=True),
     ],
     indexes=[("item", "item_id")],
 )

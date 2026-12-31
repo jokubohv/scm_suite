@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
+import json
 import re
+from collections.abc import AsyncIterator
+from typing import Any
+from uuid import uuid4
 
 import httpx
 import pytest
+from sqlalchemy import text
 
-from app.api.deps import AuthContext, require_api_key_auth
+from app.api.deps import AuthContext, get_db, get_request_auth, require_api_key_auth, scope_registry
 from app.api.main import create_app
 from app.api.routers.platform import mcp as mcp_router
+from app.core.models import platform as p
 
 pytestmark = pytest.mark.asyncio
 
@@ -375,3 +381,312 @@ async def test_p1_routes_use_native_fastapi_response_models() -> None:
     assert item_request.get("$ref", "").endswith("/ItemCreate")
     receipt_request = spec["paths"]["/api/v1/item-receipts"]["post"]["requestBody"]["content"]["application/json"]["schema"]
     assert receipt_request.get("$ref", "").endswith("/ReceiptCreate")
+
+
+# --------------------------------------------------------------------------- generic write idempotency (R-11)
+def _mcp_request(headers: dict[str, str] | None = None) -> Any:
+    from starlette.requests import Request
+
+    raw_headers = [
+        (name.lower().encode(), value.encode())
+        for name, value in (headers or {"X-API-Key": "test-key"}).items()
+    ]
+
+    async def receive() -> dict[str, object]:
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    scope: dict[str, Any] = {
+        "type": "http",
+        "http_version": "1.1",
+        "method": "POST",
+        "path": "/api/v1/mcp",
+        "raw_path": b"/api/v1/mcp",
+        "query_string": b"",
+        "headers": raw_headers,
+        "scheme": "http",
+        "server": ("testserver", 80),
+        "client": ("127.0.0.1", 1234),
+        "root_path": "",
+    }
+    return Request(scope, receive)
+
+
+async def test_generic_write_auto_attaches_idempotency_key_and_preserves_caller_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Generic ``scm_api_request`` writes always carry an Idempotency-Key; reads never do."""
+    tools = {tool.name: tool for tool in mcp_router.build_tool_registry(create_app().openapi())}
+    generic = tools["scm_api_request"]
+    assert "idempotency_key" in generic.input_schema["properties"]
+    captured: list[dict[str, Any]] = []
+
+    async def _fake_proxy(
+        request: Any,
+        method: str,
+        path: str,
+        *,
+        api_key: str,
+        query: dict[str, Any] | None = None,
+        body: Any = None,
+        headers: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
+        captured.append({"method": method, "path": path, "headers": dict(headers or {}), "body": body})
+        return mcp_router._tool_result(201 if method != "GET" else 200, {"ok": True})
+
+    monkeypatch.setattr(mcp_router, "_proxy_http", _fake_proxy)
+
+    # POST/PUT/PATCH/DELETE each receive a generated 32-hex key when the caller supplies neither form.
+    generated: list[str] = []
+    for method in ("POST", "PUT", "PATCH", "DELETE"):
+        arguments: dict[str, Any] = {"method": method, "path": "/api/v1/inventory-reason-codes"}
+        if method != "DELETE":
+            arguments["body"] = {"code": f"K-{method}"}
+        await mcp_router._call_tool(generic, arguments, _mcp_request())
+        key = captured[-1]["headers"].get("Idempotency-Key")
+        assert key is not None and re.fullmatch(r"[0-9a-f]{32}", key), (method, captured[-1]["headers"])
+        generated.append(key)
+    assert len(set(generated)) == len(generated), "generated keys must be distinct per call"
+
+    # Caller-supplied tool argument is preserved verbatim.
+    await mcp_router._call_tool(
+        generic,
+        {"method": "POST", "path": "/api/v1/inventory-reason-codes", "idempotency_key": "caller-key-1"},
+        _mcp_request(),
+    )
+    assert captured[-1]["headers"]["Idempotency-Key"] == "caller-key-1"
+
+    # Outer MCP Idempotency-Key header is forwarded when the tool argument is absent.
+    await mcp_router._call_tool(
+        generic,
+        {"method": "POST", "path": "/api/v1/inventory-reason-codes"},
+        _mcp_request({"X-API-Key": "test-key", "Idempotency-Key": "outer-key-2"}),
+    )
+    assert captured[-1]["headers"]["Idempotency-Key"] == "outer-key-2"
+
+    # Explicit argument wins over the outer header.
+    await mcp_router._call_tool(
+        generic,
+        {"method": "POST", "path": "/api/v1/inventory-reason-codes", "idempotency_key": "arg-key-3"},
+        _mcp_request({"X-API-Key": "test-key", "Idempotency-Key": "outer-key-2"}),
+    )
+    assert captured[-1]["headers"]["Idempotency-Key"] == "arg-key-3"
+
+    # GET/read behavior unchanged: no Idempotency-Key forwarded even if the outer request carries one.
+    await mcp_router._call_tool(
+        generic,
+        {"method": "GET", "path": "/api/v1/inventory-reason-codes"},
+        _mcp_request({"X-API-Key": "test-key", "Idempotency-Key": "outer-key-2"}),
+    )
+    assert "Idempotency-Key" not in captured[-1]["headers"]
+    assert captured[-1]["method"] == "GET"
+
+    # Non-string caller key is rejected with the existing argument-error path.
+    with pytest.raises(ValueError, match="idempotency_key must be a string"):
+        await mcp_router._call_tool(
+            generic,
+            {"method": "POST", "path": "/api/v1/inventory-reason-codes", "idempotency_key": 123},
+            _mcp_request(),
+        )
+
+
+async def test_curated_tools_idempotency_headers_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Curated writes keep auto-generating a key; curated reads still send no key."""
+    tools = {tool.name: tool for tool in mcp_router.build_tool_registry(create_app().openapi())}
+    captured: list[dict[str, Any]] = []
+
+    async def _fake_proxy(
+        request: Any,
+        method: str,
+        path: str,
+        *,
+        api_key: str,
+        query: dict[str, Any] | None = None,
+        body: Any = None,
+        headers: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
+        captured.append({"method": method, "path": path, "headers": dict(headers or {}), "body": body})
+        return mcp_router._tool_result(201 if method != "GET" else 200, {"ok": True})
+
+    monkeypatch.setattr(mcp_router, "_proxy_http", _fake_proxy)
+
+    await mcp_router._call_tool(
+        tools["item_categories_create"],
+        {"code": "MCP-CAT", "name": "MCP Category"},
+        _mcp_request(),
+    )
+    assert captured[-1]["method"] == "POST"
+    assert captured[-1]["path"] == "/api/v1/item-categories"
+    assert re.fullmatch(r"[0-9a-f]{32}", captured[-1]["headers"].get("Idempotency-Key", ""))
+
+    await mcp_router._call_tool(tools["item_categories_list"], {}, _mcp_request())
+    assert captured[-1]["method"] == "GET"
+    assert "Idempotency-Key" not in captured[-1]["headers"]
+
+
+def _proxy_app(db_session: Any, tenant: Any) -> Any:
+    """Real app with DB + API-key auth pinned to a seeded tenant for end-to-end MCP proxy tests."""
+    app = create_app()
+    scopes = frozenset(scope_registry().catalogue.scopes_by_name)
+
+    async def _override_db() -> AsyncIterator[Any]:
+        yield db_session
+
+    async def _override_auth() -> AuthContext:
+        return AuthContext(
+            kind="api_key",
+            identity_id="00000000-0000-4000-8000-000000000011",
+            app_user_id="00000000-0000-4000-8000-000000000012",
+            tenant_id=str(tenant),
+            token_version=0,
+            scopes=scopes,
+        )
+
+    app.dependency_overrides[get_db] = _override_db
+    app.dependency_overrides[get_request_auth] = _override_auth
+    return app
+
+
+def _disable_test_client_idempotency_injection(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The shared harness injects Idempotency-Key into every mutating test request; disable it so the
+    inner generic write is accepted only because ``mcp._call_tool`` itself attaches the header."""
+    import app.tests.conftest as tests_conftest
+
+    monkeypatch.setattr(tests_conftest, "_apply_default_idempotency_key", lambda request: None)
+
+
+async def test_generic_post_through_real_proxy_is_201_replays_and_curated_still_works(
+    db_session: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """End-to-end: generic POST to a non-curated write route returns 201 (was 400
+    IDEMPOTENCY_KEY_REQUIRED), replays with the same caller-supplied key, and curated writes still work."""
+    _disable_test_client_idempotency_injection(monkeypatch)
+    tenant = uuid4()
+    await db_session.execute(
+        p.tenant.insert().values(
+            id=tenant,
+            tenant_id=tenant,
+            code=f"MCP-{tenant.hex[:10]}",
+            name="MCP Proxy Tenant",
+            base_currency_code="USD",
+            timezone="UTC",
+            status="ACTIVE",
+            negative_inventory_policy="ALLOW",
+            rounding_mode="PER_MOVEMENT",
+            retention_ledger_years=7,
+            settings={},
+            version=1,
+        )
+    )
+    await db_session.execute(
+        p.feature_flag.insert().values(
+            id=uuid4(),
+            tenant_id=tenant,
+            flag_key="traceability.registry.enabled",
+            is_enabled=True,
+            source="TEST",
+            version=1,
+        )
+    )
+    await db_session.flush()
+    app = _proxy_app(db_session, tenant)
+    transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        async def call_tool(
+            name: str, arguments: dict[str, Any], *, headers: dict[str, str] | None = None
+        ) -> tuple[dict[str, Any], dict[str, Any]]:
+            response = await client.post(
+                "/api/v1/mcp",
+                json={
+                    "jsonrpc": "2.0",
+                    "id": uuid4().hex[:8],
+                    "method": "tools/call",
+                    "params": {"name": name, "arguments": arguments},
+                },
+                headers={"X-API-Key": "test-key", **(headers or {})},
+            )
+            assert response.status_code == 200, response.text
+            result = response.json()["result"]
+            return result, json.loads(result["content"][0]["text"])
+
+        # 1) No supplied key: the generic branch generates one; POST succeeds through the real proxy.
+        auto_code = f"MCG-{uuid4().hex[:8].upper()}"
+        result, payload = await call_tool(
+            "scm_api_request",
+            {
+                "method": "POST",
+                "path": "/api/v1/locations",
+                "body": {"code": auto_code, "name": "Auto", "location_type": "WAREHOUSE"},
+            },
+        )
+        assert result["isError"] is False, result
+        assert payload["status_code"] == 201, payload
+        assert payload["data"]["location"]["code"] == auto_code, payload
+
+        # 2) Caller-supplied key via tool argument: identical writes replay one resource.
+        replay_code = f"MCR-{uuid4().hex[:8].upper()}"
+        replay_key = f"mcp-replay-{uuid4().hex}"
+        replay_args = {
+            "method": "POST",
+            "path": "/api/v1/locations",
+            "body": {"code": replay_code, "name": "Replay", "location_type": "WAREHOUSE"},
+            "idempotency_key": replay_key,
+        }
+        first_result, first = await call_tool("scm_api_request", replay_args)
+        second_result, second = await call_tool("scm_api_request", replay_args)
+        assert first_result["isError"] is False and second_result["isError"] is False
+        assert first["status_code"] == 201 and second["status_code"] == 201
+        assert first["data"]["location"]["id"] == second["data"]["location"]["id"], (first, second)
+        count = await db_session.scalar(
+            text("SELECT count(*) FROM traceability.location WHERE tenant_id = :tenant AND code = :code"),
+            {"tenant": tenant, "code": replay_code},
+        )
+        assert count == 1, count
+
+        # 3) Caller-supplied key via outer MCP Idempotency-Key header also replays one resource.
+        header_code = f"MCH-{uuid4().hex[:8].upper()}"
+        header_key = f"mcp-outer-{uuid4().hex}"
+        header_args = {
+            "method": "POST",
+            "path": "/api/v1/locations",
+            "body": {"code": header_code, "name": "Outer", "location_type": "WAREHOUSE"},
+        }
+        first_h_result, first_h = await call_tool(
+            "scm_api_request", header_args, headers={"Idempotency-Key": header_key}
+        )
+        second_h_result, second_h = await call_tool(
+            "scm_api_request", header_args, headers={"Idempotency-Key": header_key}
+        )
+        assert first_h_result["isError"] is False and second_h_result["isError"] is False
+        assert first_h["status_code"] == 201 and second_h["status_code"] == 201
+        assert first_h["data"]["location"]["id"] == second_h["data"]["location"]["id"], (first_h, second_h)
+        h_count = await db_session.scalar(
+            text("SELECT count(*) FROM traceability.location WHERE tenant_id = :tenant AND code = :code"),
+            {"tenant": tenant, "code": header_code},
+        )
+        assert h_count == 1, h_count
+
+        # 4) Generic GET still reads through the proxy (no Idempotency-Key required).
+        get_result, get_payload = await call_tool(
+            "scm_api_request", {"method": "GET", "path": "/api/v1/locations"}
+        )
+        assert get_result["isError"] is False, get_result
+        assert get_payload["status_code"] == 200, get_payload
+        listed = {row["code"] for row in get_payload["data"]["items"]}
+        assert {auto_code, replay_code, header_code} <= listed, listed
+
+        # 5) Curated write tool regression: existing auto-generated key path still creates.
+        curated_code = f"MCC-{uuid4().hex[:8].upper()}"
+        curated_result, curated = await call_tool(
+            "locations_create",
+            {"code": curated_code, "name": "Curated MCP", "location_type": "WAREHOUSE"},
+        )
+        assert curated_result["isError"] is False, curated_result
+        assert curated["status_code"] == 201, curated
+        assert curated["data"]["location"]["code"] == curated_code, curated
+
+        # 6) Blocked path error shape unchanged (TOOL_ARGUMENT_ERROR, isError true).
+        blocked_result, blocked = await call_tool(
+            "scm_api_request", {"method": "GET", "path": "/api/v1/auth/login"}
+        )
+        assert blocked_result["isError"] is True
+        assert blocked["status_code"] == 422 and blocked["data"]["code"] == "TOOL_ARGUMENT_ERROR", blocked

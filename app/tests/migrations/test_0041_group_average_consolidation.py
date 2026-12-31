@@ -32,7 +32,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 MIGRATION_PATH = REPO_ROOT / "app" / "migrations" / "versions" / "0041_group_average_consolidation.py"
 HEAD_REVISION = "0041_group_average_consolidation"
 PRIOR_REVISION = "0040_phase3_closure"
-FINAL_HEAD = "0045_defaults_approval_rounds"
+FINAL_HEAD = "0047_vendor_credit_location"
 
 #: 0040 shape restored on downgrade: (columns, unique/PK constraints, CHECK constraints, FKs, indexes).
 EXPECTED_COLUMNS = (
@@ -88,7 +88,7 @@ def test_0041_is_registered_head_and_manifests_include_it() -> None:
 
     result = chain_guard.run_guard(chain_guard.DEFAULT_VERSIONS_DIR, chain_guard.DEFAULT_MANIFEST)
     assert result.ok, result.errors
-    assert result.revisions[-6:] == [PRIOR_REVISION, HEAD_REVISION, "0042_source_document_registry", "0043_partition_defaults", "0044_reporting_completeness", "0045_defaults_approval_rounds"]
+    assert result.revisions[-8:] == [PRIOR_REVISION, HEAD_REVISION, "0042_source_document_registry", "0043_partition_defaults", "0044_reporting_completeness", "0045_defaults_approval_rounds", "0046_outbox_relay", "0047_vendor_credit_location"]
 
     manifest = json.loads((REPO_ROOT / "design" / "feature-sets.json").read_text(encoding="utf-8"))
     registered = [entry for fs in manifest["feature_sets"] for entry in fs.get("migrations", [])]

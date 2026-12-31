@@ -4,9 +4,12 @@ from __future__ import annotations
 
 from decimal import Decimal
 from typing import Any
+from uuid import UUID
 
 import pytest
 from sqlalchemy import text
+
+from app.modules.inventory_ledger.facade import PostingPort
 
 pytestmark = pytest.mark.integration
 
@@ -180,14 +183,140 @@ async def test_agreement_receipt_consume_bill_adjust_and_return(client, world, d
         "/api/v1/consignment-consumption", params={"agreement_id": agreement_id}, headers=world["headers"]
     )
     assert consumption.status_code == 200 and len(consumption.json()["items"]) == 1
-    # finance intents for CONSRCPT / CONSOWN / CONSADJ were recorded (never GL writes).
-    intents = await db_session.execute(
-        __import__("sqlalchemy").text(
-            "SELECT count(*) FROM platform.finance_journal_intent WHERE tenant_id=:t AND source_doc_type='CONSIGNMENT_TRANSFER'"
-        ),
-        {"t": world["tenant_id"]},
+    # F2/DM-PLAT-11/INV-29: finance intents for CONSRCPT / CONSOWN / CONSADJ are persisted by the
+    # ledger posting transaction (single writer; the former document-level consigned writer was
+    # removed).  Exact counts: T-21 receipt 2 + T-22 consume 4 + T-23 adjust 2 + T-23 return 2 = 10.
+    intent_rows = (
+        await db_session.execute(
+            text(
+                "SELECT intent_line_no, posting_rule_id, account_ref, debit_amount_base, "
+                "       credit_amount_base, inventory_transaction_id, source_doc_id, source_doc_type, status "
+                "  FROM platform.finance_journal_intent "
+                " WHERE tenant_id = :t AND source_doc_type = 'CONSIGNMENT_TRANSFER' "
+                " ORDER BY recorded_at, intent_line_no"
+            ),
+            {"t": world["tenant_id"]},
+        )
+    ).mappings().all()
+    assert len(intent_rows) == 10, intent_rows
+    assert all(row["inventory_transaction_id"] is not None for row in intent_rows)
+    assert all(row["status"] == "RECORDED" for row in intent_rows)
+    assert all(row["source_doc_type"] == "CONSIGNMENT_TRANSFER" for row in intent_rows)
+    null_txn = (
+        await db_session.execute(
+            text(
+                "SELECT count(*) FROM platform.finance_journal_intent "
+                " WHERE tenant_id = :t AND source_doc_type = 'CONSIGNMENT_TRANSFER' "
+                "   AND inventory_transaction_id IS NULL"
+            ),
+            {"t": world["tenant_id"]},
+        )
+    ).scalar_one()
+    assert int(null_txn) == 0
+
+    # Every intent ties to the transfer's posted ledger transaction (source_doc_id -> txn).
+    posted_map = {
+        UUID(str(row["id"])): UUID(str(row["posted_transaction_id"]))
+        for row in (
+            await db_session.execute(
+                text(
+                    "SELECT id, posted_transaction_id FROM consigned.consignment_ownership_transfer "
+                    " WHERE tenant_id = :t AND posted_transaction_id IS NOT NULL"
+                ),
+                {"t": world["tenant_id"]},
+            )
+        ).mappings().all()
+    }
+    assert len(posted_map) == 4
+    for row in intent_rows:
+        assert row["inventory_transaction_id"] == posted_map[row["source_doc_id"]]
+
+    def _lines(rule: str) -> list[tuple[str, str, Decimal, Decimal]]:
+        return sorted(
+            (
+                row["posting_rule_id"],
+                row["account_ref"],
+                Decimal(str(row["debit_amount_base"])),
+                Decimal(str(row["credit_amount_base"])),
+            )
+            for row in intent_rows
+            if row["posting_rule_id"] == rule
+        )
+
+    # T-21 receipt 5 @ 5 = 25: Dr CONSIGNED_INVENTORY / Cr CONSIGNED_OFFSET.
+    assert _lines("CONSRCPT") == [
+        ("CONSRCPT", "CONSIGNED_INVENTORY", Decimal("25"), Decimal("0")),
+        ("CONSRCPT", "CONSIGNED_OFFSET", Decimal("0"), Decimal("25")),
+    ]
+    # T-22 consume 2 @ 5 = 10: owned leg Dr ASSET / Cr ACCOUNTS_PAYABLE and consigned leg
+    # Dr CONSIGNED_OFFSET / Cr CONSIGNED_INVENTORY (FS-04 §5.18 CONSOWN).
+    assert _lines("CONSOWN") == [
+        ("CONSOWN", "ACCOUNTS_PAYABLE", Decimal("0"), Decimal("10")),
+        ("CONSOWN", "ASSET", Decimal("10"), Decimal("0")),
+        ("CONSOWN", "CONSIGNED_INVENTORY", Decimal("0"), Decimal("10")),
+        ("CONSOWN", "CONSIGNED_OFFSET", Decimal("10"), Decimal("0")),
+    ]
+    # T-23 adjust +1 @ 5 and return -1 @ 5: CONSIGNED_INVENTORY <-> CONSIGNED_ADJUSTMENT.
+    assert _lines("CONSADJ") == [
+        ("CONSADJ", "CONSIGNED_ADJUSTMENT", Decimal("0"), Decimal("5")),
+        ("CONSADJ", "CONSIGNED_ADJUSTMENT", Decimal("5"), Decimal("0")),
+        ("CONSADJ", "CONSIGNED_INVENTORY", Decimal("0"), Decimal("5")),
+        ("CONSADJ", "CONSIGNED_INVENTORY", Decimal("5"), Decimal("0")),
+    ]
+    total_debit = sum((Decimal(str(row["debit_amount_base"])) for row in intent_rows), Decimal("0"))
+    total_credit = sum((Decimal(str(row["credit_amount_base"])) for row in intent_rows), Decimal("0"))
+    assert total_debit == total_credit == Decimal("55")
+
+    # Replay of the T-21 receipt posting (same idempotency key) returns the existing transaction
+    # and adds no intent rows.
+    receipt_txn = posted_map[UUID(receipt_id)]
+    receipt_key = (
+        await db_session.execute(
+            text(
+                "SELECT idempotency_key FROM inventory_ledger.inventory_transaction "
+                " WHERE tenant_id = :t AND id = :id"
+            ),
+            {"t": world["tenant_id"], "id": receipt_txn},
+        )
+    ).scalar_one()
+    replay = await PostingPort(db_session, world["tenant_id"]).post_consigned_receipt(
+        transaction_date="2026-10-23",
+        source_doc_type="CONSIGNMENT_TRANSFER",
+        source_doc_id=receipt_id,
+        idempotency_key=receipt_key,
+        movements=[
+            {
+                "item_id": str(world["item_id"]),
+                "location_id": str(world["location_id"]),
+                "inventory_status_id": str(world["consigned_status_id"]),
+                "ownership": "CONSIGNED",
+                "qty": "5",
+                "unit_cost": "5",
+                "value_base": "25",
+                "movement_type": "CONSIGNED_RECEIPT",
+                "source_line_ref": "1",
+                "details": [
+                    {
+                        "qty": "5",
+                        "inventory_status_id": str(world["consigned_status_id"]),
+                        "ownership": "CONSIGNED",
+                    }
+                ],
+            }
+        ],
     )
-    assert int(intents.scalar_one()) >= 6
+    assert replay["transaction_id"] == str(receipt_txn)
+    assert replay.get("replayed") is True
+    replayed_count = (
+        await db_session.execute(
+            text(
+                "SELECT count(*) FROM platform.finance_journal_intent "
+                " WHERE tenant_id = :t AND source_doc_type = 'CONSIGNMENT_TRANSFER'"
+            ),
+            {"t": world["tenant_id"]},
+        )
+    ).scalar_one()
+    assert int(replayed_count) == 10
 
 
 async def test_eligibility_and_guards(client, world) -> None:

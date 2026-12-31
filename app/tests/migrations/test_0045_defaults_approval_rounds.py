@@ -25,6 +25,8 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 MIGRATION_PATH = REPO_ROOT / "app" / "migrations" / "versions" / "0045_defaults_approval_rounds.py"
 HEAD = "0045_defaults_approval_rounds"
 PRIOR = "0044_reporting_completeness"
+NEXT = "0046_outbox_relay"
+CURRENT_HEAD = "0047_vendor_credit_location"
 SYSTEM = str(SYSTEM_TENANT_ID)
 
 
@@ -36,9 +38,12 @@ def test_0045_static_registration_chain_manifests_and_heads() -> None:
 
     result = chain_guard.run_guard(chain_guard.DEFAULT_VERSIONS_DIR, chain_guard.DEFAULT_MANIFEST)
     assert result.ok, result.errors
-    assert result.revisions[-1] == HEAD
-    assert len(result.revisions) == 45
-    assert result.revisions[-2:] == [PRIOR, HEAD]
+    assert result.revisions[-1] == CURRENT_HEAD
+    assert len(result.revisions) == 47
+    position = result.revisions.index(HEAD)
+    assert result.revisions[position - 1] == PRIOR
+    assert result.revisions[position + 1] == NEXT
+    assert result.revisions[-3:] == [HEAD, NEXT, CURRENT_HEAD]
 
     feature_sets = json.loads((REPO_ROOT / "design" / "feature-sets.json").read_text(encoding="utf-8"))
     fs00 = next(fs for fs in feature_sets["feature_sets"] if fs.get("id") == "FS-00" or fs.get("code") == "FS-00")
@@ -52,15 +57,15 @@ def test_0045_static_registration_chain_manifests_and_heads() -> None:
     assert f"| M29 | `{HEAD}` |" in data_model
 
     oracle_text = (REPO_ROOT / "tools" / "phase2_oracle.py").read_text(encoding="utf-8")
-    assert f'EXPECTED_HEAD = "{HEAD}"' in oracle_text
+    assert f'EXPECTED_HEAD = "{CURRENT_HEAD}"' in oracle_text
     catalog = json.loads(
         (REPO_ROOT / "inventory-data-model" / "phase2" / "expected-head-catalog.json").read_text(encoding="utf-8")
     )
-    assert catalog["head"] == HEAD
+    assert catalog["head"] == CURRENT_HEAD
     fk_edges = json.loads(
         (REPO_ROOT / "inventory-data-model" / "verification" / "fk_edges.json").read_text(encoding="utf-8")
     )
-    assert fk_edges["meta"]["oracle_head"] == HEAD
+    assert fk_edges["meta"]["oracle_head"] == CURRENT_HEAD
 
 
 @pytest.mark.integration
@@ -146,7 +151,7 @@ async def test_0045_backfill_index_downgrade_and_reupgrade() -> None:
 
         up = run_alembic(url, "upgrade", "head")
         assert up.returncode == 0, up.stdout + up.stderr
-        assert await conn.fetchval("select version_num from public.alembic_version") == HEAD
+        assert await conn.fetchval("select version_num from public.alembic_version") == CURRENT_HEAD
 
         # 1. Partial unique active-request index replaced the blanket unique constraint.
         index_def = await conn.fetchval(
@@ -264,6 +269,8 @@ async def test_0045_backfill_index_downgrade_and_reupgrade() -> None:
         # multiple historical approval rounds; the failed migration rolls back cleanly.
         blocked = run_alembic(url, "downgrade", PRIOR)
         assert blocked.returncode != 0, blocked.stdout + blocked.stderr
+        # Alembic commits per revision: 0047/0046 downgrades succeed first, then the 0045 guard
+        # refuses before its DDL and 0045 rolls back cleanly, leaving the database at 0045.
         assert await conn.fetchval("select version_num from public.alembic_version") == HEAD
         assert await conn.fetchval(
             "SELECT count(*) FROM platform.approval_request WHERE tenant_id = $1 AND document_id = $2",
@@ -323,7 +330,7 @@ async def test_0045_backfill_index_downgrade_and_reupgrade() -> None:
         # 4. Re-upgrade restores missing defaults idempotently.
         again = run_alembic(url, "upgrade", "head")
         assert again.returncode == 0, again.stdout + again.stderr
-        assert await conn.fetchval("select version_num from public.alembic_version") == HEAD
+        assert await conn.fetchval("select version_num from public.alembic_version") == CURRENT_HEAD
         for tenant_id in (t1, t2):
             assert await conn.fetchval(
                 "SELECT count(*) FROM platform.job_definition WHERE tenant_id = $1", tenant_id

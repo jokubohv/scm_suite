@@ -6,8 +6,15 @@ Usage::
     python -m app.seed.backfill --all [--database-url URL] [--json]
 
 Idempotent: only missing number sequences / tenant settings / feature flags / the default enabled
-``INVENTORY_COUNT`` approval definition are inserted; existing rows are never modified. This is the
-backfill path for tenants created before migrations 0013–0030 added their per-tenant seeds.
+approval definitions (``INVENTORY_COUNT``, ``INVENTORY_WORKSHEET``, ``QUALITY_HOLD``,
+``WAIVE_INSPECTION``, ``WARRANTY_CLAIM_OVERRIDE``) are inserted; existing rows are never modified.
+This is the backfill path for tenants created before migrations 0013–0030 added their per-tenant
+seeds.
+
+F10/m4 waiver compatibility: for existing tenants the missing ``inventory`` /
+``quality.waiver_external_ref_enabled`` setting is seeded ``true`` so legacy callers keep posting
+free-text external ``approval_ref`` waivers (new tenants are provisioned ``false``). A tenant whose
+row is absent without backfill also resolves compat-on at read time.
 """
 
 from __future__ import annotations

@@ -9,6 +9,7 @@ BUG-033 optional-body actions, body-less POST/PUT actions, and required-body cre
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from decimal import Decimal
 from typing import Any
 from uuid import uuid4
@@ -18,9 +19,21 @@ import pytest
 from fastapi import FastAPI
 from sqlalchemy import select, text
 
-from app.api.deps import Principal, get_current_principal, get_db
+from app.api.deps import (
+    AuthContext,
+    Principal,
+    get_current_principal,
+    get_db,
+    get_request_auth,
+    scope_registry,
+    token_service,
+)
 from app.api.main import create_app
+from app.core.config import get_settings
 from app.core.models import platform as p
+from app.core.repositories.api_keys import derive_api_key_pepper
+from app.core.security.tenant_context import SYSTEM_TENANT_ID, SYSTEM_TENANT_ID_TEXT
+from app.core.security.tokens import ApiKeyHasher
 from app.modules.item_master import tables as it
 
 pytestmark = pytest.mark.integration
@@ -28,16 +41,35 @@ pytestmark = pytest.mark.integration
 GUARD_MESSAGE = "request body must contain the required fields"
 
 
+def _signed_token(
+    scopes: frozenset[str] | None = None,
+    *,
+    identity_id: str = "00000000-0000-4000-8000-000000000001",
+    tenant_id: str = "00000000-0000-4000-8000-000000000003",
+) -> str:
+    """Mint a real signed access token (the empty-body guard validates credentials first)."""
+    if scopes is None:
+        scopes = frozenset(scope_registry().catalogue.scopes_by_name)
+    token, _ = token_service().issue_access_token(
+        identity_id=identity_id,
+        app_user_id="00000000-0000-4000-8000-000000000002",
+        tenant_id=tenant_id,
+        token_version=0,
+        scopes=scopes,
+    )
+    return token
+
+
 def _idem() -> dict[str, str]:
     return {
         "Idempotency-Key": uuid4().hex,
-        "Authorization": "Bearer test-token",
+        "Authorization": f"Bearer {_signed_token()}",
         "X-Test-Tenant-Id": "test",
     }
 
 
 def _auth() -> dict[str, str]:
-    return {"Authorization": "Bearer test-token", "X-Test-Tenant-Id": "test"}
+    return {"Authorization": f"Bearer {_signed_token()}", "X-Test-Tenant-Id": "test"}
 
 
 def _principal(tenant: Any, scopes: frozenset[str]) -> Principal:
@@ -56,8 +88,20 @@ def _app_for(db_session: Any, principal: Principal) -> FastAPI:
     async def _override_db() -> AsyncIterator[Any]:
         yield db_session
 
+    async def _override_auth() -> AuthContext:
+        # Real signed token is validated by the guard; route auth is pinned to the test principal.
+        return AuthContext(
+            kind="bearer",
+            identity_id=principal.identity_id,
+            app_user_id=principal.app_user_id,
+            tenant_id=principal.tenant_id,
+            token_version=principal.token_version,
+            scopes=principal.scopes,
+        )
+
     app.dependency_overrides[get_db] = _override_db
     app.dependency_overrides[get_current_principal] = lambda: principal
+    app.dependency_overrides[get_request_auth] = _override_auth
     return app
 
 
@@ -362,3 +406,237 @@ async def test_required_body_creates_and_actions_still_reject_empty_object(
             body = response.json()
             assert body["code"] == "HTTP_ERROR", (method, path, body)
             assert body["message"] == GUARD_MESSAGE, (method, path, body)
+
+
+async def test_guard_ordering_live_invalid_token_401_and_scope_denied_403() -> None:
+    """Ordering hardening (T95), real app without auth overrides: an invalid/missing token + ``{}``
+    returns baseline 401, a valid token lacking the route's capability scope returns 403, and only an
+    authenticated+authorised caller gets the guard's 422. No request is admitted without auth."""
+    app = create_app()
+    transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        for headers in (
+            {"Authorization": "Bearer invalid-token", "Idempotency-Key": uuid4().hex},
+            {"Authorization": "Bearer ", "Idempotency-Key": uuid4().hex},
+            {"Idempotency-Key": uuid4().hex},
+        ):
+            denied = await client.post("/api/v1/inventory-adjustments", json={}, headers=headers)
+            assert denied.status_code == 401, denied.text
+            assert denied.json()["code"] == "TOKEN_INVALID", denied.text
+
+        no_scope_token = _signed_token(frozenset())
+        forbidden = await client.post(
+            "/api/v1/inventory-adjustments",
+            json={},
+            headers={"Authorization": f"Bearer {no_scope_token}", "Idempotency-Key": uuid4().hex},
+        )
+        assert forbidden.status_code == 403, forbidden.text
+        assert forbidden.json()["code"] == "FORBIDDEN_SCOPE", forbidden.text
+
+        scoped_token = _signed_token(frozenset({"inventory.adjustment.create"}))
+        guarded = await client.post(
+            "/api/v1/inventory-adjustments",
+            json={},
+            headers={"Authorization": f"Bearer {scoped_token}", "Idempotency-Key": uuid4().hex},
+        )
+        assert guarded.status_code == 422, guarded.text
+        assert guarded.json()["code"] == "HTTP_ERROR", guarded.text
+        assert guarded.json()["message"] == GUARD_MESSAGE, guarded.text
+
+
+async def test_platform_admin_ordering_live_403_and_guard_422(
+    db_session: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R1: ``_platform_admin_principal`` is mirrored for ordering. Real app + signed JWTs + real DB
+    lookup: non-SYSTEM tenant or non-admin SYSTEM tenant `{}` gets route auth's 403
+    FORBIDDEN_PLATFORM_ADMIN (never guard 422); a SYSTEM-tenant platform admin still gets the guard's
+    422. No request is admitted."""
+    from app.api import deps
+
+    system = await db_session.execute(select(p.tenant.c.id).where(p.tenant.c.id == SYSTEM_TENANT_ID))
+    if system.scalar_one_or_none() is None:
+        await db_session.execute(
+            p.tenant.insert().values(
+                id=SYSTEM_TENANT_ID,
+                tenant_id=SYSTEM_TENANT_ID,
+                code="SYSTEM",
+                name="System",
+                base_currency_code="USD",
+                timezone="UTC",
+                status="ACTIVE",
+                negative_inventory_policy="BLOCK",
+                rounding_mode="PER_MOVEMENT",
+                retention_ledger_years=7,
+                settings={},
+                version=1,
+            )
+        )
+    admin_identity, non_admin_identity = uuid4(), uuid4()
+    for identity_id, is_admin in ((admin_identity, True), (non_admin_identity, False)):
+        await db_session.execute(
+            p.user_identity.insert().values(
+                id=identity_id,
+                email=f"guard-{identity_id}@example.test",
+                display_name="Guard",
+                mfa_enabled=False,
+                is_platform_admin=is_admin,
+                status="ACTIVE",
+            )
+        )
+    await db_session.flush()
+
+    # The guard's platform-admin lookup runs in its own lookup scope; point it at the rollback session.
+    @asynccontextmanager
+    async def _lookup_scope() -> AsyncIterator[Any]:
+        yield db_session
+
+    monkeypatch.setattr(deps, "session_scope", _lookup_scope)
+    app = create_app()
+
+    async def _override_db() -> AsyncIterator[Any]:
+        yield db_session
+
+    app.dependency_overrides[get_db] = _override_db
+    all_scopes = frozenset(scope_registry().catalogue.scopes_by_name)
+    non_system_token = _signed_token(all_scopes)
+    non_admin_token = _signed_token(
+        all_scopes, identity_id=str(non_admin_identity), tenant_id=SYSTEM_TENANT_ID_TEXT
+    )
+    admin_token = _signed_token(
+        all_scopes, identity_id=str(admin_identity), tenant_id=SYSTEM_TENANT_ID_TEXT
+    )
+    transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        for token, method, path in (
+            (non_system_token, "POST", "/api/v1/platform/tenants"),
+            (non_admin_token, "POST", "/api/v1/platform/tenants"),
+            (non_admin_token, "PATCH", f"/api/v1/platform/tenants/{uuid4()}"),
+        ):
+            forbidden = await client.request(
+                method,
+                path,
+                json={},
+                headers={"Authorization": f"Bearer {token}", "Idempotency-Key": uuid4().hex},
+            )
+            assert forbidden.status_code == 403, (method, path, forbidden.text)
+            assert forbidden.json()["code"] == "FORBIDDEN_PLATFORM_ADMIN", forbidden.text
+
+        guarded = await client.post(
+            "/api/v1/platform/tenants",
+            json={},
+            headers={"Authorization": f"Bearer {admin_token}", "Idempotency-Key": uuid4().hex},
+        )
+        assert guarded.status_code == 422, guarded.text
+        assert guarded.json()["code"] == "HTTP_ERROR", guarded.text
+        assert guarded.json()["message"] == GUARD_MESSAGE, guarded.text
+
+
+async def test_account_creation_authority_on_live_missing_super_token_401_and_guard_422(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ordering hardening with ``ACCOUNT_CREATION_SUPER_ADMIN_ONLY=true``: a valid all-scope JWT on
+    a guarded create route with ``{}`` gets route auth's 401 SUPER_ADMIN_TOKEN_INVALID when the
+    super-admin token is missing, and the guard's 422 only when both credentials are supplied."""
+    from app.api import deps
+
+    token = "live-super-admin-token-" + uuid4().hex + uuid4().hex
+    monkeypatch.setenv("SUPER_ADMIN_TOKEN", token)
+    monkeypatch.setenv("ACCOUNT_CREATION_SUPER_ADMIN_ONLY", "true")
+    get_settings.cache_clear()
+    deps._settings.cache_clear()
+    try:
+        app = create_app()
+        all_scopes = frozenset(scope_registry().catalogue.scopes_by_name)
+        jwt_token = _signed_token(all_scopes)
+        transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            missing = await client.post(
+                "/api/v1/admin/users",
+                json={},
+                headers={"Authorization": f"Bearer {jwt_token}", "Idempotency-Key": uuid4().hex},
+            )
+            assert missing.status_code == 401, missing.text
+            assert missing.json()["code"] == "SUPER_ADMIN_TOKEN_INVALID", missing.text
+
+            with_token = await client.post(
+                "/api/v1/admin/users",
+                json={},
+                headers={
+                    "Authorization": f"Bearer {jwt_token}",
+                    "X-Super-Admin-Token": token,
+                    "Idempotency-Key": uuid4().hex,
+                },
+            )
+            assert with_token.status_code == 422, with_token.text
+            assert with_token.json()["code"] == "HTTP_ERROR", with_token.text
+            assert with_token.json()["message"] == GUARD_MESSAGE, with_token.text
+    finally:
+        get_settings.cache_clear()
+        deps._settings.cache_clear()
+
+
+async def test_api_key_guard_ordering_live_invalid_401_insufficient_403_and_scoped_422(
+    db_session: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R3.3 live API-key ordering: real DB key lookup (prefix/hash) + real app dependency chain."""
+    from app.api import deps
+
+    tenant = await _seed_tenant(db_session)
+    hasher = ApiKeyHasher(derive_api_key_pepper(deps._settings().jwt_secret))
+    keys: dict[str, str] = {}
+    for name, scopes in (
+        ("guard-read", ["items.read"]),
+        ("guard-adjust", ["inventory.adjustment.create"]),
+    ):
+        material = hasher.generate()
+        await db_session.execute(
+            p.api_key.insert().values(
+                id=uuid4(),
+                tenant_id=tenant,
+                name=name,
+                key_prefix=material.key_prefix,
+                secret_hash=material.secret_hash,
+                scopes=scopes,
+            )
+        )
+        keys[name] = material.full_key
+    await db_session.flush()
+
+    @asynccontextmanager
+    async def _lookup_scope() -> AsyncIterator[Any]:
+        yield db_session
+
+    monkeypatch.setattr(deps, "session_scope", _lookup_scope)
+    app = create_app()
+
+    async def _override_db() -> AsyncIterator[Any]:
+        yield db_session
+
+    app.dependency_overrides[get_db] = _override_db
+    transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        invalid = await client.post(
+            "/api/v1/inventory-adjustments",
+            json={},
+            headers={"X-API-Key": "invalid-key-value", "Idempotency-Key": uuid4().hex},
+        )
+        assert invalid.status_code == 401, invalid.text
+        assert invalid.json()["code"] == "TOKEN_INVALID", invalid.text
+
+        insufficient = await client.post(
+            "/api/v1/inventory-adjustments",
+            json={},
+            headers={"X-API-Key": keys["guard-read"], "Idempotency-Key": uuid4().hex},
+        )
+        assert insufficient.status_code == 403, insufficient.text
+        assert insufficient.json()["code"] == "FORBIDDEN_SCOPE", insufficient.text
+        assert "inventory.adjustment.create" in insufficient.json()["message"], insufficient.text
+
+        guarded = await client.post(
+            "/api/v1/inventory-adjustments",
+            json={},
+            headers={"X-API-Key": keys["guard-adjust"], "Idempotency-Key": uuid4().hex},
+        )
+        assert guarded.status_code == 422, guarded.text
+        assert guarded.json()["code"] == "HTTP_ERROR", guarded.text
+        assert guarded.json()["message"] == GUARD_MESSAGE, guarded.text
