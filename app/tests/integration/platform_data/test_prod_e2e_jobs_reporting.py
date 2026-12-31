@@ -25,7 +25,9 @@ async def test_tenant_jobs_provisioned_and_reporting_refresh_materialises_views(
     tenant = world["tenant_id"]
     counts = await provision_tenant_defaults(db_session, tenant)
     assert counts["job_definitions"] == 59
-    assert counts["approval_definitions"] == 4
+    # 5 defaults: INVENTORY_COUNT, INVENTORY_WORKSHEET, QUALITY_HOLD, WAIVE_INSPECTION (F10/m4),
+    # WARRANTY_CLAIM_OVERRIDE.
+    assert counts["approval_definitions"] == 5
 
     # Tenant-scoped admin job catalogue now contains the migration-seeded jobs (BUG-003 root cause).
     jobs = await ops.list_jobs(db_session, tenant_id=str(tenant))

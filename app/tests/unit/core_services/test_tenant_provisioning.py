@@ -9,6 +9,10 @@ from app.core.tenant_provisioning import (
     TENANT_FLAG_DEFAULTS,
     TENANT_SEQUENCE_DEFAULTS,
     TENANT_SETTING_DEFAULTS,
+    WAIVE_INSPECTION_APPROVAL_DEFINITION,
+    WAIVER_EXTERNAL_REF_EXISTING_TENANT_DEFAULT,
+    WAIVER_EXTERNAL_REF_NEW_TENANT_DEFAULT,
+    WAIVER_EXTERNAL_REF_SETTING_KEY,
     WARRANTY_CLAIM_OVERRIDE_APPROVAL_DEFINITION,
     expected_default_counts,
 )
@@ -24,10 +28,10 @@ ALLOWED_NAMESPACES = {
 def test_expected_counts_are_stable() -> None:
     counts = expected_default_counts()
     assert counts == {
-        "sequences": 38, "settings": 137, "flags": 26, "approval_definitions": 4, "job_definitions": 59,
+        "sequences": 38, "settings": 138, "flags": 26, "approval_definitions": 5, "job_definitions": 59,
     }
     assert len(TENANT_SEQUENCE_DEFAULTS) == 38
-    assert len(TENANT_SETTING_DEFAULTS) == 137
+    assert len(TENANT_SETTING_DEFAULTS) == 138
     assert len(TENANT_FLAG_DEFAULTS) == 26
 
 
@@ -52,6 +56,7 @@ def test_settings_cover_new_namespaces_and_prefixes() -> None:
         ("inventory", "numbered.enabled"), ("inventory", "counts.tolerance_qty"),
         ("inventory", "procurement.match.require_3way"), ("inventory", "replenishment.horizon_days"),
         ("inventory", "wms.max_lines_per_wave"), ("inventory", "quality.hold_status_code"),
+        ("inventory", "quality.waiver_external_ref_enabled"),
         ("inventory", "consigned.payment_trigger_default"), ("inventory", "extensions.upc.auto_assign"),
         ("manufacturing", "bom.max_depth"),
         ("pricing", "allow_base_currency_fallback"),
@@ -108,9 +113,14 @@ def test_default_inventory_worksheet_approval_is_enabled_single_step() -> None:
 
 
 def test_default_hold_and_claim_override_definitions_use_approver_capable_admin_role() -> None:
-    for definition in (QUALITY_HOLD_APPROVAL_DEFINITION, WARRANTY_CLAIM_OVERRIDE_APPROVAL_DEFINITION):
+    for definition in (
+        QUALITY_HOLD_APPROVAL_DEFINITION,
+        WAIVE_INSPECTION_APPROVAL_DEFINITION,
+        WARRANTY_CLAIM_OVERRIDE_APPROVAL_DEFINITION,
+    ):
         assert definition["is_enabled"] is True
         assert definition["condition"] == {}
+        assert definition["priority"] == 100
         steps = definition["steps"]
         assert len(steps) == 1
         assert steps[0]["step"] == 1
@@ -119,3 +129,16 @@ def test_default_hold_and_claim_override_definitions_use_approver_capable_admin_
         # Only the admin template holds ``platform.approval.act`` (the approval-action route scope)
         # together with the domain disposition scopes; requester != approver SoD is enforced.
         assert steps[0]["roles"] == ["admin"]
+
+
+def test_waiver_compat_setting_defaults_pin_strict_for_new_and_compat_for_existing() -> None:
+    """F10/m4: new tenants are strict (false); the existing-tenant backfill pins compat (true)."""
+    assert WAIVER_EXTERNAL_REF_SETTING_KEY == "quality.waiver_external_ref_enabled"
+    assert WAIVER_EXTERNAL_REF_NEW_TENANT_DEFAULT is False
+    assert WAIVER_EXTERNAL_REF_EXISTING_TENANT_DEFAULT is True
+    rows = [
+        (namespace, key, value, value_type)
+        for namespace, key, value, value_type in TENANT_SETTING_DEFAULTS
+        if namespace == "inventory" and key == WAIVER_EXTERNAL_REF_SETTING_KEY
+    ]
+    assert rows == [("inventory", "quality.waiver_external_ref_enabled", False, "boolean")]

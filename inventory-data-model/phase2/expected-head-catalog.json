@@ -11468,6 +11468,20 @@
     {
       "child": "procurement.vendor_credit_line",
       "columns": [
+        "tenant_id",
+        "location_id"
+      ],
+      "name": "fk_location_location_id",
+      "on_delete": "NO ACTION",
+      "target": "traceability.location",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ]
+    },
+    {
+      "child": "procurement.vendor_credit_line",
+      "columns": [
         "tenant_id"
       ],
       "name": "fk_vendor_credit_line_tenant",
@@ -14814,7 +14828,7 @@
       ]
     }
   ],
-  "head": "0045_defaults_approval_rounds",
+  "head": "0047_vendor_credit_location",
   "indexes": [
     {
       "constraint_name": null,
@@ -30501,6 +30515,7 @@
         "amount",
         "item_receipt_line_id",
         "vendor_return_line_id",
+        "location_id",
         "created_at",
         "updated_at",
         "created_by",

@@ -101,11 +101,36 @@ async def test_fresh_tenant_clones_all_defaults_and_replay_is_idempotent(db_sess
         )
     )).one()
     assert fallback[0] is False and str(fallback[1]).upper() == "BOOL"
-    # BUG-024 / BUG-026: default hold + warranty override approval definitions are provisioned.
+    # BUG-024 / BUG-026 / F10/m4: default hold, waiver + warranty override approval definitions
+    # are provisioned.
     doc_types = set((await db_session.execute(
         select(p.approval_definition.c.document_type).where(p.approval_definition.c.tenant_id == tenant_id)
     )).scalars().all())
-    assert {"INVENTORY_COUNT", "INVENTORY_WORKSHEET", "QUALITY_HOLD", "WARRANTY_CLAIM_OVERRIDE"} <= doc_types
+    assert {
+        "INVENTORY_COUNT", "INVENTORY_WORKSHEET", "QUALITY_HOLD", "WAIVE_INSPECTION",
+        "WARRANTY_CLAIM_OVERRIDE",
+    } <= doc_types
+    waiver_def = (await db_session.execute(
+        select(p.approval_definition).where(
+            p.approval_definition.c.tenant_id == tenant_id,
+            p.approval_definition.c.document_type == "WAIVE_INSPECTION",
+        )
+    )).mappings().one()
+    assert waiver_def["is_enabled"] is True and waiver_def["priority"] == 100
+    assert len(waiver_def["steps"]) == 1
+    assert waiver_def["steps"][0]["roles"] == ["admin"]
+    assert waiver_def["steps"][0]["mode"] == "SEQUENTIAL"
+    assert waiver_def["steps"][0]["required_approvals"] == 1
+    # F10/m4: new tenants get the explicit false (strict FS-00-bound waiver) setting.
+    waiver_setting = (await db_session.execute(
+        select(p.tenant_settings.c.value, p.tenant_settings.c.value_type, p.tenant_settings.c.is_default).where(
+            p.tenant_settings.c.tenant_id == tenant_id,
+            p.tenant_settings.c.namespace == "inventory",
+            p.tenant_settings.c.key == "quality.waiver_external_ref_enabled",
+        )
+    )).one()
+    assert waiver_setting[0] is False and str(waiver_setting[1]).upper() == "BOOLEAN"
+    assert waiver_setting[2] is True
     # BUG-003: the SYSTEM-seeded job catalogue is cloned per tenant (e.g. reporting/ledger jobs).
     job_names = set((await db_session.execute(
         select(p.job_definition.c.name).where(p.job_definition.c.tenant_id == tenant_id)
@@ -148,3 +173,45 @@ async def test_backfill_existing_tenant_and_isolation(db_session) -> None:
     }
     replay = await backfill_tenant_defaults(db_session, existing_tenant)
     assert all(value == 0 for value in replay.values())
+    # F10/m4: existing tenants get the WAIVE_INSPECTION definition and an explicit compat=true pin
+    # when their waiver setting row was missing (so legacy external approval refs keep working).
+    doc_types = set((await db_session.execute(
+        select(p.approval_definition.c.document_type).where(
+            p.approval_definition.c.tenant_id == existing_tenant
+        )
+    )).scalars().all())
+    assert "WAIVE_INSPECTION" in doc_types
+    value, value_type = (await db_session.execute(
+        select(p.tenant_settings.c.value, p.tenant_settings.c.value_type).where(
+            p.tenant_settings.c.tenant_id == existing_tenant,
+            p.tenant_settings.c.namespace == "inventory",
+            p.tenant_settings.c.key == "quality.waiver_external_ref_enabled",
+        )
+    )).one()
+    assert value is True and str(value_type).upper() == "BOOLEAN"
+
+
+async def test_backfill_preserves_explicit_waiver_setting_and_is_idempotent(db_session) -> None:
+    """F10/m4: backfill never overwrites an existing explicit compat row (false stays strict)."""
+    tenant_id = await _seed_tenant(db_session, f"OLD-{uuid4().hex[:6]}")
+    await db_session.execute(
+        p.tenant_settings.insert().values(
+            id=uuid4(), tenant_id=tenant_id, namespace="inventory",
+            key="quality.waiver_external_ref_enabled", value=False, value_type="BOOLEAN",
+            is_default=False,
+        )
+    )
+    counts = await backfill_tenant_defaults(db_session, tenant_id)
+    # One setting row already existed (the explicit false waiver compat pin), so backfill inserts
+    # the remaining defaults and never overwrites it.
+    assert counts == {**expected_default_counts(), "settings": expected_default_counts()["settings"] - 1}
+    value = await db_session.scalar(
+        select(p.tenant_settings.c.value).where(
+            p.tenant_settings.c.tenant_id == tenant_id,
+            p.tenant_settings.c.namespace == "inventory",
+            p.tenant_settings.c.key == "quality.waiver_external_ref_enabled",
+        )
+    )
+    assert value is False
+    replay = await backfill_tenant_defaults(db_session, tenant_id)
+    assert all(count == 0 for count in replay.values())

@@ -60,7 +60,8 @@
         "alembic:0041_group_average_consolidation",
         "alembic:0042_source_document_registry",
         "alembic:0043_partition_defaults",
-        "alembic:0045_defaults_approval_rounds"
+        "alembic:0045_defaults_approval_rounds",
+        "alembic:0046_outbox_relay"
       ],
       "flags": [
         "platform.core.enabled"
@@ -742,7 +743,8 @@
       "migrations": [
         "alembic:0015_procurement_vendors",
         "alembic:0016_procurement_ordering",
-        "alembic:0017_procurement_billing"
+        "alembic:0017_procurement_billing",
+        "alembic:0047_vendor_credit_location"
       ],
       "flags": [
         "procurement.p2p.enabled"

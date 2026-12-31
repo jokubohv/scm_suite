@@ -52,6 +52,11 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.modules.inventory_ledger.finance_intents import (
+    is_suppressed,
+    resolve_gl_profile,
+)
+
 MOVEMENT_TYPE_MAP = {
     "RECEIPT": "IN", "VENDOR_RETURN": "OUT", "ADJUSTMENT": "ADJUST", "WORKSHEET": "ADJUST",
     "TRANSFER": "TRANSFER", "TO_FULFILLMENT": "TRANSFER", "TO_RECEIPT": "TRANSFER",
@@ -82,6 +87,19 @@ VALUE_DOCUMENT_MOVEMENTS: dict[str, tuple[str, bool]] = {
     # T-28 drop-ship: COGS value only, never on-hand.
     "T-28": ("VARIANCE", False),
 }
+
+
+def _intent_dict(intent: Any) -> dict[str, Any]:
+    """Serialize an engine ``GLIntent`` for in-posting finance-intent persistence."""
+    return {
+        "posting_rule_id": intent.posting_rule_id,
+        "account_ref": intent.account_ref,
+        "debit": Decimal(intent.debit),
+        "credit": Decimal(intent.credit),
+        "qty": Decimal(intent.qty),
+        "cost_category_id": intent.cost_category_id,
+        "dimensions": dict(intent.dimensions or {}),
+    }
 
 
 class LedgerCostingAdapter:
@@ -214,10 +232,39 @@ class LedgerCostingAdapter:
         period_shifted: bool = False,
         reversal_of_transaction_id: uuid.UUID | str | None = None,
         reversal_of_line_id: uuid.UUID | str | None = None,
+        posting_type: str | None = None,
+        ownership: str | None = None,
+        original_movement_type: str | None = None,
     ) -> dict[str, Any]:
         from app.modules.costing.engine import ValueMovement, assert_group_worksheet_allowed, q12
 
         raw_type = str(movement_type).upper()
+        # F2/F7: resolve the canonical posting rule + opaque account refs for this posting line
+        # (FS-04 §5.18) and hand them to the engine on the ValueMovement so ``result.gl_intents``
+        # is already the canonical, balanced instruction set persisted in the posting transaction.
+        profile = resolve_gl_profile(
+            posting_type=posting_type,
+            movement_type=raw_type,
+            ownership=ownership,
+            qty=qty,
+            qty_class=qty_class,
+            reversal_of_movement_type=original_movement_type,
+        )
+        # F2 T-10/T-11: only the ON_HAND leg emits the XFROUT/XFRIN reclassification; the paired
+        # IN_TRANSIT leg is still valued by costing but emits no finance instruction (emit_gl=False
+        # in the engine), so the posting nets Dr IN_TRANSIT/Cr ASSET (T-10) or Dr ASSET/Cr
+        # IN_TRANSIT (T-11) once and engine instruction count still equals persisted rows.
+        is_transit_leg_suppressed = (
+            str(posting_type or "").strip().upper() in {"T-10", "T-11"}
+            and str(qty_class or "").strip().upper() == "IN_TRANSIT"
+        )
+        gl_override: dict[str, Any] = {
+            "posting_rule_id": (profile.posting_rule_id or "") if profile else "",
+            "asset_account_ref": profile.asset_account_ref if profile else "ASSET",
+            "offset_account_ref": profile.offset_account_ref if profile else "",
+            "variance_account_ref": profile.variance_account_ref if profile else "VARIANCE",
+            "emit_gl": not is_transit_leg_suppressed,
+        }
         mapped_type = MOVEMENT_TYPE_MAP.get(raw_type)
         if mapped_type is None:
             mapped_type = "IN" if qty >= 0 else "OUT"
@@ -331,6 +378,7 @@ class LedgerCostingAdapter:
                 lot_id=str(lot_id) if lot_id else None, serial_id=str(serial_id) if serial_id else None,
                 source_line_id=str(line_id), value_delta=value_delta, unit_cost=unit_cost,
                 affects_inventory=False, reason=reason,
+                **gl_override,
             )
         else:
             movement = ValueMovement(
@@ -349,6 +397,7 @@ class LedgerCostingAdapter:
                     raw_type == "WORKSHEET" and ctx.costing_method in {"FIFO", "LIFO"}
                 ),
                 affects_inventory=True, reason=reason,
+                **gl_override,
             )
         result = self.port.value_movement(movement, ctx, state, layers, settings)
         persisted = await self.repository.persist_value_result(
@@ -367,7 +416,16 @@ class LedgerCostingAdapter:
                 abs(Decimal(str(result.value_delta))),
                 bool(result.estimated),
             )
-        return {"unit_cost": result.unit_cost, "value_delta": result.value_delta, "persisted": persisted, "estimated": result.estimated}
+        gl_intents = (
+            [] if is_suppressed(profile) else [_intent_dict(intent) for intent in result.gl_intents]
+        )
+        return {
+            "unit_cost": result.unit_cost,
+            "value_delta": result.value_delta,
+            "persisted": persisted,
+            "estimated": result.estimated,
+            "gl_intents": gl_intents,
+        }
 
     async def _current_active_standard_cost(self, item_id: uuid.UUID) -> Decimal | None:
         """Sum the latest ACTIVE cost version's standard costs, ignoring as-of windows.
@@ -541,7 +599,7 @@ class LedgerCostingAdapter:
             await self.session.execute(
                 text(
                     "SELECT id, line_number, item_id, location_id, inventory_status_id, qty_class, "
-                    "qty_base, value_base, movement_type, lot_id, serial_id "
+                    "qty_base, value_base, movement_type, lot_id, serial_id, ownership "
                     "FROM inventory_ledger.inventory_transaction_line "
                     "WHERE tenant_id = :tenant AND inventory_transaction_id = :txn ORDER BY line_number, id"
                 ),
@@ -569,6 +627,17 @@ class LedgerCostingAdapter:
         recorded: list[dict[str, Any]] = []
         skipped: list[str] = []
         settings = await self.settings()
+        profile = resolve_gl_profile(
+            posting_type=posting,
+            movement_type=movement_kind,
+            ownership="OWNED",
+        )
+        gl_override: dict[str, Any] = {
+            "posting_rule_id": (profile.posting_rule_id or "") if profile else "",
+            "asset_account_ref": profile.asset_account_ref if profile else "ASSET",
+            "offset_account_ref": profile.offset_account_ref if profile else "",
+            "variance_account_ref": profile.variance_account_ref if profile else "VARIANCE",
+        }
         for line in lines:
             line_id = str(line["id"])
             if line_id in already:
@@ -616,6 +685,7 @@ class LedgerCostingAdapter:
                 value_delta=value_delta,
                 affects_inventory=line_affects_inventory,
                 reason=f"{posting} {txn['source_doc_type'] or ''}".strip(),
+                **gl_override,
             )
             result = self.port.value_movement(movement, ctx, state, layers, settings)
             persisted = await self.repository.persist_value_result(
@@ -635,6 +705,11 @@ class LedgerCostingAdapter:
                     "item_cost_id": item_cost_id,
                     "value_delta": format(Decimal(str(result.value_delta)), "f"),
                     "entries": persisted.get("entry_count", 0),
+                    "gl_intents": (
+                        []
+                        if is_suppressed(profile)
+                        else [_intent_dict(intent) for intent in result.gl_intents]
+                    ),
                 }
             )
         return {

@@ -3,6 +3,7 @@
 Enforces the FS-00 declarative approval engine for domain controls whose setting requires approval:
 
 * ``QUALITY_HOLD`` (FS-12 DM-QA-01 / C-11; ``inventory.quality.hold_requires_approval``)
+* ``WAIVE_INSPECTION`` (FS-12 DM-QA-01 / C-11, F10/m4; bind-time waiver approval, strict mode)
 * ``WARRANTY_CLAIM_OVERRIDE`` (FS-14 DM-EXT-02 / C-8; ``extensions.claims.override_requires_approval``)
 
 Flow (one consistent contract for callers):
@@ -14,9 +15,10 @@ Flow (one consistent contract for callers):
    * ``APPROVED`` -> the gate returns approved (retry after ``/approvals/{id}/actions`` applies);
    * ``PENDING`` -> the gate returns pending (caller must not mutate state);
    * missing / ``REJECTED`` / ``CANCELLED`` -> a fresh request round is submitted (requires an enabled
-     matching definition; **fail closed** with 409 ``APPROVAL_DEFINITION_MISSING`` when none exists or
-     when the definition resolves to auto-approval). The prior terminal request/actions are retained
-     unchanged (append-only; see BUG-019 round semantics).
+   matching definition; **fail closed** with 409 ``APPROVAL_DEFINITION_MISSING`` when none exists,
+   when the only matching definitions have no usable approval steps, or when the definition resolves
+   to auto-approval). The prior terminal request/actions are retained unchanged (append-only; see
+   BUG-019 round semantics).
 
 SoD (requester != approver) and step authorization are enforced by
 :class:`app.core.approvals.ApprovalService.decide` when the request is approved through
@@ -88,7 +90,16 @@ async def _matching_definition_exists(
         .order_by(p.approval_definition.c.priority.desc(), p.approval_definition.c.created_at)
     )
     for row in result.mappings().all():
-        if fs00.match_condition(row["condition"], context):
+        if not fs00.match_condition(row["condition"], context):
+            continue
+        # Fail closed on a degenerate definition: an enabled matching definition with no usable
+        # approval steps (e.g. ``steps: []`` or malformed) must not resolve to auto-approval or to
+        # an implicit default step. Treat it as no matching definition -> APPROVAL_DEFINITION_MISSING.
+        try:
+            steps = fs00.normalize_steps(row["steps"])
+        except (TypeError, ValueError):
+            continue
+        if steps:
             return True
     return False
 

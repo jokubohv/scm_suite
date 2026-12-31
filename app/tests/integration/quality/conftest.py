@@ -174,17 +174,21 @@ async def seeded(db_session: Any) -> dict[str, Any]:
                 tenant_id=tenant_id, user_id=user_id, role_id=role_id
             )
         )
-    await db_session.execute(
-        insert(platform_models.approval_definition).values(
-            id=uuid4(), tenant_id=tenant_id, document_type="QUALITY_HOLD",
-            name="Default quality hold approval", condition={},
-            steps=[{
-                "step": 1, "name": "Quality hold approval", "mode": "SEQUENTIAL",
-                "roles": ["admin"], "required_approvals": 1,
-            }],
-            is_enabled=True, priority=100,
+    for doc_type, name, step_name in (
+        ("QUALITY_HOLD", "Default quality hold approval", "Quality hold approval"),
+        ("WAIVE_INSPECTION", "Default inspection waiver approval", "Inspection waiver approval"),
+    ):
+        await db_session.execute(
+            insert(platform_models.approval_definition).values(
+                id=uuid4(), tenant_id=tenant_id, document_type=doc_type,
+                name=name, condition={},
+                steps=[{
+                    "step": 1, "name": step_name, "mode": "SEQUENTIAL",
+                    "roles": ["admin"], "required_approvals": 1,
+                }],
+                is_enabled=True, priority=100,
+            )
         )
-    )
     await db_session.flush()
     return {
         **data,

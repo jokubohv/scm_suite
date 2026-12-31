@@ -30,7 +30,7 @@ def test_fk_appendix_is_current_and_covers_post_phase2_metadata_fks() -> None:
     committed = json.loads(FK_EDGES.read_text(encoding="utf-8"))
     assert committed == expected, "fk_edges.json is stale; run tools/refresh_fk_appendix.py"
     meta = committed["meta"]
-    assert meta["oracle_head"] == "0045_defaults_approval_rounds"
+    assert meta["oracle_head"] == "0047_vendor_credit_location"
     assert meta["migration_only_fk_total"] == 43
     assert meta["metadata_fk_total_all_targets"] == 257
     assert meta["installed_fk_total_expected"] == 300

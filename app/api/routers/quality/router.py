@@ -800,6 +800,7 @@ async def waive_inspection(
             reason=str(body.get("reason") or ""),
             approval_ref=body.get("approval_ref"),
             actor_id=principal.identity_id,
+            requested_by=principal.app_user_id,
         ),
         envelope="inspection",
     )

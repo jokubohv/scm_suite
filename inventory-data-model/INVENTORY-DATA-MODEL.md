@@ -9,7 +9,7 @@
 > It keeps the proven spines — tenant-first keys, append-only ledger, derived balances, numbered inventory,
 > snapshot counts, cost sub-ledger, ownership as a dimension — and makes their rules explicit.
 > It was originally reconciled to the runtime API at `8058075` and the 32-revision Alembic head
-> `0032_currency_global_writes`; **current as-built is head `0045_defaults_approval_rounds` (45 revisions)** — see
+> `0032_currency_global_writes`; **current as-built is head `0047_vendor_credit_location` (47 revisions; 0046 adds outbox relay functions only, 0047 adds the vendor-credit-line location FK)** — see
 > [STATUS.md](STATUS.md), [README.md](README.md) and [phase4/PHASE4-STATUS.md](phase4/PHASE4-STATUS.md) for the
 > current counts and closure state. Where the product still needs a decision, the decision is in
 > [`GAP-REMEDIATION-PLAN.md`](GAP-REMEDIATION-PLAN.md), not hidden in a table.
@@ -163,7 +163,7 @@ The core ERD in [`inventory-erd.mmd`](inventory-erd.mmd) shows 39 principal enti
 relationships (those whose supporting endpoints are omitted). The JSON's `relationships` list is **selective** and
 carries enforcement labels (`fk`, `fk_migration`, `logical`, `derived`); the **complete as-built cross-entity FK
 edge set** is in `foreign_key_appendix` — **151 edges over 135 entity pairs** (116 metadata + 35 migration), plus **43 migration-only constraints**
-(35 of the 43 are cross-entity; 257 metadata + 43 = 300 installed core FKs at head 0043; neither the registry nor 0043 adds an FK; R-31 aligned metadata FK names to the installed 0043 DDL names, so `name_drifted_metadata_fks` is now empty — metadata-only alignment, no rename migration). The appendix is generated
+(35 of the 43 are cross-entity; 257 metadata + 43 = 300 installed core FKs at head 0047; the source registry and migrations 0043/0046 add no core FK and 0047 adds one non-core FK (`procurement.vendor_credit_line.location_id → traceability.location`), so the installed oracle total is 869; R-31 aligned metadata FK names to the installed 0044 DDL names, so `name_drifted_metadata_fks` is now empty — metadata-only alignment, no rename migration). The appendix is generated
 from [`verification/fk_edges.json`](verification/fk_edges.json) and checked by the validator.
 
 ### 5.1 Item & unit context

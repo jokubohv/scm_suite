@@ -2350,6 +2350,34 @@ class ProcurementService:
         )
         return _as_uuid(value) if value else None
 
+    async def _require_credit_location(self, location_id: Any) -> uuid.UUID:
+        """Validate an explicit vendor-credit line location within the caller's tenant (F6).
+
+        Unknown and cross-tenant ids are indistinguishable (404 NOT_FOUND, never revealing another
+        tenant's rows); inactive locations and the UNALLOCATED sentinel are 422 VALIDATION_FAILED.
+        """
+        try:
+            value = _as_uuid(location_id)
+        except (TypeError, ValueError) as exc:
+            raise ValidationFailed("location_id must be a valid UUID") from exc
+        row = await self._one(
+            "SELECT id, is_inactive, is_unallocated FROM traceability.location "
+            "WHERE tenant_id = :tenant_id AND id = :id",
+            id=value,
+        )
+        if row is None:
+            raise NotFound("location not found")
+        if bool(row.get("is_inactive")):
+            raise ValidationFailed(
+                "location is inactive", details={"location_id": str(value), "line_location": True}
+            )
+        if bool(row.get("is_unallocated")):
+            raise ValidationFailed(
+                "UNALLOCATED location cannot be used for vendor credit lines",
+                details={"location_id": str(value), "line_location": True},
+            )
+        return value
+
     async def _over_receipt_limit(self, po_line: Mapping[str, Any]) -> Decimal:
         ordered = dec(po_line["qty_ordered"])
         if not await self._flag("procurement.allow_over_receipt", False) and not await self._setting(
@@ -3882,7 +3910,12 @@ class ProcurementService:
             unit_price = money(line.get("unit_price") or 0)
             amount = money(line["amount"]) if line.get("amount") is not None else money(qty_value * unit_price)
             total += amount
-            prepared.append((index, line, qty_value, unit_price, amount))
+            # F6: validate every explicit line location before any header/line row is written, so a
+            # rejected location leaves no partial vendor_credit or vendor_credit_line row behind.
+            line_location = None
+            if line.get("location_id"):
+                line_location = await self._require_credit_location(line["location_id"])
+            prepared.append((index, line, qty_value, unit_price, amount, line_location))
         await self._exec(
             """
             INSERT INTO procurement.vendor_credit
@@ -3904,14 +3937,14 @@ class ProcurementService:
             memo=data.get("memo"),
             actor=_as_uuid(actor_id) if actor_id else None,
         )
-        for index, line, qty_value, unit_price, amount in prepared:
+        for index, line, qty_value, unit_price, amount, line_location in prepared:
             await self._exec(
                 """
                 INSERT INTO procurement.vendor_credit_line
                     (id, tenant_id, vendor_credit_id, line_number, item_id, expense_account_ref, qty, unit_price, amount,
-                     item_receipt_line_id, vendor_return_line_id)
+                     item_receipt_line_id, vendor_return_line_id, location_id)
                 VALUES (:id, :tenant_id, :credit, :line, :item, :expense_ref, :qty, :price, :amount, :receipt_line,
-                        :return_line)
+                        :return_line, :location)
                 """,
                 id=uuid.uuid4(),
                 credit=credit_id,
@@ -3923,6 +3956,7 @@ class ProcurementService:
                 amount=amount,
                 receipt_line=_as_uuid(line["item_receipt_line_id"]) if line.get("item_receipt_line_id") else None,
                 return_line=_as_uuid(line["vendor_return_line_id"]) if line.get("vendor_return_line_id") else None,
+                location=line_location,
             )
         await self._audit(
             "vendor_credit.created", "procurement.vendor_credit", credit_id, {"total": str(money(total))}, actor_id
@@ -4055,7 +4089,15 @@ class ProcurementService:
         return await self._po_ship_to(return_line.get("purchase_order_line_id"))
 
     async def _credit_line_location(self, credit: Mapping[str, Any], line: Mapping[str, Any]) -> Any:
-        """Resolve the T-05 posting location from the linked return/receipt/PO (BUG-008)."""
+        """Resolve the T-05 posting location for a credit line.
+
+        F6 order: explicit line ``location_id`` (re-validated at posting time) -> linked
+        return/receipt/PO/bill (BUG-008) -> caller's non-UNALLOCATED fallback. Resolution is
+        per-line, so a multi-line credit with partial explicit locations deterministically posts
+        each line to its own resolved location (explicit where supplied, linked/fallback otherwise).
+        """
+        if line.get("location_id"):
+            return await self._require_credit_location(line["location_id"])
         if line.get("vendor_return_line_id"):
             return_line = await self._one(
                 "SELECT * FROM procurement.vendor_return_authorization_line WHERE tenant_id = :tenant_id AND id = :id",

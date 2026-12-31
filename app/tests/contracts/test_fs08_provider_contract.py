@@ -36,6 +36,7 @@ def test_contract_metadata_versions_and_migrations() -> None:
         "alembic:0015_procurement_vendors",
         "alembic:0016_procurement_ordering",
         "alembic:0017_procurement_billing",
+        "alembic:0047_vendor_credit_location",
     ]
     assert len(EVENT_TYPES) == 15
     assert len(JOB_NAMES) == 4

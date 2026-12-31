@@ -262,31 +262,6 @@ class ConsignedService:
             raise NotFound(f"{label} not found")
         return row
 
-    async def _finance_intent(
-        self, *, transfer: Mapping[str, Any], rule: str, account_ref: str, amount: Decimal, debit: bool, line_no: int
-    ) -> None:
-        currency = transfer.get("currency_code") or await self._scalar(
-            "SELECT currency_code FROM consigned.consignment_agreement WHERE tenant_id = :tenant_id AND id = :id",
-            id=_as_uuid(transfer.get("consignment_agreement_id") or transfer.get("agreement_id")),
-        ) or "USD"
-        await self._exec(
-            """
-            INSERT INTO platform.finance_journal_intent
-                (id, tenant_id, intent_line_no, source_doc_type, source_doc_id, posting_rule_id, account_ref,
-                 debit_amount_base, credit_amount_base, currency_code, exchange_rate, status, recorded_at)
-            VALUES (:id, :tenant_id, :line, 'CONSIGNMENT_TRANSFER', :transfer, :rule, :account, :debit, :credit,
-                    :currency, 1, 'RECORDED', now())
-            """,
-            id=uuid.uuid4(),
-            line=line_no,
-            transfer=_as_uuid(transfer["id"]),
-            rule=rule,
-            account=account_ref,
-            debit=amount if debit else ZERO,
-            credit=ZERO if debit else amount,
-            currency=currency,
-        )
-
     # ------------------------------------------------------------------------------ agreements --
     async def create_agreement(
         self, data: Mapping[str, Any], *, actor_id: str | None = None, idempotency_key: str | None = None
@@ -1140,57 +1115,11 @@ class ConsignedService:
                         "value": _num(line["value_base"]),
                     },
                 )
-            await self._finance_intent(
-                transfer=transfer,
-                rule="CONSOWN",
-                account_ref="CONSIGNED_INVENTORY",
-                amount=dec(
-                    transfer.get("total_value") or sum((dec(line["value_base"]) for line in transfer["lines"]), ZERO)
-                ),
-                debit=True,
-                line_no=1,
-            )
-            await self._finance_intent(
-                transfer=transfer,
-                rule="CONSOWN",
-                account_ref="ACCOUNTS_PAYABLE",
-                amount=dec(
-                    transfer.get("total_value") or sum((dec(line["value_base"]) for line in transfer["lines"]), ZERO)
-                ),
-                debit=False,
-                line_no=2,
-            )
-        elif transfer_type == "RECEIPT_TO_CONSIGNED":
-            total = sum((dec(line["value_base"]) for line in transfer["lines"]), ZERO)
-            await self._finance_intent(
-                transfer=transfer,
-                rule="CONSRCPT",
-                account_ref="CONSIGNED_INVENTORY",
-                amount=total,
-                debit=True,
-                line_no=1,
-            )
-            await self._finance_intent(
-                transfer=transfer, rule="CONSRCPT", account_ref="CONSIGNED_OFFSET", amount=total, debit=False, line_no=2
-            )
-        elif transfer_type == "ADJUST":
-            total = sum((dec(line["value_base"]) for line in transfer["lines"]), ZERO)
-            await self._finance_intent(
-                transfer=transfer,
-                rule="CONSADJ",
-                account_ref="CONSIGNED_ADJUSTMENT",
-                amount=total,
-                debit=True,
-                line_no=1,
-            )
-            await self._finance_intent(
-                transfer=transfer,
-                rule="CONSADJ",
-                account_ref="CONSIGNED_INVENTORY",
-                amount=total,
-                debit=False,
-                line_no=2,
-            )
+            # F2 / DM-PLAT-11 / INV-29: finance journal intents for consigned postings are persisted
+            # by the ledger posting transaction itself (one canonical engine instruction row per
+            # line, keyed to inventory_transaction_id, rules CONSRCPT/CONSOWN/CONSADJ). The former
+            # document-level writer here duplicated that set without a transaction link; the ledger
+            # hook is now the single writer.
         await self._audit(
             f"consigned.transfer.posted.{transfer_type.lower()}",
             "consigned.consignment_ownership_transfer",

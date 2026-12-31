@@ -9,12 +9,22 @@ Configurable defaults: ``INVENTORY_COUNT_APPROVAL_DEFINITION`` and
 ``INVENTORY_WORKSHEET_APPROVAL_DEFINITION`` are the enabled single-step definitions inserted by
 provisioning (FS-07 count approvals and FS-04 worksheet approvals); ``QUALITY_HOLD`` and
 ``WARRANTY_CLAIM_OVERRIDE`` definitions are provisioned for FS-12 hold approvals (BUG-024) and
-FS-14 claim overrides (BUG-026). Override them per tenant by editing the definition row
-(``platform.approval_definition``) or pass explicit ``name/steps`` to
+FS-14 claim overrides (BUG-026); ``WAIVE_INSPECTION`` is provisioned for FS-12 inspection waivers
+(F10/m4) so waivers bind to the FS-00 approval engine. Override them per tenant by editing the
+definition row (``platform.approval_definition``) or pass explicit ``name/steps`` to
 :func:`provision_tenant_defaults` (count definition); provisioning never overwrites an existing
 definition. Existing tenants get the defaults via migration ``0045`` / the backfill CLI
 (``python -m app.seed.backfill`` / :func:`backfill_tenant_defaults`) or by creating an enabled
-definition through the platform approval-definition admin API.
+definition through the platform approval-definition admin API. The F10/m4 ``WAIVE_INSPECTION``
+definition and waiver compatibility pin are post-``0045`` additions (no migration): existing tenants
+receive them through the backfill CLI.
+
+Waiver compatibility setting (F10/m4): ``inventory`` / ``quality.waiver_external_ref_enabled``
+keeps the legacy free-text external ``approval_ref`` waiver path available for existing callers.
+New tenants are provisioned with the setting ``false`` (waivers bind to FS-00 ``WAIVE_INSPECTION``
+requests). Existing tenants keep compatibility: :func:`backfill_tenant_defaults` /
+:func:`provision_all_tenants` seed the missing row as ``true`` (and the quality service resolves a
+missing row to compat-on as well), while any existing explicit row is never overwritten.
 
 Provisioning also clones the SYSTEM-seeded ``platform.job_definition`` catalogue into every tenant
 (BUG-003; the tenant admin job API is tenant-scoped) and normalises stored setting values to native
@@ -93,6 +103,26 @@ QUALITY_HOLD_APPROVAL_DEFINITION: dict[str, Any] = {
     "priority": 100,
 }
 
+#: Enabled single-step default approval definition for quality inspection waivers (FS-12 DM-QA-01 /
+#: C-11, F10/m4). Like ``QUALITY_HOLD``, the step names ``admin`` because only the admin role template
+#: holds ``platform.approval.act`` (the route guard for ``POST /api/v1/approvals/{id}/actions``)
+#: together with ``quality.disposition``; requester != approver SoD is enforced by the approval service.
+WAIVE_INSPECTION_APPROVAL_DEFINITION: dict[str, Any] = {
+    "name": "Default inspection waiver approval",
+    "condition": {},
+    "steps": [
+        {
+            "step": 1,
+            "name": "Inspection waiver approval",
+            "mode": "SEQUENTIAL",
+            "roles": ["admin"],
+            "required_approvals": 1,
+        }
+    ],
+    "is_enabled": True,
+    "priority": 100,
+}
+
 #: Enabled single-step default approval definition for warranty claim overrides (FS-14 DM-EXT-02).
 WARRANTY_CLAIM_OVERRIDE_APPROVAL_DEFINITION: dict[str, Any] = {
     "name": "Default warranty claim override approval",
@@ -109,6 +139,13 @@ WARRANTY_CLAIM_OVERRIDE_APPROVAL_DEFINITION: dict[str, Any] = {
     "is_enabled": True,
     "priority": 100,
 }
+
+#: F10/m4 waiver external-ref compatibility setting (namespace ``inventory``, boolean). New tenants
+#: are provisioned ``false`` (FS-00-bound waivers); existing tenants are backfilled/``true`` and a
+#: missing row resolves compat-on so legacy callers keep posting free-text external approval refs.
+WAIVER_EXTERNAL_REF_SETTING_KEY = "quality.waiver_external_ref_enabled"
+WAIVER_EXTERNAL_REF_NEW_TENANT_DEFAULT = False
+WAIVER_EXTERNAL_REF_EXISTING_TENANT_DEFAULT = True
 
 TENANT_SETTING_DEFAULTS: tuple[tuple[str, str, object, str], ...] = (
     ('inventory', 'negative_inventory_policy', 'BLOCK', 'STRING'),
@@ -232,6 +269,9 @@ TENANT_SETTING_DEFAULTS: tuple[tuple[str, str, object, str], ...] = (
     ('inventory', 'quality.inspection_assignment', 'MANUAL', 'text'),
     ('inventory', 'quality.hold_requires_approval', True, 'boolean'),
     ('inventory', 'quality.hold_release_status_code', 'AVAILABLE', 'text'),
+    # F10/m4: new tenants bind waivers to FS-00 (false); existing tenants are backfilled with true and
+    # a missing row resolves compat-on (see WAIVER_EXTERNAL_REF_* constants).
+    ('inventory', WAIVER_EXTERNAL_REF_SETTING_KEY, False, 'boolean'),
     ('inventory', 'consigned.assembly_incompatible_guard', 'true', 'boolean'),
     ('inventory', 'consigned.default_consigned_status_code', 'CONSIGNED_GOOD', 'string'),
     ('inventory', 'consigned.default_owned_status_code', 'AVAILABLE', 'string'),
@@ -468,6 +508,15 @@ async def _insert_quality_hold_approval(session: AsyncSession, tenant_id: uuid.U
     )
 
 
+async def _insert_waive_inspection_approval(session: AsyncSession, tenant_id: uuid.UUID) -> bool:
+    return await _insert_approval_definition(
+        session,
+        tenant_id,
+        document_type="WAIVE_INSPECTION",
+        definition=WAIVE_INSPECTION_APPROVAL_DEFINITION,
+    )
+
+
 async def _insert_warranty_claim_override_approval(session: AsyncSession, tenant_id: uuid.UUID) -> bool:
     return await _insert_approval_definition(
         session,
@@ -536,8 +585,10 @@ async def provision_tenant_defaults(
     include_count_approval: bool = True,
     include_worksheet_approval: bool = True,
     include_hold_approval: bool = True,
+    include_waive_inspection_approval: bool = True,
     include_claim_override_approval: bool = True,
     include_job_definitions: bool = True,
+    existing_tenant: bool = False,
     approval_name: str | None = None,
     approval_steps: Sequence[Mapping[str, Any]] | None = None,
     approval_condition: Mapping[str, Any] | None = None,
@@ -546,6 +597,11 @@ async def provision_tenant_defaults(
 
     Safe for new tenants (called by the platform-admin create flow) and for existing tenants (backfill
     CLI). Returns inserted counts; existing rows are never modified, so replay is a no-op.
+
+    ``existing_tenant=True`` is the existing-tenant backfill mode: the missing F10/m4 waiver
+    external-ref compatibility setting is seeded ``True`` instead of the new-tenant default ``False``
+    so legacy callers (and the production E2E golden path) keep using free-text external approval
+    refs; any existing row is still left untouched.
     """
     tenant_uuid = tenant_id if isinstance(tenant_id, uuid.UUID) else uuid.UUID(str(tenant_id))
     if tenant_uuid == SYSTEM_TENANT_ID:
@@ -558,7 +614,16 @@ async def provision_tenant_defaults(
             counts["sequences"] += int(await _insert_sequence(session, tenant_uuid, doc_type, prefix, padding))
     if include_settings:
         for namespace, key, value, value_type in TENANT_SETTING_DEFAULTS:
-            counts["settings"] += int(await _insert_setting(session, tenant_uuid, namespace, key, value, value_type))
+            seeded_value = value
+            if (
+                existing_tenant
+                and namespace == "inventory"
+                and key == WAIVER_EXTERNAL_REF_SETTING_KEY
+            ):
+                seeded_value = WAIVER_EXTERNAL_REF_EXISTING_TENANT_DEFAULT
+            counts["settings"] += int(
+                await _insert_setting(session, tenant_uuid, namespace, key, seeded_value, value_type)
+            )
     if include_flags:
         for flag_key in TENANT_FLAG_DEFAULTS:
             counts["flags"] += int(await _insert_flag(session, tenant_uuid, flag_key))
@@ -576,6 +641,10 @@ async def provision_tenant_defaults(
         counts["approval_definitions"] += int(
             await _insert_quality_hold_approval(session, tenant_uuid)
         )
+    if include_waive_inspection_approval:
+        counts["approval_definitions"] += int(
+            await _insert_waive_inspection_approval(session, tenant_uuid)
+        )
     if include_claim_override_approval:
         counts["approval_definitions"] += int(
             await _insert_warranty_claim_override_approval(session, tenant_uuid)
@@ -586,8 +655,12 @@ async def provision_tenant_defaults(
 
 
 async def backfill_tenant_defaults(session: AsyncSession, tenant_id: uuid.UUID | str) -> dict[str, int]:
-    """Existing-tenant backfill path (used by ``python -m app.seed.backfill``)."""
-    return await provision_tenant_defaults(session, tenant_id)
+    """Existing-tenant backfill path (used by ``python -m app.seed.backfill``).
+
+    Inserts the F10/m4 ``WAIVE_INSPECTION`` approval definition and pins the missing waiver
+    external-ref compatibility setting to ``true`` (existing explicit rows are preserved).
+    """
+    return await provision_tenant_defaults(session, tenant_id, existing_tenant=True)
 
 
 async def provision_all_tenants(session: AsyncSession) -> dict[str, dict[str, int]]:
@@ -595,7 +668,7 @@ async def provision_all_tenants(session: AsyncSession) -> dict[str, dict[str, in
     rows = await session.execute(select(p.tenant.c.id).where(p.tenant.c.id != SYSTEM_TENANT_ID).order_by(p.tenant.c.created_at))
     result: dict[str, dict[str, int]] = {}
     for (tenant_id,) in rows.all():
-        result[str(tenant_id)] = await provision_tenant_defaults(session, tenant_id)
+        result[str(tenant_id)] = await provision_tenant_defaults(session, tenant_id, existing_tenant=True)
     return result
 
 
@@ -607,7 +680,7 @@ def expected_default_counts() -> dict[str, int]:
         "sequences": len(TENANT_SEQUENCE_DEFAULTS),
         "settings": len(TENANT_SETTING_DEFAULTS),
         "flags": len(TENANT_FLAG_DEFAULTS),
-        "approval_definitions": 4,
+        "approval_definitions": 5,
         "job_definitions": len(SEEDED_JOB_NAMES),
     }
 
@@ -620,6 +693,10 @@ __all__ = [
     "TENANT_FLAG_DEFAULTS",
     "TENANT_SEQUENCE_DEFAULTS",
     "TENANT_SETTING_DEFAULTS",
+    "WAIVE_INSPECTION_APPROVAL_DEFINITION",
+    "WAIVER_EXTERNAL_REF_EXISTING_TENANT_DEFAULT",
+    "WAIVER_EXTERNAL_REF_NEW_TENANT_DEFAULT",
+    "WAIVER_EXTERNAL_REF_SETTING_KEY",
     "WARRANTY_CLAIM_OVERRIDE_APPROVAL_DEFINITION",
     "backfill_tenant_defaults",
     "expected_default_counts",

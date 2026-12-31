@@ -114,6 +114,15 @@ def _contracts_for_path(path: str) -> list[str]:
     return ["platform.core"]
 
 
+#: Implemented operations whose contract operationId was intentionally aligned to the live runtime
+#: operationId by a prior remediation (see contracts/CHANGELOG.md, BUG-029 / production E2E
+#: remediation: DELETE /api/v1/document-links/{link_id}). Keep this explicit so a fragment rebuild
+#: does not silently revert the published contract ID to the pre-C0 FS-00 spec ID.
+RUNTIME_OPERATION_ID_ROUTES: frozenset[tuple[str, str]] = frozenset(
+    {("delete", "/api/v1/document-links/{link_id}")}
+)
+
+
 def build_platform_fragment() -> dict[str, Any]:
     from app.api.main import app
     from app.core.security.scopes import ScopeRegistry
@@ -165,10 +174,19 @@ def build_platform_fragment() -> dict[str, Any]:
                 missing_meta.append(f"{method.upper()} {raw_path}")
                 continue
             resolved = _resolve_ref(operation, components)
+            runtime_operation_id = (
+                operation.get("operationId")
+                if (method, raw_path) in RUNTIME_OPERATION_ID_ROUTES
+                else None
+            )
             new_operation: dict[str, Any] = {
                 "tags": list(operation.get("tags") or []),
                 "summary": operation.get("summary") or f"{method.upper()} {raw_path}",
-                "operationId": spec_operation_ids.get((method, raw_path)) or operation.get("operationId"),
+                "operationId": (
+                    runtime_operation_id
+                    or spec_operation_ids.get((method, raw_path))
+                    or operation.get("operationId")
+                ),
                 "x-feature-set": "FS-00",
                 "x-contracts": _contracts_for_path(raw_path),
                 "x-implemented": True,

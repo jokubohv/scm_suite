@@ -601,6 +601,24 @@ def _changelog(model: ContractModel) -> str:
 
 All provided contracts are semver'd; changes are additive within a major version (framework §5).
 
+## Post-E2E follow-ups — 2026-12-30 (F6 vendor-credit explicit location; migration 0047)
+
+- **FS-08 vendor credits (F6 — additive):** `POST /api/v1/vendor-credits` line input
+  (`VendorCreditLineCreate`, inlined in the request `lines` items) gains optional
+  `location_id` (UUID|null). `VendorCreditOut.lines` is now declared as
+  `list[VendorCreditLineOut] | None` and each credit line output carries optional
+  `location_id`, exposed on create, GET detail and post/apply responses. Existing callers that
+  omit `location_id` keep the linked return/receipt/PO/bill resolution and the
+  non-UNALLOCATED fallback; an explicit line location must be an active, non-UNALLOCATED location
+  of the caller's tenant (unknown/cross-tenant 404 `NOT_FOUND`, inactive/UNALLOCATED 422
+  `VALIDATION_FAILED`) and wins over linked documents. No paths or operations added/removed and
+  no required fields added; paths/operations unchanged at **995 / 1,282**, contract/runtime drift
+  0. Regenerated the `procurement` fragment/aggregate and `deployment/runtime.openapi.json`.
+- **Migration 0047 (`0047_vendor_credit_location`):** nullable
+  `procurement.vendor_credit_line.location_id` with tenant-scoped composite FK
+  `fk_location_location_id` to `traceability.location (tenant_id, id)`; guarded upgrade/downgrade.
+  Migration head **0047_vendor_credit_location (47 revisions; after 0046_outbox_relay)**.
+
 ## Production E2E remediation — 2026-12-29 (migration 0045; approval rounds, defaults, FS-04 availability filter, FS-01 schema fixes)
 
 - **FS-00 provenance links (BUG-029):** document-link writes (`POST /api/v1/document-links`,

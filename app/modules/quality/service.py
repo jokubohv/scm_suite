@@ -53,6 +53,10 @@ __all__ = [
 
 CONTRACT_VERSION = "1.0.0"
 DOMAIN_FLAG = "quality.management.enabled"
+#: F10/m4 compatibility switch (``inventory`` / ``quality.waiver_external_ref_enabled``). New tenants
+#: are provisioned ``false`` (waivers bind to FS-00 ``WAIVE_INSPECTION`` requests); a missing row
+#: resolves compat-on so legacy/existing tenants keep the external ``approval_ref`` path.
+WAIVER_EXTERNAL_REF_SETTING = "waiver_external_ref_enabled"
 MAX_SPEC_LINES = 35
 COA_ELIGIBLE_SAMPLING = frozenset({"FULL", "SAMPLE_RANDOM"})
 RESULT_TOLERANCE = Decimal("0.000000000001")
@@ -231,6 +235,40 @@ class QualityService:
         from app.core.tenant_settings import coerce_setting_value
 
         return coerce_setting_value(row["value"], row.get("value_type"), default)
+
+    async def _waiver_external_ref_enabled(self, tenant_id: UUID | str) -> bool:
+        """Resolve the F10/m4 waiver external-ref compatibility setting.
+
+        * row absent -> ``True`` (legacy/existing tenants keep the external ``approval_ref`` path);
+        * row present with a valid boolean-ish value -> that value (``False`` = FS-00-bound strict
+          mode, the new-tenant provisioned default; ``True`` = explicit compatibility mode);
+        * row present but malformed -> ``False`` (fail closed: a malformed control setting must never
+          silently re-enable the external-ref bypass).
+        """
+        row = await self.repository.get_setting_row(tenant_id, WAIVER_EXTERNAL_REF_SETTING)
+        if row is None:
+            return True
+        from app.core.tenant_settings import coerce_setting_value
+
+        raw = row.get("value")
+        # Native booleans are authoritative regardless of value_type.
+        if isinstance(raw, bool):
+            return raw
+        # Numeric 0/1 are accepted; any other number is malformed for a control flag (note the
+        # generic reader treats non-zero numbers as truthy, so guard here before coercing).
+        if isinstance(raw, int | float | Decimal):
+            return bool(raw) if raw in (0, 1) else False
+        # Tolerate legacy string-encoded variants (native JSON bool, canonical boolean tokens,
+        # numeric 0/1) in any value_type; everything else is malformed -> strict/fail-closed.
+        if isinstance(raw, str):
+            parsed = coerce_setting_value(raw, row.get("value_type"), None)
+            if isinstance(parsed, bool):
+                return parsed
+            token = coerce_setting_value(raw, "boolean", None)
+            if isinstance(token, bool):
+                return token
+            return False
+        return False
 
     async def _lifecycle_audit(
         self,
@@ -1061,35 +1099,75 @@ class QualityService:
         reason: str,
         approval_ref: str | None,
         actor_id: UUID | str | None = None,
+        requested_by: str | None = None,
     ) -> dict[str, Any]:
-        # KNOWN RESIDUAL (review m4 / FS-12 C-11): ``hold_requires_approval`` gates inventory holds
-        # through ``ensure_document_approval`` (QUALITY_HOLD). Waivers still enforce the documented
-        # "recorded approval reference" contract (non-empty ``approval_ref``) without resolving it
-        # against an FS-00 request; the production E2E golden path records an external approval ref
-        # (e.g. ``APPROVAL-01``) and expects WAIVED, so binding waivers to an internal request needs
-        # a product decision/default WAIVE_INSPECTION definition (tracked in RESIDUAL-REGISTER).
+        # FS-12 DM-QA-01 / C-11, F10/m4. Waivers bind to the FS-00 approval engine
+        # (``WAIVE_INSPECTION``) like ``QUALITY_HOLD`` holds: no ref opens/reuses a PENDING request
+        # without changing inspection state; an explicit ref must be an APPROVED request for this
+        # inspection; SoD/fail-closed live in the approval gate/service. Existing tenants keep the
+        # legacy free-text external ``approval_ref`` mode via ``quality.waiver_external_ref_enabled``
+        # (missing row -> compat-on; new tenants are provisioned ``false`` = strict).
         await self.require_enabled(tenant_id)
         inspection = await self.get_inspection(tenant_id, inspection_id)
         if inspection["status"] != "FAILED":
             raise InvalidStateTransition("only FAILED inspections can be waived")
-        if not approval_ref:
-            raise ValidationError("waiver requires a recorded approval reference (DM-QA-01)")
+        ref = str(approval_ref).strip() if approval_ref is not None else ""
+        approval_request_id: str | None = None
+        if await self._waiver_external_ref_enabled(tenant_id):
+            # Compatibility mode: legacy external "recorded approval reference" contract, no FS-00
+            # request is created or consulted (existing callers / production E2E golden path).
+            if not ref:
+                raise ValidationError("waiver requires a recorded approval reference (DM-QA-01)")
+            recorded_ref = ref
+        else:
+            # Strict mode: bind the waiver to an APPROVED FS-00 WAIVE_INSPECTION request.
+            from app.core.approval_gate import ensure_document_approval
+
+            gate = await ensure_document_approval(
+                self.session,
+                tenant_id,
+                document_type="WAIVE_INSPECTION",
+                document_id=str(inspection_id),
+                requested_by=requested_by or (str(actor_id) if actor_id else None),
+                approval_ref=ref or None,
+                context={
+                    "inspection_id": str(inspection_id),
+                    "disposition": inspection.get("disposition"),
+                    "status": inspection.get("status"),
+                    "reason": reason,
+                },
+            )
+            approval_request_id = gate["request_id"]
+            if gate["status"] != "APPROVED":
+                # Pending approval: the inspection row is untouched (still FAILED/unchanged); return
+                # the current DTO with the approval handle so the caller can decide and retry.
+                pending = await self.get_inspection(tenant_id, inspection_id)
+                pending["approval_status"] = gate["status"]
+                pending["approval_request_id"] = approval_request_id
+                pending["applied"] = False
+                return pending
+            recorded_ref = approval_request_id
         updated = await self.repository.update_inspection(
             tenant_id,
             inspection_id,
-            {"status": "WAIVED", "disposition": "ACCEPT", "waiver_reason": reason, "approval_ref": approval_ref},
+            {"status": "WAIVED", "disposition": "ACCEPT", "waiver_reason": reason, "approval_ref": recorded_ref},
         )
         assert updated is not None
+        event_payload: dict[str, Any] = {"inspection_id": str(inspection_id), "approval_ref": recorded_ref}
+        audit_diff: dict[str, Any] = {"reason": reason, "approval_ref": recorded_ref}
+        if approval_request_id is not None:
+            event_payload["approval_request_id"] = approval_request_id
+            audit_diff["approval_request_id"] = approval_request_id
         await self.repository.emit_event(
             event_type="quality.inspection.waived",
             tenant_id=tenant_id,
             aggregate_id=inspection_id,
-            payload={"inspection_id": str(inspection_id), "approval_ref": approval_ref},
+            payload=event_payload,
         )
         await self._lifecycle_audit(
             tenant_id=tenant_id, actor_id=actor_id, action="quality.inspection.waived",
             resource_type="quality.inspection", resource_id=inspection_id,
-            diff={"reason": reason, "approval_ref": approval_ref},
+            diff=audit_diff,
         )
         return await self.get_inspection(tenant_id, inspection_id)
 
@@ -1498,12 +1576,16 @@ class QualityService:
         "inspection_assignment",
         "hold_requires_approval",
         "hold_release_status_code",
+        WAIVER_EXTERNAL_REF_SETTING,
     )
 
     async def get_settings(self, tenant_id: UUID | str) -> dict[str, Any]:
         values = {}
         for key in self.SETTING_KEYS:
             values[key] = await self.repository.get_setting(tenant_id, key)
+        # Report the effective resolved compatibility mode (missing row -> compat-on), not the raw
+        # nullable row, so operators see whether waivers are currently FS-00-bound.
+        values[WAIVER_EXTERNAL_REF_SETTING] = await self._waiver_external_ref_enabled(tenant_id)
         return values
 
     async def get_settings_version(self, tenant_id: UUID | str) -> int:

@@ -14,7 +14,9 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from typing import Any
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -26,11 +28,17 @@ from starlette.requests import Request
 
 from app.api.deps import (
     _ACTION_BODY_OPTIONAL_TAILS,
+    AuthContext,
     _body_field_allows_empty_object,
+    _required_capability_scopes,
+    _route_dependency_names,
     reject_empty_create_body,
+    scope_registry,
+    token_service,
 )
 from app.api.errors import install_error_handlers
 from app.api.main import create_app
+from app.core.security.tenant_context import SYSTEM_TENANT_ID_TEXT
 
 
 @pytest.fixture(scope="module")
@@ -45,10 +53,16 @@ def _request(
     body: bytes = b"{}",
     route: Any = None,
     content_type: bytes | None = b"application/json",
+    authorization: bytes | None = None,
+    extra_headers: list[tuple[bytes, bytes]] | None = None,
 ) -> Request:
-    headers = [(b"authorization", b"Bearer test-token")]
+    if authorization is None:
+        authorization = f"Bearer {_valid_token()}".encode()
+    headers = [(b"authorization", authorization)]
     if content_type is not None:
         headers.append((b"content-type", content_type))
+    if extra_headers:
+        headers.extend(extra_headers)
 
     async def receive() -> dict[str, object]:
         return {"type": "http.request", "body": body, "more_body": False}
@@ -69,6 +83,29 @@ def _request(
     if route is not None:
         scope["route"] = route
     return Request(scope, receive)
+
+
+def _valid_token(
+    *,
+    scopes: frozenset[str] | None = None,
+    now: datetime | None = None,
+    ttl_seconds: int | None = None,
+    identity_id: str = "00000000-0000-4000-8000-000000000001",
+    tenant_id: str = "00000000-0000-4000-8000-000000000003",
+) -> str:
+    """Mint a real signed access token carrying the requested capability scopes."""
+    if scopes is None:
+        scopes = frozenset(scope_registry().catalogue.scopes_by_name)
+    token, _ = token_service().issue_access_token(
+        identity_id=identity_id,
+        app_user_id="00000000-0000-4000-8000-000000000002",
+        tenant_id=tenant_id,
+        token_version=0,
+        scopes=scopes,
+        now=now,
+        ttl_seconds=ttl_seconds,
+    )
+    return token
 
 
 def _iter_api_routes(app: Any) -> Iterator[APIRoute]:
@@ -299,7 +336,9 @@ def test_body_field_shape_decisions() -> None:
 
 
 # --------------------------------------------------------------------------- OpenAPI-driven sweep
-async def test_openapi_driven_guard_decisions_match_request_body_optionality(app: Any) -> None:
+async def test_openapi_driven_guard_decisions_match_request_body_optionality(
+    app: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Every mounted optional/absent requestBody operation passes the guard on ``{}``; every
     required-body operation outside the legacy action-tail allow-list still raises 422.
 
@@ -307,6 +346,28 @@ async def test_openapi_driven_guard_decisions_match_request_body_optionality(app
     """
     spec = app.openapi()
     routes = _route_map(app)
+    # Route-appropriate credentials for the two special guard-rejectable auth schemes:
+    # super-admin bootstrap routes and API-key-only MCP (the default request carries a bearer JWT).
+    super_admin_token = "sweep-super-admin-token-0123456789abcdef"
+    monkeypatch.setattr("app.api.deps._super_admin_value", lambda: super_admin_token)
+
+    async def _api_key_auth(_key: str) -> AuthContext:
+        return AuthContext(
+            kind="api_key",
+            identity_id="i",
+            app_user_id="u",
+            tenant_id="t",
+            token_version=0,
+            scopes=frozenset(scope_registry().catalogue.scopes_by_name),
+        )
+
+    monkeypatch.setattr("app.api.deps.authenticate_api_key", _api_key_auth)
+
+    async def _guard_is_platform_admin(_identity_id: str) -> bool:
+        # Sweep uses route-appropriate credentials; DB-backed R1 ordering is covered separately.
+        return True
+
+    monkeypatch.setattr("app.api.deps._guard_is_platform_admin", _guard_is_platform_admin)
     optional_checked = 0
     required_rejected = 0
     required_allowlisted = 0
@@ -316,7 +377,19 @@ async def test_openapi_driven_guard_decisions_match_request_body_optionality(app
         assert route is not None, f"mounted route missing for {method} {path}"
         request_body = operation.get("requestBody")
         optional = request_body is None or request_body.get("required") is not True
-        request = _request(path, method=method, route=route)
+        extra_headers: list[tuple[bytes, bytes]] | None = None
+        dependency_names = _route_dependency_names(route)
+        if "require_super_admin" in dependency_names:
+            extra_headers = [(b"x-super-admin-token", super_admin_token.encode())]
+        elif "require_api_key_auth" in dependency_names:
+            extra_headers = [(b"x-api-key", b"sweep-api-key")]
+        authorization: bytes | None = None
+        if "_platform_admin_principal" in dependency_names:
+            # Platform-admin routes require the SYSTEM tenant claim; the global flag is mocked above.
+            authorization = f"Bearer {_valid_token(tenant_id=SYSTEM_TENANT_ID_TEXT)}".encode()
+        request = _request(
+            path, method=method, route=route, authorization=authorization, extra_headers=extra_headers
+        )
         if optional:
             await reject_empty_create_body(request)
             optional_checked += 1
@@ -355,7 +428,7 @@ async def test_synthetic_optional_required_default_instance_and_bodyless_shapes(
     """Full synthetic app: optional model with required field -> schema 422 (not guard 422), default
     instances/body-less/optional-freeform pass, required zero-field/free-form models still guard 422."""
     app = _build_synthetic_app()
-    headers = {"Authorization": "Bearer test-token", "Idempotency-Key": "synthetic-key"}
+    headers = {"Authorization": f"Bearer {_valid_token()}", "Idempotency-Key": "synthetic-key"}
     transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
         cases = [
@@ -379,3 +452,264 @@ async def test_synthetic_optional_required_default_instance_and_bodyless_shapes(
                 assert not (
                     response.status_code == 422 and response.json().get("code") == "HTTP_ERROR"
                 ), (method, path, body, response.text)
+
+
+# --------------------------------------------------------------------------- ordering hardening (T95)
+def test_guard_relevant_routes_have_authentication(app: Any) -> None:
+    """Every guard-rejectable POST/PUT/PATCH route requires authentication; public login is exempt."""
+    routes = _route_map(app)
+    auth_dependencies = {
+        "get_current_principal",
+        "require_super_admin",
+        "require_api_key_auth",
+        "require_account_creation_authority",
+    }
+    guard_rejectable = 0
+    unauthenticated: list[tuple[str, str]] = []
+    for (method, path), route in routes.items():
+        if method not in {"POST", "PUT", "PATCH"}:
+            continue
+        if _tail(path) in _ACTION_BODY_OPTIONAL_TAILS:
+            continue
+        if _body_field_allows_empty_object(route.body_field):
+            continue
+        guard_rejectable += 1
+        if not (_route_dependency_names(route) & auth_dependencies):
+            unauthenticated.append((method, path))
+    assert guard_rejectable > 400, guard_rejectable
+    # The public login endpoint is the only guard-rejectable route without auth (by design).
+    assert unauthenticated == [("POST", "/api/v1/auth/login")], unauthenticated
+
+
+def test_required_capability_scopes_and_dependency_metadata(app: Any) -> None:
+    routes = _route_map(app)
+    assert _required_capability_scopes(routes[("POST", "/api/v1/inventory-adjustments")]) == frozenset(
+        {"inventory.adjustment.create"}
+    )
+    assert "require_api_key_auth" in _route_dependency_names(routes[("POST", "/api/v1/mcp")])
+    assert "require_super_admin" in _route_dependency_names(routes[("POST", "/api/v1/bootstrap/tenants")])
+    assert _required_capability_scopes(routes[("POST", "/api/v1/auth/login")]) == frozenset()
+
+
+async def test_invalid_missing_or_expired_credentials_defer_to_route_auth_401(app: Any) -> None:
+    """Invalid/missing/expired credentials get baseline 401, never the guard's 422."""
+    expired = _valid_token(now=datetime(2020, 1, 1, tzinfo=UTC), ttl_seconds=1)
+    candidates: list[dict[str, str]] = [
+        {},
+        {"Authorization": "Bearer invalid-token"},
+        {"Authorization": "Bearer "},
+        {"Authorization": f"Bearer {expired}"},
+        {"Authorization": "Basic dXNlcjpwYXNz"},
+        {"X-API-Key": ""},
+        {"X-Super-Admin-Token": "wrong-token"},
+    ]
+    transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        for auth_headers in candidates:
+            headers = {"Idempotency-Key": uuid4().hex, **auth_headers}
+            response = await client.post("/api/v1/inventory-adjustments", json={}, headers=headers)
+            assert response.status_code == 401, (auth_headers, response.status_code, response.text)
+            assert response.json()["code"] == "TOKEN_INVALID", (auth_headers, response.text)
+
+
+async def test_valid_token_without_required_scope_defers_to_route_403(app: Any) -> None:
+    """Authentication succeeds but the route's capability scope is missing -> baseline 403."""
+    token = _valid_token(scopes=frozenset())
+    transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        response = await client.post(
+            "/api/v1/inventory-adjustments",
+            json={},
+            headers={"Authorization": f"Bearer {token}", "Idempotency-Key": uuid4().hex},
+        )
+    assert response.status_code == 403, response.text
+    assert response.json()["code"] == "FORBIDDEN_SCOPE", response.text
+
+
+async def test_valid_authorized_empty_object_still_gets_guard_422(app: Any) -> None:
+    """Authorised required-body create with ``{}`` keeps the BUG-047 guard 422 (unchanged)."""
+    token = _valid_token(scopes=frozenset({"inventory.adjustment.create"}))
+    transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        response = await client.post(
+            "/api/v1/inventory-adjustments",
+            json={},
+            headers={"Authorization": f"Bearer {token}", "Idempotency-Key": uuid4().hex},
+        )
+    assert response.status_code == 422, response.text
+    body = response.json()
+    assert body["code"] == "HTTP_ERROR", body
+    assert body["message"] == "request body must contain the required fields", body
+
+
+async def test_invalid_api_key_defers_to_route_auth_and_valid_scoped_api_key_still_422(
+    app: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    route = _route_map(app)[("POST", "/api/v1/inventory-adjustments")]
+
+    async def _invalid(_key: str) -> None:
+        return None
+
+    monkeypatch.setattr("app.api.deps.authenticate_api_key", _invalid)
+    # Defer: no guard 422; route auth will return 401 for the invalid API key.
+    await reject_empty_create_body(
+        _request("/api/v1/inventory-adjustments", route=route, extra_headers=[(b"x-api-key", b"bad-key")])
+    )
+
+    async def _valid(_key: str) -> AuthContext:
+        return AuthContext(
+            kind="api_key",
+            identity_id="i",
+            app_user_id="u",
+            tenant_id="t",
+            token_version=0,
+            scopes=frozenset({"inventory.adjustment.create"}),
+        )
+
+    monkeypatch.setattr("app.api.deps.authenticate_api_key", _valid)
+    with pytest.raises(HTTPException) as excinfo:
+        await reject_empty_create_body(
+            _request("/api/v1/inventory-adjustments", route=route, extra_headers=[(b"x-api-key", b"good-key")])
+        )
+    assert excinfo.value.status_code == 422
+    assert excinfo.value.detail == "request body must contain the required fields"
+
+
+async def test_bearer_token_on_api_key_only_route_defers_to_route_auth(app: Any) -> None:
+    """A valid JWT on an API-key-only route (MCP) must reach route auth (401), not guard 422."""
+    token = _valid_token()
+    transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        response = await client.post(
+            "/api/v1/mcp",
+            json={},
+            headers={"Authorization": f"Bearer {token}", "Idempotency-Key": uuid4().hex},
+        )
+    assert response.status_code == 401, response.text
+    assert response.json()["code"] == "TOKEN_INVALID", response.text
+
+
+async def test_invalid_super_admin_token_defers_bootstrap_guard(app: Any) -> None:
+    """Bootstrap required-body ``{}`` with an invalid super-admin token returns its auth error."""
+    transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        response = await client.post(
+            "/api/v1/bootstrap/tenants", json={}, headers={"X-Super-Admin-Token": "wrong-token"}
+        )
+    assert response.status_code in {401, 503}, response.text
+    assert response.json()["code"] in {"SUPER_ADMIN_TOKEN_INVALID", "BOOTSTRAP_DISABLED"}, response.text
+
+
+async def test_valid_super_admin_token_still_rejects_bootstrap_empty_object(
+    app: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    token = "valid-super-admin-token-0123456789abcdef"
+    monkeypatch.setattr("app.api.deps._super_admin_value", lambda: token)
+    route = _route_map(app)[("POST", "/api/v1/bootstrap/tenants")]
+    with pytest.raises(HTTPException) as excinfo:
+        await reject_empty_create_body(
+            _request(
+                "/api/v1/bootstrap/tenants",
+                route=route,
+                authorization=b"Bearer ignored",
+                extra_headers=[(b"x-super-admin-token", token.encode())],
+            )
+        )
+    assert excinfo.value.status_code == 422
+
+
+# --------------------------------------------------------------------------- R1 platform-admin ordering
+_PLATFORM_ADMIN_ROUTES = [
+    ("POST", "/api/v1/platform/tenants"),
+    ("PATCH", "/api/v1/platform/tenants/{tenant_id}"),
+]
+
+
+@pytest.mark.parametrize(("method", "path"), _PLATFORM_ADMIN_ROUTES)
+async def test_platform_admin_routes_defer_to_custom_auth_unless_system_admin(
+    app: Any, monkeypatch: pytest.MonkeyPatch, method: str, path: str
+) -> None:
+    """R1: ``_platform_admin_principal`` (SYSTEM tenant + global flag) is mirrored for ordering."""
+    route = _route_map(app)[(method, path)]
+    assert "_platform_admin_principal" in _route_dependency_names(route)
+
+    # 1) Valid all-scope JWT in a non-SYSTEM tenant: route auth will return 403 FORBIDDEN_PLATFORM_ADMIN.
+    await reject_empty_create_body(
+        _request(path, method=method, route=route, authorization=f"Bearer {_valid_token()}".encode())
+    )
+
+    # 2) SYSTEM tenant JWT whose identity is not a global platform admin -> defer to route 403.
+    async def _not_platform_admin(_identity_id: str) -> bool:
+        return False
+
+    monkeypatch.setattr("app.api.deps._guard_is_platform_admin", _not_platform_admin)
+    system_token = _valid_token(tenant_id=SYSTEM_TENANT_ID_TEXT)
+    await reject_empty_create_body(
+        _request(path, method=method, route=route, authorization=f"Bearer {system_token}".encode())
+    )
+
+    # 3) SYSTEM tenant + platform admin: authorised caller keeps the guard's 422.
+    async def _platform_admin(_identity_id: str) -> bool:
+        return True
+
+    monkeypatch.setattr("app.api.deps._guard_is_platform_admin", _platform_admin)
+    with pytest.raises(HTTPException) as excinfo:
+        await reject_empty_create_body(
+            _request(path, method=method, route=route, authorization=f"Bearer {system_token}".encode())
+        )
+    assert excinfo.value.status_code == 422
+    assert excinfo.value.detail == "request body must contain the required fields"
+
+
+@pytest.mark.parametrize(("method", "path"), _PLATFORM_ADMIN_ROUTES)
+async def test_platform_admin_api_key_ordering(app: Any, monkeypatch: pytest.MonkeyPatch, method: str, path: str) -> None:
+    """R1 with API-key auth: the key's identity/tenant drive the platform-admin mirror."""
+    route = _route_map(app)[(method, path)]
+    scopes = frozenset(scope_registry().catalogue.scopes_by_name)
+
+    async def _api_key(_key: str) -> AuthContext:
+        return AuthContext(
+            kind="api_key",
+            identity_id="00000000-0000-4000-8000-000000000011",
+            app_user_id="00000000-0000-4000-8000-000000000012",
+            tenant_id=SYSTEM_TENANT_ID_TEXT,
+            token_version=0,
+            scopes=scopes,
+        )
+
+    monkeypatch.setattr("app.api.deps.authenticate_api_key", _api_key)
+
+    async def _not_platform_admin(_identity_id: str) -> bool:
+        return False
+
+    monkeypatch.setattr("app.api.deps._guard_is_platform_admin", _not_platform_admin)
+    await reject_empty_create_body(
+        _request(path, method=method, route=route, extra_headers=[(b"x-api-key", b"platform-key")])
+    )
+
+    async def _platform_admin(_identity_id: str) -> bool:
+        return True
+
+    monkeypatch.setattr("app.api.deps._guard_is_platform_admin", _platform_admin)
+    with pytest.raises(HTTPException) as excinfo:
+        await reject_empty_create_body(
+            _request(path, method=method, route=route, extra_headers=[(b"x-api-key", b"platform-key")])
+        )
+    assert excinfo.value.status_code == 422
+
+
+@pytest.mark.parametrize(("method", "path"), _PLATFORM_ADMIN_ROUTES)
+async def test_platform_admin_lookup_failure_defers_not_masks_as_guard_422(
+    app: Any, monkeypatch: pytest.MonkeyPatch, method: str, path: str
+) -> None:
+    """A lookup error must not be masked as the guard's 422; route auth reports the real failure."""
+    route = _route_map(app)[(method, path)]
+
+    async def _boom(_identity_id: str) -> bool:
+        raise RuntimeError("lookup failed")
+
+    monkeypatch.setattr("app.api.deps._guard_is_platform_admin", _boom)
+    token = _valid_token(tenant_id=SYSTEM_TENANT_ID_TEXT)
+    await reject_empty_create_body(
+        _request(path, method=method, route=route, authorization=f"Bearer {token}".encode())
+    )

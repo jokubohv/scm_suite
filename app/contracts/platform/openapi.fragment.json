@@ -236279,6 +236279,7 @@
     },
     "/internal/deps": {
       "get": {
+        "description": "Dependency/operational health snapshot for the L2 entry gate and operators.\n\nReal metrics, no hardcoded head/placeholder values:\n\n* ``migrations_head`` — applied Alembic revision from ``public.alembic_version``.\n* ``outbox`` — global (all-tenant) unpublished depth, age of the oldest unpublished event and\n  the poison/failed count (``attempts >= OUTBOX_MAX_ATTEMPTS``), via the pinned SECURITY DEFINER\n  aggregate ``platform.deps_metrics`` (migration 0046). Exposes counts only, no tenant rows.\n* ``jobs`` — global ``platform.job_run`` queue state: QUEUED count, RUNNING count and age of the\n  oldest pending run (``null`` when nothing is queued).\n* ``scheduler`` — ``last_tick`` is the latest real ``job_run`` start/finish timestamp set by the\n  external scheduler dispatcher (``null`` when it has never executed a run); ``leader`` names\n  the deployment's dispatcher service (``scheduler``; the old ``worker`` value predated T90).\n\nAuth is unchanged (``platform.internal`` service scope only); the response keeps every existing\nkey and only adds additive fields (``outbox.failed``, ``metrics_scope``).",
         "operationId": "fs00_get_internal-deps",
         "responses": {
           "200": {

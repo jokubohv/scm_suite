@@ -2554,3 +2554,101 @@ async def test_reversal_of_estimated_transfer_keeps_layer_estimated_semantics(
     assert sum((_dec(row["value"]) for row in consumptions), Decimal("0")) == Decimal("70")
     assert await _on_hand(db_session, ml_world, item_id=item_id) == Decimal("10")
     assert await _on_hand(db_session, ml_world, item_id=item_id, location_id=destination) == Decimal("0")
+
+
+# --------------------------------------------------------------------------- F12 layer-conservation --
+F12_RECEIPT_REVERSAL_CASES = {
+    # 10@4 (A) + 10@6 (B), issue 5, then reverse receipt A.
+    "FIFO": {"issue_value": Decimal("-20"), "reversal_value": Decimal("-50")},
+    "LIFO": {"issue_value": Decimal("-30"), "reversal_value": Decimal("-40")},
+}
+
+
+@pytest.mark.parametrize("method", ["FIFO", "LIFO"])
+async def test_reversing_partially_consumed_receipt_conserves_layers_and_lands_on_5_30(
+    db_session: Any, ml_world: dict[str, Any], method: str
+) -> None:
+    """F12 Option B (layer conservation): 10@4 + 10@6, issue 5, reverse receipt A => 5 / 30.
+
+    FIFO: the issue consumes 5 from receipt A's layer (5@4 = 20). Reversing receipt A (10 units)
+    prefers the original layer A (5 remaining @4 = 20) and then consumes 5 from B (5@6 = 30), so the
+    reversal OUT value is **-50** (not the original -40) and the layers end A EXHAUSTED / B OPEN
+    5 @ 6. LIFO: the issue consumes 5 from B (5@6 = 30); reversing receipt A consumes the intact
+    original layer A (10@4 = -40); layers again end A EXHAUSTED / B OPEN 5 @ 6. Both methods land
+    on item_cost qty 5 / value 30 (layer-conservation policy; R-05 exact-value reversal applies to
+    AVERAGE/STANDARD and intact receipts).  This pins the F12 numbers and proves the F2 GL-intent
+    rule-mapping / PPV-balance changes did not alter cost entries, layers or item_cost.
+    """
+    expected = F12_RECEIPT_REVERSAL_CASES[method]
+    item_id = await _item(db_session, ml_world, method)
+    port = PostingPort(db_session, ml_world["tenant_id"])
+    receipt_a = await _receipt(port, ml_world, item_id=item_id, qty="10", unit_cost="4")
+    await _receipt(port, ml_world, item_id=item_id, qty="10", unit_cost="6")
+
+    issue = await _adjust(port, ml_world, item_id=item_id, qty="-5")
+    assert issue["status"] == "POSTED"
+    assert issue["transaction_type"] == "T-07"
+    assert _dec(issue["total_value_base"]) == expected["issue_value"]
+    middle = await _cost_row(db_session, ml_world, item_id=item_id)
+    assert _dec(middle["qty_on_hand"]) == Decimal("15")
+    assert _dec(middle["value_base"]) == Decimal("100") - abs(expected["issue_value"])
+
+    reversal = await port.reverse(
+        str(receipt_a["transaction_id"]),
+        reason="F12 partial-consumption receipt reversal (layer conservation)",
+        idempotency_key=f"fs05ml-f12-{uuid.uuid4().hex}",
+    )
+    assert reversal["status"] == "POSTED"
+    assert reversal["transaction_type"] == "T-02"
+    assert _dec(reversal["total_value_base"]) == expected["reversal_value"]
+    assert await _on_hand(db_session, ml_world, item_id=item_id) == Decimal("5")
+
+    cost = await _cost_row(db_session, ml_world, item_id=item_id)
+    assert _dec(cost["qty_on_hand"]) == Decimal("5")
+    assert _dec(cost["value_base"]) == Decimal("30")
+    assert _dec(cost["avg_cost"]) == Decimal("6")
+    layers = await _layer_rows(db_session, ml_world, cost["id"])
+    assert [
+        (
+            int(layer["layer_seq"]),
+            layer["status"],
+            _dec(layer["qty_remaining"]),
+            _dec(layer["value_remaining"]),
+            _dec(layer["unit_cost"]),
+        )
+        for layer in layers
+    ] == [
+        (1, "EXHAUSTED", Decimal("0"), Decimal("0"), Decimal("4")),
+        (2, "OPEN", Decimal("5"), Decimal("30"), Decimal("6")),
+    ]
+    _layer_projection(cost, layers)
+
+    # The reversal OUT entry records the layer-conservation value actually removed (-50 / -40).
+    reversal_entries = await _entry_rows(db_session, ml_world, transaction_id=reversal["transaction_id"])
+    assert len(reversal_entries) == 1
+    reversal_entry = reversal_entries[0]
+    assert reversal_entry["movement_type"] == "OUT"
+    assert _dec(reversal_entry["qty_delta"]) == Decimal("-10")
+    assert _dec(reversal_entry["value_delta"]) == expected["reversal_value"]
+    assert _dec(reversal_entry["unit_cost"]) == q12(abs(expected["reversal_value"]) / Decimal("10"))
+    assert reversal_entry["estimated"] is False
+    assert reversal_entry["rounding_residual"] is False
+    if method == "FIFO":
+        # Two layers consumed (A remainder + B) -> aggregate OUT entry with NULL layer_id (INV-17).
+        assert reversal_entry["layer_id"] is None
+    else:
+        # LIFO reversal consumes the single intact receipt-A layer -> entry carries that layer id.
+        assert str(reversal_entry["layer_id"]) == str(layers[0]["id"])
+
+    # INV-10: entries replay exactly to item_cost 5 / 30; consumption trail stays append-only.
+    all_entries = await _entry_rows(db_session, ml_world, item_cost_id=cost["id"])
+    assert sum((_dec(row["qty_delta"]) for row in all_entries), Decimal("0")) == Decimal("5")
+    assert sum((_dec(row["value_delta"]) for row in all_entries), Decimal("0")) == Decimal("30")
+    issue_lines = await _txn_lines(db_session, ml_world, issue["transaction_id"])
+    consumptions = await _consumption_rows(db_session, ml_world, consuming_line_id=issue_lines[0]["line_id"])
+    assert len(consumptions) == 1
+    assert _dec(consumptions[0]["qty"]) == Decimal("5")
+    assert _dec(consumptions[0]["value"]) == abs(expected["issue_value"])
+    assert _dec(consumptions[0]["layer_unit_cost"]) == (
+        Decimal("4") if method == "FIFO" else Decimal("6")
+    )

@@ -38,6 +38,7 @@ from app.modules.inventory_ledger.errors import (
     ValidationFailed,
     ledger_error,
 )
+from app.modules.inventory_ledger.finance_intents import persist_journal_intents
 from app.modules.inventory_ledger.worksheet_rules import assert_worksheet_movements_allowed
 
 POSTING_TYPES: tuple[str, ...] = tuple(f"T-{number:02d}" for number in range(1, 31))
@@ -246,6 +247,14 @@ def validate_command(command: Mapping[str, Any]) -> dict[str, Any]:
             "reversal_of_line_id": (
                 _as_uuid(raw["reversal_of_line_id"], field="reversal_of_line_id")
                 if raw.get("reversal_of_line_id")
+                else None
+            ),
+            # F2/F7: reversal lines carry the reversed ledger line's original movement type so the
+            # canonical posting-rule mapping keeps WIP component lines (WIP_ISSUE inside T-18) on
+            # WIPISS when a reversal is posted.
+            "reversal_of_movement_type": (
+                str(raw["reversal_of_movement_type"]).upper()
+                if raw.get("reversal_of_movement_type")
                 else None
             ),
             "details": [],
@@ -841,6 +850,10 @@ class LedgerService:
             movement["_line_id"] = uuid.uuid4()
         # FS-05 valuation (steps 8/9/13): compute/persist costing BEFORE the append-only line insert and
         # write the final value columns in the insert itself (the append-only trigger forbids line UPDATE).
+        # F2: per-line GL instructions returned by the costing adapter are collected here and
+        # persisted as platform.finance_journal_intent rows after the header/lines exist, in this
+        # same posting transaction (see persist_journal_intents call below).
+        pending_intents: list[dict[str, Any]] = []
         if self.costing is not None and not value_only:
             for movement in validated["movements"]:
                 line_id = movement["_line_id"]
@@ -861,9 +874,15 @@ class LedgerService:
                         reversal_of_transaction_id=validated.get("reversal_of_transaction_id"),
                         reversal_of_line_id=movement.get("reversal_of_line_id"),
                         reason=validated["memo"],
+                        posting_type=validated["posting_type"],
+                        ownership=movement["ownership"],
+                        original_movement_type=movement.get("reversal_of_movement_type"),
                     )
                 except Exception as exc:  # noqa: BLE001 - typed costing errors abort the posting
                     raise ledger_error(f"costing valuation failed: {exc}", code="COSTING_ERROR", http_status=409) from exc
+                line_intents = costed.get("gl_intents") or []
+                if line_intents:
+                    pending_intents.append({"movement": movement, "intents": line_intents})
                 value = costed.get("value_delta")
                 if value is not None:
                     movement["value_base"] = Decimal(str(value))
@@ -992,7 +1011,7 @@ class LedgerService:
             recorder = getattr(self.costing, "record_value_document", None)
             if recorder is not None:
                 try:
-                    await recorder(
+                    document_result = await recorder(
                         transaction_id=transaction_id,
                         posting_type=validated["posting_type"],
                         transaction_date=validated["transaction_date"],
@@ -1004,6 +1023,46 @@ class LedgerService:
                     raise ledger_error(
                         f"costing valuation failed: {exc}", code="COSTING_ERROR", http_status=409
                     ) from exc
+                # F2: value-only postings (T-19/T-24/T-25/T-26/T-27/T-28) persist the GL intents
+                # returned per ledger line in the same way as physical postings.
+                if isinstance(document_result, Mapping):
+                    movement_by_line = {
+                        str(movement["_line_id"]): movement for movement in validated["movements"]
+                    }
+                    for item in document_result.get("items") or []:
+                        if not isinstance(item, Mapping):
+                            continue
+                        item_intents = item.get("gl_intents") or []
+                        item_movement = movement_by_line.get(str(item.get("line_id")))
+                        if item_intents and item_movement is not None:
+                            pending_intents.append(
+                                {"movement": item_movement, "intents": item_intents}
+                            )
+        # F2 / DM-PLAT-11 / INV-29: persist exactly one appended finance_journal_intent row per GL
+        # instruction line in this posting transaction. Replays return above, the unique key +
+        # ON CONFLICT DO NOTHING protect retries, and any validation/insert failure aborts the
+        # posting (header, lines, costing and intents roll back together).
+        if pending_intents:
+            await persist_journal_intents(
+                self.session,
+                tenant_id=self.tenant_id,
+                transaction_id=transaction_id,
+                ledger_sequence=sequence,
+                idempotency_key=str(key),
+                posting_type=validated["posting_type"],
+                transaction_date=validated["transaction_date"],
+                currency_code=validated["currency_code"],
+                exchange_rate=validated["exchange_rate"],
+                source_doc_type=validated["source_doc_type"],
+                source_doc_id=validated["source_doc_id"],
+                fiscal_period_id=validated["fiscal_period_id"],
+                is_backdated=bool(validated["is_backdated"]),
+                backdated_original_date=validated["backdated_original_date"],
+                period_shifted=bool(validated["period_shifted"]),
+                reversal_of_transaction_id=validated["reversal_of_transaction_id"],
+                reversal_reason=validated["reversal_reason"],
+                entries=pending_intents,
+            )
         event_ids: list[str] = []
         payload = {
             "transaction_id": str(transaction_id), "ledger_sequence": sequence, "transaction_type": validated["posting_type"],
@@ -1181,6 +1240,10 @@ class LedgerService:
                 "reason_code_id": line["reason_code_id"], "source_line_ref": line["source_line_ref"],
                 "cost_object_id": line["cost_object_id"],
                 "reversal_of_line_id": line["id"],
+                "reversal_of_movement_type": line["movement_type"],
+                "class_ref": line.get("class_ref"),
+                "department_ref": line.get("department_ref"),
+                "subsidiary_ref": line.get("subsidiary_ref"),
             }
             if line_details:
                 movement["details"] = [
