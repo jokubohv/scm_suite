@@ -35,6 +35,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from app.core.jobs import JOB_SPECS, JobKind, JobSpec
 from app.modules.reporting.service import ReportService
+from app.tests.utils.migration_lock import serialized_migrations
 from app.tests.utils.phase2_fixtures import (
     SYSTEM_TENANT_ID,
     create_temp_db,
@@ -72,28 +73,29 @@ async def _create_roles(
     """
     created_auth = False
     await admin.execute("SELECT pg_advisory_lock(hashtext($1))", ROLE_LOCK_KEY)
-    try:
-        await admin.execute(
-            "DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'platform_app') "
-            "THEN CREATE ROLE platform_app NOLOGIN; END IF; END $$;"
-        )
-        if with_platform_auth:
-            created_auth = not await admin.fetchval(
-                "SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'platform_auth')"
-            )
+    with serialized_migrations():
+        try:
             await admin.execute(
-                "DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'platform_auth') "
-                "THEN CREATE ROLE platform_auth NOLOGIN BYPASSRLS; END IF; END $$;"
+                "DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'platform_app') "
+                "THEN CREATE ROLE platform_app NOLOGIN; END IF; END $$;"
             )
-        await admin.execute(f'DROP ROLE IF EXISTS "{app_role}"')
-        memberships = "platform_app, platform_auth" if with_platform_auth else "platform_app"
-        ddl = f'CREATE ROLE "{app_role}" LOGIN IN ROLE {memberships}'
-        if password:
-            ddl += " PASSWORD '" + password.replace("'", "''") + "'"
-        await admin.execute(ddl)
-    finally:
-        await admin.execute("SELECT pg_advisory_unlock(hashtext($1))", ROLE_LOCK_KEY)
-    return created_auth
+            if with_platform_auth:
+                created_auth = not await admin.fetchval(
+                    "SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'platform_auth')"
+                )
+                await admin.execute(
+                    "DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'platform_auth') "
+                    "THEN CREATE ROLE platform_auth NOLOGIN BYPASSRLS; END IF; END $$;"
+                )
+            await admin.execute(f'DROP ROLE IF EXISTS "{app_role}"')
+            memberships = "platform_app, platform_auth" if with_platform_auth else "platform_app"
+            ddl = f'CREATE ROLE "{app_role}" LOGIN IN ROLE {memberships}'
+            if password:
+                ddl += " PASSWORD '" + password.replace("'", "''") + "'"
+            await admin.execute(ddl)
+        finally:
+            await admin.execute("SELECT pg_advisory_unlock(hashtext($1))", ROLE_LOCK_KEY)
+        return created_auth
 
 
 async def _drop_role(app_role: str) -> None:

@@ -16,6 +16,8 @@ from pathlib import Path
 
 import pytest
 
+from app.tests.utils.migration_lock import serialized_migrations
+
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_URL = "postgresql+asyncpg://inventory:inventory-dev-password@localhost:5432/inventory"
 EXPECTED_TABLES = (
@@ -44,14 +46,15 @@ def _run_alembic(url: str, *args: str) -> subprocess.CompletedProcess[str]:
     env = dict(os.environ)
     env["ALEMBIC_DATABASE_URL"] = url
     env.pop("DATABASE_URL", None)
-    return subprocess.run(
-        [sys.executable, "-m", "alembic", "-c", "alembic.ini", *args],
-        cwd=REPO_ROOT,
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=180,
-    )
+    with serialized_migrations():
+        return subprocess.run(
+            [sys.executable, "-m", "alembic", "-c", "alembic.ini", *args],
+            cwd=REPO_ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=180,
+        )
 
 
 async def _connect(url: str):

@@ -39,6 +39,7 @@ from app.api.errors import install_error_handlers
 from app.api.routers.platform import boundary as boundary_router
 from app.api.routers.reporting.router import router as reporting_router
 from app.modules.reporting.refresh import refresh_materialized_views
+from app.tests.utils.migration_lock import serialized_migrations
 from app.tests.utils.phase2_fixtures import (
     SYSTEM_TENANT_ID,
     create_temp_db,
@@ -85,26 +86,27 @@ async def _create_roles(
     production-like bootstrap, or opt-in), the test still asserts the amended-0044 revoke.
     """
     await admin_conn.execute("SELECT pg_advisory_lock(hashtext($1))", ROLE_LOCK_KEY)
-    try:
-        if create_platform_app:
-            await admin_conn.execute(
-                "DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'platform_app') "
-                "THEN CREATE ROLE platform_app NOLOGIN; END IF; END $$;"
-            )
-        # Production-like role bootstrap (deployment/provision-db-roles.sh): 0030 grants this role
-        # blanket DML on platform tables; amended 0044 must revoke UPDATE/DELETE on append-only ones.
-        if create_platform_auth:
-            await admin_conn.execute(
-                "DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'platform_auth') "
-                "THEN CREATE ROLE platform_auth NOLOGIN BYPASSRLS; END IF; END $$;"
-            )
-        await admin_conn.execute(f'DROP ROLE IF EXISTS "{app_role}"')
-        ddl = f'CREATE ROLE "{app_role}" LOGIN IN ROLE platform_app'
-        if password:
-            ddl += " PASSWORD '" + password.replace("'", "''") + "'"
-        await admin_conn.execute(ddl)
-    finally:
-        await admin_conn.execute("SELECT pg_advisory_unlock(hashtext($1))", ROLE_LOCK_KEY)
+    with serialized_migrations():
+        try:
+            if create_platform_app:
+                await admin_conn.execute(
+                    "DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'platform_app') "
+                    "THEN CREATE ROLE platform_app NOLOGIN; END IF; END $$;"
+                )
+            # Production-like role bootstrap (deployment/provision-db-roles.sh): 0030 grants this role
+            # blanket DML on platform tables; amended 0044 must revoke UPDATE/DELETE on append-only ones.
+            if create_platform_auth:
+                await admin_conn.execute(
+                    "DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'platform_auth') "
+                    "THEN CREATE ROLE platform_auth NOLOGIN BYPASSRLS; END IF; END $$;"
+                )
+            await admin_conn.execute(f'DROP ROLE IF EXISTS "{app_role}"')
+            ddl = f'CREATE ROLE "{app_role}" LOGIN IN ROLE platform_app'
+            if password:
+                ddl += " PASSWORD '" + password.replace("'", "''") + "'"
+            await admin_conn.execute(ddl)
+        finally:
+            await admin_conn.execute("SELECT pg_advisory_unlock(hashtext($1))", ROLE_LOCK_KEY)
 
 
 async def _drop_role(admin_dsn: str, app_role: str) -> None:
