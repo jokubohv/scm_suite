@@ -1,6 +1,8 @@
 # SCM supplier integrations with JLCPCB first
 
-**Execution SI1 · REST API only · Local implementation authorized**
+**SI1 · SCM REST and worker · Local implementation**
+
+[Operations, configuration and recovery](../deployment/SUPPLIER-INTEGRATIONS.md) describe the delivered release. The design below records intended capabilities and follow-on work. The acceptance table and execution record distinguish tested behavior from external gates.
 
 The first milestone is a working read from JLCPCB through SCM. Add one supplier integration module inside the existing SCM service and implement the JLCPCB adapter alongside it. Keep internal procurement, inventory posting and approvals authoritative. No plugin, MCP tools, agent runtime, new frontend or general-purpose connector designer is required for this release.
 
@@ -33,7 +35,7 @@ flowchart LR
   Worker --> DB
 ```
 
-- **SCM owns the business workflow.** The integration service validates the company, vendor, requested capability, permissions, quote freshness, unit conversions and order state. Reuse procurement and item services for business writes. Add narrow facade operations if needed. No provider network I/O inside a database transaction.
+- **SCM owns the business workflow.** The integration service validates the company, vendor, requested capability, permissions, quote freshness, unit conversions and order state. Reuse procurement and item services for business writes. Add narrow facade operations if needed. Run scheduled work and supplier purchase calls outside database transactions. A synchronous lookup uses the existing request transaction as described in the recorded tradeoffs.
 - **The adapter owns the supplier protocol.** Keep signing, endpoint paths, pagination, C-codes, provider errors and response conversions in one adapter. Implement only operations confirmed for this account. Normalize identifiers, units, decimal quantities and currency in the adapter response. Keep unknown quantities explicitly unknown.
 - **Keep the reusable boundary small.** Begin with a connection test and part lookup. Add account balances, quotes, order submission and order lookup as supported. Advertise capabilities per connection. A later supplier implements the same operations. A later plugin may call the published API. Adding a second supplier in this first design may still require an adapter release.
 - **Separate short reads from jobs.** Use bounded direct reads for a single lookup. Use existing workers for larger imports, purchase delivery and scheduled refresh of linked items, external balances and open orders. Persist durable requests before queueing work and recover unqueued requests. Limit each schedule by connection, operation, acceptable data age and supplier quota. Allow manual refresh and pause. Start with polling. Use authenticated webhooks only where documented and supported.
@@ -90,7 +92,7 @@ Continue using existing `/api/v1/purchase-orders/{id}/submit` and approval opera
 - Maintain provider order and line IDs, shipment and package identities, per-line quantity allocations, normalized events and links to SCM inbound and receipt lines. One PO can have several packages and a package can contain several lines. Keep package tracking at package level. Never assume a tracking number uniquely identifies a PO or distribute a shipment quantity across lines without evidence.
 - Use a checkpoint per tenant, connection, operation and filter. Commit updates and the cursor together. Deduplicate by provider event ID or stable source revision. Treat snapshots as replacements, never cumulative receipts. Handle late events, carrier corrections, duplicate notifications and missing pages without regressing confirmed warehouse facts. Alert on overdue shipments, stale feeds, rejected lines, mismatches and delivery without a confirmed count.
 - Reuse the [WMS inbound and receiving service](https://github.com/jokubohv/scm_suite/blob/0950566/app/modules/wms/service.py#L1000) when enabled. Keep supplier tracking updates in the integration record. Add a narrow WMS update operation if expected details must change. For locations without WMS use the standard PO receipt workflow. Never post the same physical delivery through both paths.
-- **Known gap.** [WMS completion](https://github.com/jokubohv/scm_suite/blob/0950566/app/modules/wms/service.py#L1244) marks the inbound header received even when receipt posting is deferred. The header alone cannot establish full receipt. Verify line-level aggregation, partial completion and reversal before automatic inbound creation. Show expected, counted, posted, held for inspection, damaged, short and outstanding quantities independently. Prevent new receipts for already-counted goods awaiting posting.
+- **Receiving constraint addressed in SI1.** [WMS completion](https://github.com/jokubohv/scm_suite/blob/0950566/app/modules/wms/service.py#L1244) marks the inbound header received even when receipt posting is deferred. The header alone cannot establish full receipt. SI1 reconciles line quantities, partial completion and reversal for manually entered packages. Show expected, counted, posted, held for inspection, damaged, short and outstanding quantities independently. Prevent new receipts for already-counted goods awaiting posting.
 - [Procurement posting](https://github.com/jokubohv/scm_suite/blob/0950566/app/modules/procurement/service.py#L2617) owns the ledger movement and PO quantity update. Compute remaining PO quantity from ordered less cancelled and net posted receipts in the same unit. Reversals reopen the appropriate balance. Apply existing inventory status and quality rules for availability. Retain a record of returns and require an explicit replacement decision. No supplier sync job can post, reverse or release goods.
 
 **Acceptance example.** Order 100 finished boards across packages of 60 and 40. The carrier marks the first delivered. On-hand increases by zero. Staff count 58, flag two missing and defer posting. Show 58 counted, zero posted, two short and 40 in transit. Posting 58 leaves 42 open on the PO. Receiving and posting the second 40 leaves two unresolved. Replaying the tracking feed changes no posted quantities. A separate component preorder updates only the supplier-held view. None of these events should trigger another purchase.
@@ -107,14 +109,14 @@ Report missing permissions, account rejection, unsupported operations, throttlin
 
 | Phase | Exit criterion | Status |
 | --- | --- | --- |
-| A · Connect and read | A user binds JLCPCB, tests credentials and retrieves one known C-code through SCM REST. Verify against the approved account. No item, PO or inventory changes. | Pending |
-| B · Match and import | Compare public and private quantities, match a package, import selected records twice without duplicates, and show zero ledger change. | Pending |
-| C · Draft and approve | Produce a correctly priced draft with traceable offer selections. Existing approval still works. Zero supplier purchase requests. | Pending |
-| D · Send and reconcile | Explicit buyer confirmation dispatches once. Exercise lost acknowledgment and partial acceptance against a controlled supplier. Enable live ordering only once provider terms and recovery are verified. | Pending |
-| E · Sync and track | On a configured schedule refresh linked items, holdings and open orders. Verify split shipments, duplicate and out-of-order updates, manual fallback and stale data. A confirmed external order may be linked for read-only tracking before live sending is enabled. | Pending |
-| F · Receive and reconcile | Exercise the 100-board example with actual WMS, procurement and ledger paths, deferred posting, reversal and duplicate prevention. Cover non-WMS receipt and external custody separately. Verify lot or serial capture for tracked items. No stock posting from a carrier event. | Pending |
+| A · Connect and read | A user binds JLCPCB, tests credentials and retrieves one known C-code through SCM REST. Verify against the approved account. No item, PO or inventory changes. | Local pass with simulated supplier. Account entitlement and live read pending. |
+| B · Match and import | Compare public and private quantities, match a package, import selected records twice without duplicates, and show zero ledger change. | Local pass. Existing or new item, reviewed mapping and separate observations. |
+| C · Draft and approve | Produce a correctly priced draft with traceable offer selections. Existing approval still works. Zero supplier purchase requests. | Local pass. Stock-only component lines in pieces and verified vendor currency. |
+| D · Send and reconcile | Explicit buyer confirmation dispatches once. Exercise lost acknowledgment and partial acceptance against a controlled supplier. Enable live ordering only once provider terms and recovery are verified. | Local pass with simulated supplier. Ambiguous purchases require out-of-band reconciliation. No automatic resubmission or payment. |
+| E · Sync and track | On a configured schedule refresh linked items, holdings and open orders. Verify split shipments, duplicate and out-of-order updates, manual fallback and stale data. A confirmed external order may be linked for read-only tracking before live sending is enabled. | Local pass for polling, changed identity, pagination, manual package tracking and supplier status. Carrier events, outside order matching and notifications deferred. |
+| F · Receive and reconcile | Exercise the 100-board example with actual WMS, procurement and ledger paths, deferred posting, reversal and duplicate prevention. Cover non-WMS receipt and external custody separately. Verify lot or serial capture for tracked items. No stock posting from a carrier event. | Local pass. WMS and standard receipts, holds, serials, partial counts, replay and reversal. |
 
-### First implementation packet
+### Initial implementation brief (historical)
 
 - **Entry.** Verify [JLCPCB API access](https://jlcpcb.com/help/article/jlcpcb-online-api-available-now), [supported operations](https://api.jlcpcb.com/docs/api-list), signing requirements, account scopes and a sanitized part response. Confirm the existing secret store or select one before live access. No assumed sandbox, rate limit, ordering permission or client-reference lookup. Missing partner access blocks live proof only.
 - **Test first.** Use the existing FastAPI and PostgreSQL harness with two tenants, a controlled supplier endpoint and a known component. Observe the missing REST journey. Assert the second tenant, an API key, a disabled connection and a revoked credential cannot read the account. Check safe logs and unchanged procurement and stock records.
@@ -131,3 +133,59 @@ The current instruction authorizes local development and independent review only
 **Local integration gate.** Develop one vertical REST release with parallel independent foundational packets for storage, protocol and the existing warehouse path. Join the connection, import, draft, delivery, sync and fulfillment stages in order. Manager owns routes, domain orchestration, jobs, contracts, documentation and integration. Storage owner controls 0049, table metadata, migrations, manifests and parity checks. Provider owner controls jlcpcb client and its wire tests. Receiving owner controls supplier_receiving, targeted receiving corrections and WMS coverage. No child dispatch. All specialists use inherited settings and repository conventions. Handoff to independent read-only reviewer on the integrated candidate once automated checks pass.
 
 Each packet begins with a failing behavioral test reviewed by the manager. Checkpoint after 20 active minutes, two integrated recovery attempts per outcome before reassessing evidence. Frozen checks use Python 3.12, PostgreSQL 17 in UTC on a private socket, pytest -n0 -o addopts='' against the new migration, supplier adapter, REST and receiving tests and current procurement, WMS inbound, MCP and affected contract checks. Mock the supplier network only for the signed HTTP journey. Preserve the test harness boundary for stock posting and report it. Verify app/contracts/procurement/build_from_app.py --check, app.contracts.cli generate --check and lint, tools/export_runtime_openapi.py --check, Ruff, mypy and git diff --check. Retain commands and evidence at handoff. The local gate proves no account entitlements or live settlement behavior.
+
+## SI1 execution record
+
+Three implementation agents handled the database and read jobs, the JLCPCB wire protocol and physical receiving. The integration owner assembled the REST operations, catalog, approval flow, delivery worker, operational guide and contracts. Independent review covered the integrated application after the automated checks.
+
+### Delivered boundaries
+
+- Four tenant-scoped tables in migration 0049 hold connections, observed offers and balances, purchase intents and sync checkpoints. The migration denies downgrade with supplier history. The existing approval, WMS and posting services retain their responsibilities.
+- The 18 operations are listed in the [generated contract](../contracts/openapi/fragments/FS-08.openapi.json). The operator runbook supersedes the proposed paths above. Component orders and physical warehouse POs have separate fulfillment views. Tracking data is entered for a known physical package. Incoming supplier data never posts a warehouse receipt.
+- A PostgreSQL worker uses persisted intents and read checkpoints, eliminating a second queue handoff. The worker commits before supplier I/O. Short synchronous reads keep the existing authenticated request and idempotency transaction open for a bounded call of up to 12 seconds. The tradeoff is a database connection held during the read. The request path acquires mutation locks only after supplier reads. Test pool capacity before wider rollout.
+- Connection administrators use existing vendor permissions. Buyers also require an explicit platform-side company grant. Trusted operators inject the credential map and address. The probe verifies component lookup only. Confirm company, account, currency, part multiples, fee terms and order rights externally before enabling ordering. The review total covers components only. The address is bound to the approval digest and verified separately by the operator.
+- Sync stores the latest observed values, timestamps, run progress and safe errors. Missing holdings remain last-known. No real-time notifications, automatic balance attribution, historical price feed, automatic settlement, administrative clearance of lost purchases or general connector installation. There is no link from a component batch to an unrelated finished-board shipment.
+
+### Evidence
+
+Base `0950566`, integrated candidate `6678b63738e4f967a06e034da3c852d1ffc07d83`. Isolated PostgreSQL 17, UTC, Python 3.12. Baseline procurement, inbound and MCP checks passed (22). The initial supplier REST call returned 404. Subsequent failures reproduced local cancellation after an ambiguous submission, double receipt through another entry point and missing permission metadata. Regression checks passed after correction.
+
+- 176 tests passed on the review candidate in the integrated procurement, WMS, migration and contract run. A separate 13 MCP tests passed. The 0049 migration also ran with real PostgreSQL role and tenant isolation checks. Supplier responses and credentials were synthetic. The split-package test used live local ledger balances in the rollback-isolated database. Counts of 58 and 40 yielded 98 posted, then 40 after reversal. A supplier-held component order could not enter local receiving.
+- A separate full ASGI run used committed requests, two concurrent workers synchronized after both selected the same READY intent and a separate database connection observing SENDING at the simulated send. One create request reached the test transport and the intent was acknowledged. The empty worker CLI poll also exited successfully.
+- Ruff, mypy, procurement contract drift, aggregate generation drift, runtime OpenAPI drift, contract lint and diff whitespace checks passed. Both specs retained the definitions of all 1,000 existing paths. All 955 previous runtime schemas were unchanged. There are now 1,017 paths and 1,305 operations.
+- No live account, payment, supplier order, carrier events, rollout or production data changes were tested. Verify the read-only connection and account terms first. Keep outgoing orders disabled until buyer controls, recovery and price acceptance are verified for that account.
+
+### Independent review and corrections
+
+The independent reviewer requested changes on `6678b63`. All four findings were reproduced first. Consolidated correction `7895acbb773a877045a4c93287c8cf00f59a4c29` addresses the three implementation defects and makes the external accounting boundary explicit.
+
+| Observation before correction | Verified behavior after correction |
+| --- | --- |
+| Ten supplier-held pieces reduced local demand. | Two warehouse queries exclude supplier-held POs. An ordinary seven-piece PO still contributes seven. |
+| Revoking the buyer role after confirmation allowed the worker to purchase. | The worker checks current effective approval permissions before the quote request and again at claim. No purchase was sent after removing the role. |
+| Warehouse completion could assign a second vendor to the first vendor's PO. | A conflicting vendor is rejected before reserving or posting. A valid completion uses the locked PO vendor. |
+| External batch completion ran into the local receipt close rule. | The API returns `EXTERNAL_SETTLEMENT_REQUIRED`. Current release deliberately leaves the PO open. Do not create a local receipt to close it. |
+
+**Outstanding policy decision.** Supplier completion alone proves neither settlement nor the company's accounting treatment of off-site inventory. Approve the evidence required for external settlement, billing and supplier-held asset recognition before implementing a distinct closure path. Leave live purchasing disabled until that path exists. Read-only connections, imports and local workflow tests do not need it.
+
+The corrected revision passed the expanded 180-test run, a separate replenishment planning regression, all 13 MCP tests and the concurrent-worker scenario. Contract drift, lint, type and whitespace checks passed. This is automated verification following the independent change request. No second reviewer verdict is implied.
+
+### Reproduce the automated checks
+
+Use an isolated PostgreSQL test profile with access to create temporary migration databases. The test harness supplies synthetic provider responses.
+
+```sh
+python3 -m pytest -n0 -o addopts='' -q app/tests/unit/procurement app/tests/integration/procurement \
+  app/tests/integration/wms/test_supplier_receiving.py app/tests/integration/wms/test_wms_inbound.py \
+  app/tests/migrations/test_0049_supplier_integrations.py app/tests/contracts/test_fs08_provider_contract.py \
+  app/tests/contracts/test_idempotency_residual_regression.py app/tests/contracts/test_phase1_contract_hardening.py
+python3 -m pytest -n0 -o addopts='' -q app/tests/integration/platform_integrations/test_mcp.py
+python3 -m pytest -n0 -o addopts='' -q app/tests/integration/replenishment/test_planning_api.py::test_supply_plan_run_suggestions_and_dry_run_conversion
+python3 -m app.contracts.procurement.build_from_app --check
+python3 -m app.contracts.cli generate --check
+python3 -m app.contracts.cli lint
+python3 tools/export_runtime_openapi.py --check
+ruff check app
+mypy app
+git diff --check 0950566..HEAD
+```
