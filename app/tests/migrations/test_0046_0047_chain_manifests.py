@@ -16,7 +16,8 @@ VERSIONS = REPO_ROOT / "app" / "migrations" / "versions"
 REV_0045 = "0045_defaults_approval_rounds"
 REV_0046 = "0046_outbox_relay"
 REV_0047 = "0047_vendor_credit_location"
-HEAD = "0048_attribute_libraries"
+REV_0048 = "0048_attribute_libraries"
+HEAD = "0049_supplier_integrations"
 
 
 def test_0046_0047_revision_files_and_chain_order() -> None:
@@ -32,8 +33,8 @@ def test_0046_0047_revision_files_and_chain_order() -> None:
         chain_guard.DEFAULT_VERSIONS_DIR, chain_guard.DEFAULT_MANIFEST, require_complete=True
     )
     assert result.ok, result.errors
-    assert len(result.revisions) == 48
-    assert result.revisions[-4:] == [REV_0045, REV_0046, REV_0047, HEAD]
+    assert len(result.revisions) == 49
+    assert result.revisions[-5:] == [REV_0045, REV_0046, REV_0047, REV_0048, HEAD]
 
 
 def test_0046_0047_registered_in_feature_sets_and_parallel_plan() -> None:
@@ -41,20 +42,23 @@ def test_0046_0047_registered_in_feature_sets_and_parallel_plan() -> None:
     by_id = {fs["id"]: fs for fs in feature_sets["feature_sets"]}
     assert f"alembic:{REV_0046}" in by_id["FS-00"]["migrations"]
     assert f"alembic:{REV_0047}" in by_id["FS-08"]["migrations"]
-    assert f"alembic:{HEAD}" in by_id["FS-09"]["migrations"]
+    assert f"alembic:{HEAD}" in by_id["FS-08"]["migrations"]
+    assert f"alembic:{REV_0048}" in by_id["FS-09"]["migrations"]
 
     parallel = json.loads((REPO_ROOT / "design" / "parallel-plan.json").read_text(encoding="utf-8"))
     tasks = {task["id"]: task for task in parallel["tasks"]}
     assert REV_0046 in tasks["PAR-00"]["migration_revisions"]
     assert REV_0047 in tasks["PAR-08"]["migration_revisions"]
-    assert HEAD in tasks["PAR-09"]["migration_revisions"]
+    assert HEAD in tasks["PAR-08"]["migration_revisions"]
+    assert REV_0048 in tasks["PAR-09"]["migration_revisions"]
 
 
 def test_0046_0047_data_model_rows_and_oracle_metadata_heads() -> None:
     data_model = (REPO_ROOT / "design" / "DATA-MODEL.md").read_text(encoding="utf-8")
     assert f"| M30 | `{REV_0046}` | FS-00 |" in data_model
     assert f"| M31 | `{REV_0047}` | FS-08 |" in data_model
-    assert f"| M32 | `{HEAD}` | FS-09 |" in data_model
+    assert f"| M32 | `{REV_0048}` | FS-09 |" in data_model
+    assert f"| M33 | `{HEAD}` | FS-08 |" in data_model
 
     oracle_text = (REPO_ROOT / "tools" / "phase2_oracle.py").read_text(encoding="utf-8")
     assert f'EXPECTED_HEAD = "{HEAD}"' in oracle_text
@@ -63,10 +67,10 @@ def test_0046_0047_data_model_rows_and_oracle_metadata_heads() -> None:
         (REPO_ROOT / "inventory-data-model" / "phase2" / "expected-head-catalog.json").read_text(encoding="utf-8")
     )
     assert catalog["head"] == HEAD
-    # 0048 adds two tenant tables and five FKs beyond 0047.
-    assert len(catalog["tables"]) == 291
+    # 0049 adds four tenant tables and ten FKs beyond 0048.
+    assert len(catalog["tables"]) == 295
     assert f"| **Base tables total** | | **{len(catalog['tables'])}** | |" in data_model
-    assert len(catalog["fks"]) == 874
+    assert len(catalog["fks"]) == 884
     vendor_credit_fk = [
         fk
         for fk in catalog["fks"]
@@ -98,4 +102,4 @@ def test_0046_0047_data_model_rows_and_oracle_metadata_heads() -> None:
     assert meta["name_drifted_metadata_fk_count"] == 0
 
     inventory_doc = (REPO_ROOT / "inventory-data-model" / "INVENTORY-DATA-MODEL.md").read_text(encoding="utf-8")
-    assert f"head `{HEAD}` (48 revisions" in inventory_doc
+    assert f"head `{HEAD}` (49 revisions" in inventory_doc

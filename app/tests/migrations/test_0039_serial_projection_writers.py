@@ -31,7 +31,7 @@ MIGRATION_PATH = REPO_ROOT / "app" / "migrations" / "versions" / "0039_serial_pr
 HEAD_REVISION = "0039_serial_projection_writers"
 PRIOR_REVISION = "0038_import_batch_links"
 NEXT_REVISION = "0040_phase3_closure"
-FINAL_HEAD = "0048_attribute_libraries"
+FINAL_HEAD = "0049_supplier_integrations"
 OLD_FUNCTIONS = ("sync_serial_from_ledger", "sync_serial_from_commitment", "release_serial_from_commitment")
 
 

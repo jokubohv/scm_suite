@@ -39,7 +39,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 MIGRATION_PATH = REPO_ROOT / "app" / "migrations" / "versions" / "0044_reporting_completeness.py"
 HEAD_REVISION = "0044_reporting_completeness"
 PRIOR_REVISION = "0043_partition_defaults"
-FINAL_HEAD = "0048_attribute_libraries"
+FINAL_HEAD = "0049_supplier_integrations"
 HISTORICAL_VIEWS_JSON = "reporting_views_0029"
 NEW_VIEW_COLUMNS = {
     "v_inventory_turnover_inputs": {
@@ -108,8 +108,8 @@ def test_0044_static_registration_chain_and_manifests() -> None:
 
     result = chain_guard.run_guard(chain_guard.DEFAULT_VERSIONS_DIR, chain_guard.DEFAULT_MANIFEST)
     assert result.ok, result.errors
-    assert len(result.revisions) == 48
-    assert result.revisions[-5:] == [HEAD_REVISION, "0045_defaults_approval_rounds", "0046_outbox_relay", "0047_vendor_credit_location", FINAL_HEAD]
+    assert len(result.revisions) == 49
+    assert result.revisions[-6:] == [HEAD_REVISION, "0045_defaults_approval_rounds", "0046_outbox_relay", "0047_vendor_credit_location", "0048_attribute_libraries", FINAL_HEAD]
 
     manifest = json.loads((REPO_ROOT / "design" / "feature-sets.json").read_text(encoding="utf-8"))
     registered = [entry for fs in manifest["feature_sets"] for entry in fs.get("migrations", [])]

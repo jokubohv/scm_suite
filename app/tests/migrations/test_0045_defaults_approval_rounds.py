@@ -26,7 +26,7 @@ MIGRATION_PATH = REPO_ROOT / "app" / "migrations" / "versions" / "0045_defaults_
 HEAD = "0045_defaults_approval_rounds"
 PRIOR = "0044_reporting_completeness"
 NEXT = "0046_outbox_relay"
-CURRENT_HEAD = "0048_attribute_libraries"
+CURRENT_HEAD = "0049_supplier_integrations"
 SYSTEM = str(SYSTEM_TENANT_ID)
 
 
@@ -39,11 +39,11 @@ def test_0045_static_registration_chain_manifests_and_heads() -> None:
     result = chain_guard.run_guard(chain_guard.DEFAULT_VERSIONS_DIR, chain_guard.DEFAULT_MANIFEST)
     assert result.ok, result.errors
     assert result.revisions[-1] == CURRENT_HEAD
-    assert len(result.revisions) == 48
+    assert len(result.revisions) == 49
     position = result.revisions.index(HEAD)
     assert result.revisions[position - 1] == PRIOR
     assert result.revisions[position + 1] == NEXT
-    assert result.revisions[-4:] == [HEAD, NEXT, "0047_vendor_credit_location", CURRENT_HEAD]
+    assert result.revisions[-5:] == [HEAD, NEXT, "0047_vendor_credit_location", "0048_attribute_libraries", CURRENT_HEAD]
 
     feature_sets = json.loads((REPO_ROOT / "design" / "feature-sets.json").read_text(encoding="utf-8"))
     fs00 = next(fs for fs in feature_sets["feature_sets"] if fs.get("id") == "FS-00" or fs.get("code") == "FS-00")
@@ -269,7 +269,7 @@ async def test_0045_backfill_index_downgrade_and_reupgrade() -> None:
         # multiple historical approval rounds; the failed migration rolls back cleanly.
         blocked = run_alembic(url, "downgrade", PRIOR)
         assert blocked.returncode != 0, blocked.stdout + blocked.stderr
-        # Alembic commits per revision: 0048/0047/0046 downgrades succeed first, then the 0045 guard
+        # Alembic commits per revision: 0049/0048/0047/0046 downgrades succeed first, then the 0045 guard
         # refuses before its DDL and 0045 rolls back cleanly, leaving the database at 0045.
         assert await conn.fetchval("select version_num from public.alembic_version") == HEAD
         assert await conn.fetchval(

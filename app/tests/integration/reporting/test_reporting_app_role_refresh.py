@@ -161,7 +161,7 @@ async def test_app_role_can_refresh_and_feed_revenue_into_profitability() -> Non
         assert up.returncode == 0, up.stdout + up.stderr
 
         admin_conn = await asyncpg.connect(temp_url)
-        assert await admin_conn.fetchval("select version_num from public.alembic_version") == "0048_attribute_libraries"
+        assert await admin_conn.fetchval("select version_num from public.alembic_version") == "0049_supplier_integrations"
         # The functions are owned by the migration/admin role and executable by the app login.
         assert await admin_conn.fetchval(
             "SELECT has_function_privilege($1, 'reporting.refresh_materialized_views(boolean)', 'EXECUTE')",

@@ -1,6 +1,6 @@
-"""SQLAlchemy Core metadata for the 29 ``procurement`` tables (FS-08, DATA-MODEL §10).
+"""SQLAlchemy Core metadata for the 33 ``procurement`` tables (FS-08, DATA-MODEL §10).
 
-Migrations ``0015_procurement_vendors`` / ``0016_procurement_ordering`` / ``0017_procurement_billing``
+Migrations ``0015_procurement_vendors`` / ``0016_procurement_ordering`` / ``0017_procurement_billing`` / ``0049_supplier_integrations``
 compile this metadata into explicit PostgreSQL DDL; module services query it with async Core or raw SQL.
 No ORM imports: cross-context references use composite tenant FKs by table name (item.master,
 traceability.registry, platform.*) and all effects on ledger/costing go through the frozen FS-04/FS-05
@@ -37,6 +37,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 
 from app.migrations.base import NAMING_CONVENTION
+from app.modules.procurement.supplier_tables import register_supplier_tables
 
 metadata = MetaData(schema="procurement", naming_convention=NAMING_CONVENTION)
 
@@ -974,7 +975,10 @@ REVISION_0017_TABLES: tuple[Table, ...] = (
     vendor_return_authorization_line,
     special_order_link,
 )
-ALL_TABLES: tuple[Table, ...] = REVISION_0015_TABLES + REVISION_0016_TABLES + REVISION_0017_TABLES
+REVISION_0049_TABLES = register_supplier_tables(mk, _fk)
+ALL_TABLES: tuple[Table, ...] = (
+    REVISION_0015_TABLES + REVISION_0016_TABLES + REVISION_0017_TABLES + REVISION_0049_TABLES
+)
 
 #: Procurement documents are append-only at the *service* level (posted corrections use credits/
 #: reversals). No procurement table gets a DB append-only trigger: variance rows are created at match

@@ -2025,6 +2025,26 @@
       "table": "procurement.special_order_link"
     },
     {
+      "definition": "CHECK ((status = ANY (ARRAY['INACTIVE'::text, 'ENABLED'::text, 'PAUSED'::text])))",
+      "name": "ck_supplier_connection_status",
+      "table": "procurement.supplier_connection"
+    },
+    {
+      "definition": "CHECK ((sync_minutes > 0))",
+      "name": "ck_supplier_connection_sync_minutes",
+      "table": "procurement.supplier_connection"
+    },
+    {
+      "definition": "CHECK ((status = ANY (ARRAY['DRAFT'::text, 'READY'::text, 'SENDING'::text, 'UNKNOWN'::text, 'REJECTED'::text, 'ACKNOWLEDGED'::text, 'PARTIAL'::text])))",
+      "name": "ck_supplier_order_status",
+      "table": "procurement.supplier_order"
+    },
+    {
+      "definition": "CHECK ((status = ANY (ARRAY['PENDING'::text, 'RUNNING'::text, 'SUCCEEDED'::text, 'FAILED'::text])))",
+      "name": "ck_supplier_sync_status",
+      "table": "procurement.supplier_sync"
+    },
+    {
       "definition": "CHECK (((credit_limit IS NULL) OR (credit_limit >= (0)::numeric)))",
       "name": "ck_vendor_ck_vendor_credit_limit",
       "table": "procurement.vendor"
@@ -11129,6 +11149,138 @@
       ]
     },
     {
+      "child": "procurement.supplier_connection",
+      "columns": [
+        "tenant_id"
+      ],
+      "name": "fk_supplier_connection_tenant",
+      "on_delete": "NO ACTION",
+      "target": "platform.tenant",
+      "target_columns": [
+        "id"
+      ]
+    },
+    {
+      "child": "procurement.supplier_connection",
+      "columns": [
+        "tenant_id",
+        "vendor_id"
+      ],
+      "name": "fk_vendor_vendor_id",
+      "on_delete": "NO ACTION",
+      "target": "procurement.vendor",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ]
+    },
+    {
+      "child": "procurement.supplier_offer",
+      "columns": [
+        "tenant_id",
+        "item_vendor_id"
+      ],
+      "name": "fk_item_vendor_item_vendor_id",
+      "on_delete": "NO ACTION",
+      "target": "procurement.item_vendor",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ]
+    },
+    {
+      "child": "procurement.supplier_offer",
+      "columns": [
+        "tenant_id",
+        "connection_id"
+      ],
+      "name": "fk_supplier_connection_connection_id",
+      "on_delete": "NO ACTION",
+      "target": "procurement.supplier_connection",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ]
+    },
+    {
+      "child": "procurement.supplier_offer",
+      "columns": [
+        "tenant_id"
+      ],
+      "name": "fk_supplier_offer_tenant",
+      "on_delete": "NO ACTION",
+      "target": "platform.tenant",
+      "target_columns": [
+        "id"
+      ]
+    },
+    {
+      "child": "procurement.supplier_order",
+      "columns": [
+        "tenant_id",
+        "purchase_order_id"
+      ],
+      "name": "fk_purchase_order_purchase_order_id",
+      "on_delete": "NO ACTION",
+      "target": "procurement.purchase_order",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ]
+    },
+    {
+      "child": "procurement.supplier_order",
+      "columns": [
+        "tenant_id",
+        "connection_id"
+      ],
+      "name": "fk_supplier_connection_connection_id",
+      "on_delete": "NO ACTION",
+      "target": "procurement.supplier_connection",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ]
+    },
+    {
+      "child": "procurement.supplier_order",
+      "columns": [
+        "tenant_id"
+      ],
+      "name": "fk_supplier_order_tenant",
+      "on_delete": "NO ACTION",
+      "target": "platform.tenant",
+      "target_columns": [
+        "id"
+      ]
+    },
+    {
+      "child": "procurement.supplier_sync",
+      "columns": [
+        "tenant_id",
+        "connection_id"
+      ],
+      "name": "fk_supplier_connection_connection_id",
+      "on_delete": "NO ACTION",
+      "target": "procurement.supplier_connection",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ]
+    },
+    {
+      "child": "procurement.supplier_sync",
+      "columns": [
+        "tenant_id"
+      ],
+      "name": "fk_supplier_sync_tenant",
+      "on_delete": "NO ACTION",
+      "target": "platform.tenant",
+      "target_columns": [
+        "id"
+      ]
+    },
+    {
       "child": "procurement.vendor",
       "columns": [
         "tenant_id",
@@ -14919,7 +15071,7 @@
       ]
     }
   ],
-  "head": "0048_attribute_libraries",
+  "head": "0049_supplier_integrations",
   "indexes": [
     {
       "constraint_name": null,
@@ -22471,6 +22623,141 @@
       "name": "uq_special_order_link_tenant_id_id",
       "predicate": null,
       "table": "procurement.special_order_link"
+    },
+    {
+      "constraint_name": null,
+      "definition": "CREATE INDEX ix_supplier_connection_due ON procurement.supplier_connection USING btree (tenant_id, status, next_sync_at)",
+      "is_primary": false,
+      "is_unique": false,
+      "name": "ix_supplier_connection_due",
+      "predicate": null,
+      "table": "procurement.supplier_connection"
+    },
+    {
+      "constraint_name": "pk_supplier_connection",
+      "definition": "CREATE UNIQUE INDEX pk_supplier_connection ON procurement.supplier_connection USING btree (id)",
+      "is_primary": true,
+      "is_unique": true,
+      "name": "pk_supplier_connection",
+      "predicate": null,
+      "table": "procurement.supplier_connection"
+    },
+    {
+      "constraint_name": "uq_supplier_connection_account",
+      "definition": "CREATE UNIQUE INDEX uq_supplier_connection_account ON procurement.supplier_connection USING btree (tenant_id, provider, account_ref)",
+      "is_primary": false,
+      "is_unique": true,
+      "name": "uq_supplier_connection_account",
+      "predicate": null,
+      "table": "procurement.supplier_connection"
+    },
+    {
+      "constraint_name": "uq_supplier_connection_tenant_id_id",
+      "definition": "CREATE UNIQUE INDEX uq_supplier_connection_tenant_id_id ON procurement.supplier_connection USING btree (tenant_id, id)",
+      "is_primary": false,
+      "is_unique": true,
+      "name": "uq_supplier_connection_tenant_id_id",
+      "predicate": null,
+      "table": "procurement.supplier_connection"
+    },
+    {
+      "constraint_name": "pk_supplier_offer",
+      "definition": "CREATE UNIQUE INDEX pk_supplier_offer ON procurement.supplier_offer USING btree (id)",
+      "is_primary": true,
+      "is_unique": true,
+      "name": "pk_supplier_offer",
+      "predicate": null,
+      "table": "procurement.supplier_offer"
+    },
+    {
+      "constraint_name": "uq_supplier_offer_code",
+      "definition": "CREATE UNIQUE INDEX uq_supplier_offer_code ON procurement.supplier_offer USING btree (tenant_id, connection_id, code)",
+      "is_primary": false,
+      "is_unique": true,
+      "name": "uq_supplier_offer_code",
+      "predicate": null,
+      "table": "procurement.supplier_offer"
+    },
+    {
+      "constraint_name": "uq_supplier_offer_tenant_id_id",
+      "definition": "CREATE UNIQUE INDEX uq_supplier_offer_tenant_id_id ON procurement.supplier_offer USING btree (tenant_id, id)",
+      "is_primary": false,
+      "is_unique": true,
+      "name": "uq_supplier_offer_tenant_id_id",
+      "predicate": null,
+      "table": "procurement.supplier_offer"
+    },
+    {
+      "constraint_name": null,
+      "definition": "CREATE INDEX ix_supplier_order_status ON procurement.supplier_order USING btree (tenant_id, status, updated_at)",
+      "is_primary": false,
+      "is_unique": false,
+      "name": "ix_supplier_order_status",
+      "predicate": null,
+      "table": "procurement.supplier_order"
+    },
+    {
+      "constraint_name": "pk_supplier_order",
+      "definition": "CREATE UNIQUE INDEX pk_supplier_order ON procurement.supplier_order USING btree (id)",
+      "is_primary": true,
+      "is_unique": true,
+      "name": "pk_supplier_order",
+      "predicate": null,
+      "table": "procurement.supplier_order"
+    },
+    {
+      "constraint_name": "uq_supplier_order_batch",
+      "definition": "CREATE UNIQUE INDEX uq_supplier_order_batch ON procurement.supplier_order USING btree (tenant_id, connection_id, batch_number)",
+      "is_primary": false,
+      "is_unique": true,
+      "name": "uq_supplier_order_batch",
+      "predicate": null,
+      "table": "procurement.supplier_order"
+    },
+    {
+      "constraint_name": "uq_supplier_order_po",
+      "definition": "CREATE UNIQUE INDEX uq_supplier_order_po ON procurement.supplier_order USING btree (tenant_id, purchase_order_id)",
+      "is_primary": false,
+      "is_unique": true,
+      "name": "uq_supplier_order_po",
+      "predicate": null,
+      "table": "procurement.supplier_order"
+    },
+    {
+      "constraint_name": "uq_supplier_order_tenant_id_id",
+      "definition": "CREATE UNIQUE INDEX uq_supplier_order_tenant_id_id ON procurement.supplier_order USING btree (tenant_id, id)",
+      "is_primary": false,
+      "is_unique": true,
+      "name": "uq_supplier_order_tenant_id_id",
+      "predicate": null,
+      "table": "procurement.supplier_order"
+    },
+    {
+      "constraint_name": null,
+      "definition": "CREATE INDEX ix_supplier_sync_status ON procurement.supplier_sync USING btree (tenant_id, status, created_at)",
+      "is_primary": false,
+      "is_unique": false,
+      "name": "ix_supplier_sync_status",
+      "predicate": null,
+      "table": "procurement.supplier_sync"
+    },
+    {
+      "constraint_name": "pk_supplier_sync",
+      "definition": "CREATE UNIQUE INDEX pk_supplier_sync ON procurement.supplier_sync USING btree (id)",
+      "is_primary": true,
+      "is_unique": true,
+      "name": "pk_supplier_sync",
+      "predicate": null,
+      "table": "procurement.supplier_sync"
+    },
+    {
+      "constraint_name": "uq_supplier_sync_tenant_id_id",
+      "definition": "CREATE UNIQUE INDEX uq_supplier_sync_tenant_id_id ON procurement.supplier_sync USING btree (tenant_id, id)",
+      "is_primary": false,
+      "is_unique": true,
+      "name": "uq_supplier_sync_tenant_id_id",
+      "predicate": null,
+      "table": "procurement.supplier_sync"
     },
     {
       "constraint_name": null,
@@ -30510,6 +30797,84 @@
       "columns": [
         "id",
         "tenant_id",
+        "vendor_id",
+        "provider",
+        "account_ref",
+        "credential_ref",
+        "status",
+        "tested_at",
+        "allow_orders",
+        "sync_minutes",
+        "next_sync_at",
+        "created_at",
+        "updated_at",
+        "created_by",
+        "updated_by",
+        "version"
+      ],
+      "name": "procurement.supplier_connection"
+    },
+    {
+      "columns": [
+        "id",
+        "tenant_id",
+        "connection_id",
+        "code",
+        "item_vendor_id",
+        "snapshot",
+        "observed_at",
+        "private_balance",
+        "balance_at",
+        "created_at",
+        "updated_at",
+        "created_by",
+        "updated_by",
+        "version"
+      ],
+      "name": "procurement.supplier_offer"
+    },
+    {
+      "columns": [
+        "id",
+        "tenant_id",
+        "connection_id",
+        "purchase_order_id",
+        "status",
+        "selection",
+        "payload_digest",
+        "confirmed_by",
+        "confirmed_at",
+        "batch_number",
+        "outcome",
+        "created_at",
+        "updated_at",
+        "created_by",
+        "updated_by",
+        "version"
+      ],
+      "name": "procurement.supplier_order"
+    },
+    {
+      "columns": [
+        "id",
+        "tenant_id",
+        "connection_id",
+        "status",
+        "operation",
+        "details",
+        "completed_at",
+        "created_at",
+        "updated_at",
+        "created_by",
+        "updated_by",
+        "version"
+      ],
+      "name": "procurement.supplier_sync"
+    },
+    {
+      "columns": [
+        "id",
+        "tenant_id",
         "vendor_number",
         "name",
         "vendor_category_id",
@@ -37995,6 +38360,125 @@
       "deferrable": false,
       "name": "uq_special_order_link_tenant_id_id",
       "table": "procurement.special_order_link",
+      "type": "u"
+    },
+    {
+      "columns": [
+        "id"
+      ],
+      "deferrable": false,
+      "name": "pk_supplier_connection",
+      "table": "procurement.supplier_connection",
+      "type": "p"
+    },
+    {
+      "columns": [
+        "tenant_id",
+        "provider",
+        "account_ref"
+      ],
+      "deferrable": false,
+      "name": "uq_supplier_connection_account",
+      "table": "procurement.supplier_connection",
+      "type": "u"
+    },
+    {
+      "columns": [
+        "tenant_id",
+        "id"
+      ],
+      "deferrable": false,
+      "name": "uq_supplier_connection_tenant_id_id",
+      "table": "procurement.supplier_connection",
+      "type": "u"
+    },
+    {
+      "columns": [
+        "id"
+      ],
+      "deferrable": false,
+      "name": "pk_supplier_offer",
+      "table": "procurement.supplier_offer",
+      "type": "p"
+    },
+    {
+      "columns": [
+        "tenant_id",
+        "connection_id",
+        "code"
+      ],
+      "deferrable": false,
+      "name": "uq_supplier_offer_code",
+      "table": "procurement.supplier_offer",
+      "type": "u"
+    },
+    {
+      "columns": [
+        "tenant_id",
+        "id"
+      ],
+      "deferrable": false,
+      "name": "uq_supplier_offer_tenant_id_id",
+      "table": "procurement.supplier_offer",
+      "type": "u"
+    },
+    {
+      "columns": [
+        "id"
+      ],
+      "deferrable": false,
+      "name": "pk_supplier_order",
+      "table": "procurement.supplier_order",
+      "type": "p"
+    },
+    {
+      "columns": [
+        "tenant_id",
+        "connection_id",
+        "batch_number"
+      ],
+      "deferrable": false,
+      "name": "uq_supplier_order_batch",
+      "table": "procurement.supplier_order",
+      "type": "u"
+    },
+    {
+      "columns": [
+        "tenant_id",
+        "purchase_order_id"
+      ],
+      "deferrable": false,
+      "name": "uq_supplier_order_po",
+      "table": "procurement.supplier_order",
+      "type": "u"
+    },
+    {
+      "columns": [
+        "tenant_id",
+        "id"
+      ],
+      "deferrable": false,
+      "name": "uq_supplier_order_tenant_id_id",
+      "table": "procurement.supplier_order",
+      "type": "u"
+    },
+    {
+      "columns": [
+        "id"
+      ],
+      "deferrable": false,
+      "name": "pk_supplier_sync",
+      "table": "procurement.supplier_sync",
+      "type": "p"
+    },
+    {
+      "columns": [
+        "tenant_id",
+        "id"
+      ],
+      "deferrable": false,
+      "name": "uq_supplier_sync_tenant_id_id",
+      "table": "procurement.supplier_sync",
       "type": "u"
     },
     {

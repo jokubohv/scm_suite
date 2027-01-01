@@ -66,7 +66,7 @@ def test_0038_revises_0037_and_is_registered_head() -> None:
     assert result.ok, result.errors
     position = result.revisions.index(HEAD_REVISION)
     assert position > 0 and result.revisions[position - 1] == PRIOR_REVISION
-    assert result.revisions[-11:] == [HEAD_REVISION, "0039_serial_projection_writers", "0040_phase3_closure", "0041_group_average_consolidation", "0042_source_document_registry", "0043_partition_defaults", "0044_reporting_completeness", "0045_defaults_approval_rounds", "0046_outbox_relay", "0047_vendor_credit_location", "0048_attribute_libraries"]  # 0038 precedes 0039..0048
+    assert result.revisions[-12:] == [HEAD_REVISION, "0039_serial_projection_writers", "0040_phase3_closure", "0041_group_average_consolidation", "0042_source_document_registry", "0043_partition_defaults", "0044_reporting_completeness", "0045_defaults_approval_rounds", "0046_outbox_relay", "0047_vendor_credit_location", "0048_attribute_libraries", "0049_supplier_integrations"]  # 0038 precedes 0039..0049
 
     manifest = json.loads((REPO_ROOT / "design" / "feature-sets.json").read_text(encoding="utf-8"))
     registered = [entry for fs in manifest["feature_sets"] for entry in fs.get("migrations", [])]
