@@ -4,32 +4,20 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable
-from datetime import UTC, date, datetime
+from datetime import date, datetime
 from typing import Any
 from uuid import uuid4
 
-from app.modules.procurement.carrier_http import CarrierHTTP, Scan, Snapshot, TrackingError
-
-
-def _object(value: Any) -> dict[str, Any]:
-    if not isinstance(value, dict):
-        raise TrackingError("INVALID_RESPONSE")
-    return value
-
-
-def _rows(value: Any) -> list[dict[str, Any]]:
-    if not isinstance(value, list) or not all(isinstance(row, dict) for row in value):
-        raise TrackingError("INVALID_RESPONSE")
-    return value
-
-
-def _single(value: Any) -> dict[str, Any]:
-    rows = _rows(value)
-    if not rows:
-        raise TrackingError("NOT_FOUND")
-    if len(rows) != 1:
-        raise TrackingError("AMBIGUOUS")
-    return rows[0]
+from app.modules.procurement.carrier_http import (
+    CarrierHTTP,
+    Scan,
+    Snapshot,
+    TrackingError,
+    as_object,
+    as_rows,
+    aware_instant,
+    one_result,
+)
 
 
 def _match(value: Any, number: str) -> None:
@@ -42,17 +30,6 @@ def _date(value: Any) -> date | None:
         try:
             return date.fromisoformat(value)
         except ValueError:
-            pass
-    return None
-
-
-def _instant(value: Any) -> datetime | None:
-    if isinstance(value, str):
-        try:
-            instant = datetime.fromisoformat(value)
-            if instant.tzinfo:
-                return instant.astimezone(UTC)
-        except (ValueError, OverflowError):
             pass
     return None
 
@@ -126,17 +103,17 @@ async def usps(http: CarrierHTTP, profile: dict[str, str], number: str) -> Snaps
         headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
         json=[{"trackingNumber": number}],
     )
-    package = _single(body)
+    package = one_result(body)
     _match(package.get("trackingNumber"), number)
     if "error" in package:
         raise TrackingError("REJECTED")
-    events = _rows(package.get("trackingEvents", []))
+    events = as_rows(package.get("trackingEvents", []))
     latest = events[0].get("eventType") if events else None
     current = package.get("status") or package.get("statusCategory") or latest
     if not isinstance(current, str) or not current:
         raise TrackingError("INVALID_RESPONSE")
     status = _usps_status(current)
-    dates = _object(package.get("deliveryDateExpectation", {}))
+    dates = as_object(package.get("deliveryDateExpectation", {}))
     eta = _date(dates.get("predictedDeliveryDate")) or _date(dates.get("expectedDeliveryDate"))
     return _snapshot(
         status,
@@ -144,7 +121,7 @@ async def usps(http: CarrierHTTP, profile: dict[str, str], number: str) -> Snaps
         (
             (
                 _usps_status(event.get("eventType")),
-                _instant(event.get("GMTTimestamp")) or _instant(event.get("eventTimestamp")),
+                aware_instant(event.get("GMTTimestamp")) or aware_instant(event.get("eventTimestamp")),
             )
             for event in events
         ),
@@ -175,7 +152,7 @@ def _ups_time(event: dict[str, Any]) -> datetime | None:
             and isinstance(offset, str)
             and re.fullmatch(r"[0-9]{5,6}", clock)
         ):
-            parsed = _instant(f"{day}T{clock.zfill(6)}{offset}")
+            parsed = aware_instant(f"{day}T{clock.zfill(6)}{offset}")
             if parsed:
                 return parsed
     return None
@@ -195,25 +172,25 @@ async def ups(http: CarrierHTTP, profile: dict[str, str], number: str) -> Snapsh
             "Accept": "application/json",
         },
     )
-    shipment = _single(_object(_object(body).get("trackResponse")).get("shipment"))
+    shipment = one_result(as_object(as_object(body).get("trackResponse")).get("shipment"))
     if "inquiryNumber" in shipment:
         _match(shipment["inquiryNumber"], number)
-    package = _single(shipment.get("package", []))
+    package = one_result(shipment.get("package", []))
     _match(package.get("trackingNumber"), number)
-    events = _rows(package.get("activity", []))
-    latest = _object(events[0].get("status", {})) if events else {}
-    current = _object(package.get("currentStatus", latest))
+    events = as_rows(package.get("activity", []))
+    latest = as_object(events[0].get("status", {})) if events else {}
+    current = as_object(package.get("currentStatus", latest))
     if not current:
         raise TrackingError("INVALID_RESPONSE")
     status = _ups_status(current)
     dates = {
         row["type"]: _date(row.get("date"))
-        for row in _rows(package.get("deliveryDate", []))
+        for row in as_rows(package.get("deliveryDate", []))
         if row.get("type") in ("SDD", "RDD")
     }
     return _snapshot(
         status,
         dates.get("RDD") or dates.get("SDD"),
-        ((_ups_status(_object(event.get("status", {}))), _ups_time(event)) for event in events),
+        ((_ups_status(as_object(event.get("status", {}))), _ups_time(event)) for event in events),
         same_detail=current.get("code") == latest.get("code"),
     )

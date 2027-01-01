@@ -109,3 +109,35 @@ class CarrierHTTP:
         if ttl.isdecimal() and len(ttl) <= 9 and int(ttl) > 60:
             self._token = (url, profile.copy(), issued + min(3600, int(ttl)) - 60, token)
         return token
+
+
+def as_object(value: Any) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise TrackingError("INVALID_RESPONSE")
+    return value
+
+
+def as_rows(value: Any) -> list[dict[str, Any]]:
+    if not isinstance(value, list) or not all(isinstance(row, dict) for row in value):
+        raise TrackingError("INVALID_RESPONSE")
+    return value
+
+
+def one_result(value: Any) -> dict[str, Any]:
+    rows = as_rows(value)
+    if not rows:
+        raise TrackingError("NOT_FOUND")
+    if len(rows) != 1:
+        raise TrackingError("AMBIGUOUS")
+    return rows[0]
+
+
+def aware_instant(value: Any) -> datetime | None:
+    if isinstance(value, str):
+        try:
+            instant = datetime.fromisoformat(value)
+            if instant.tzinfo:
+                return instant.astimezone(UTC)
+        except (ValueError, OverflowError):
+            pass
+    return None
