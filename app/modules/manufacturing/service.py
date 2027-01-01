@@ -39,6 +39,7 @@ from app.modules.manufacturing.errors import (
     WipMethodIncompatible,
     WoOverBuild,
 )
+from app.modules.manufacturing.library_items import LibraryItems, lock_libraries
 from app.modules.manufacturing.state_machines import (
     is_same_state,
     require_reopen_allowed,
@@ -261,6 +262,7 @@ class ManufacturingService:
         self.session = session
         self.tenant_id = _uuid(tenant_id, field="tenant_id")
         self.actor_id = _uuid(actor_id, field="actor_id") if actor_id else None
+        self._library_items = LibraryItems(session, self.tenant_id)
         self._posting = posting
         self._balances = balances
         self._procurement = procurement
@@ -3847,6 +3849,9 @@ class ManufacturingService:
         assembly = await self._fetch("assembly_item", assembly_item_id)
         if assembly is None:
             return None
+        saved = await self._library_items.component_values(
+            [_uuid(c.get("item_id"), field="item_id") for c in components]
+        )
         rule_sets = await self._load_rule_sets(assembly, context=context, context_refs=context_refs)
         if not rule_sets and not persist:
             return None
@@ -3896,7 +3901,7 @@ class ManufacturingService:
             ]
         enriched_components = []
         for component in components:
-            attributes = await self._attributes_for_item(_uuid(component["item_id"]))
+            attributes = saved[_uuid(component["item_id"])]
             enriched_components.append({**dict(component), "attributes": attributes})
         effective_override = bool(override)
         if effective_override and not override_reason:
@@ -3986,27 +3991,6 @@ class ManufacturingService:
             matched.append(row)
         return matched
 
-    async def _attributes_for_item(self, item_id: uuid.UUID) -> dict[str, Any]:
-        rows = await self._all(
-            "SELECT d.code AS attribute_code, d.data_type, v.value_text, v.value_number, v.value_bool, v.value_json "
-            "FROM manufacturing.compat_attribute_value v "
-            "JOIN manufacturing.compat_attribute_def d ON d.tenant_id = v.tenant_id AND d.id = v.attribute_def_id "
-            "WHERE v.tenant_id = :tenant_id AND v.item_id = :item_id",
-            item_id=item_id,
-        )
-        result: dict[str, Any] = {}
-        for row in rows:
-            data_type = str(row["data_type"])
-            if data_type == "TEXT":
-                result[row["attribute_code"]] = row["value_text"]
-            elif data_type == "NUMERIC":
-                result[row["attribute_code"]] = str(row["value_number"]) if row["value_number"] is not None else None
-            elif data_type == "BOOL":
-                result[row["attribute_code"]] = row["value_bool"]
-            else:
-                result[row["attribute_code"]] = row["value_json"]
-        return result
-
     async def validate_configuration(self, payload: Mapping[str, Any], *, simulate: bool = False) -> dict[str, Any]:
         assembly = await self._assembly(payload.get("assembly_item_id"))
         components = payload.get("components")
@@ -4056,6 +4040,12 @@ class ManufacturingService:
 
     # compatibility master data CRUD -----------------------------------------------------------
     async def create_attribute_def(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        await lock_libraries(self.session, self.tenant_id)
+        if await self._one(
+            "SELECT id FROM manufacturing.compat_attribute_def WHERE tenant_id = :tenant_id AND code = :code",
+            code=payload.get("code"),
+        ):
+            raise DuplicateDocument("compatibility attribute code is already defined")
         return serialize(await self._create("compat_attribute_def", payload)) or {}
 
     async def list_attribute_defs(self) -> list[dict[str, Any]]:
@@ -4064,6 +4054,13 @@ class ManufacturingService:
     async def update_attribute_def(
         self, attribute_id: Any, payload: Mapping[str, Any], *, expected_version: int | None = None
     ) -> dict[str, Any]:
+        await lock_libraries(self.session, self.tenant_id)
+        if await self._one(
+            "SELECT id FROM manufacturing.attribute_binding WHERE tenant_id = :tenant_id "
+            "AND attribute_def_id = :id LIMIT 1",
+            id=_uuid(attribute_id),
+        ):
+            raise PolicyViolation("change managed attributes through the library revision")
         allowed = {"name", "unit", "choices", "applicable_item_types", "is_active", "description"}
         return (
             serialize(
@@ -4079,25 +4076,19 @@ class ManufacturingService:
         )
 
     async def set_item_attributes(self, item_id: Any, values: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-        item = await self._item(item_id)
+        item_uuid = _uuid(item_id, field="item_id")
+        prepared = await self._library_items.prepare_write(item_uuid, values)
         stored: list[dict[str, Any]] = []
-        for entry in values:
-            definition = await self._one(
-                "SELECT * FROM manufacturing.compat_attribute_def WHERE tenant_id = :tenant_id AND code = :code",
-                code=entry.get("attribute_code") or entry.get("code"),
-            )
-            if definition is None:
-                raise NotFoundError("compatibility attribute definition not found")
+        for definition, raw in prepared:
             data_type = str(definition["data_type"])
             column = {"TEXT": "value_text", "NUMERIC": "value_number", "BOOL": "value_bool"}.get(
                 data_type, "value_json"
             )
-            raw = entry.get("value")
             if data_type == "NUMERIC" and raw is not None:
                 raw = dec(raw)
             row = await self._one(
                 "SELECT id FROM manufacturing.compat_attribute_value WHERE tenant_id = :tenant_id AND item_id = :item_id AND attribute_def_id = :attribute_id",
-                item_id=item["id"],
+                item_id=item_uuid,
                 attribute_id=definition["id"],
             )
             values_payload: dict[str, Any] = {
@@ -4108,7 +4099,7 @@ class ManufacturingService:
             }
             values_payload[column] = raw
             values_payload.update(
-                attribute_def_id=definition["id"], item_id=item["id"], provenance="MANUAL", updated_by=self.actor_id
+                attribute_def_id=definition["id"], item_id=item_uuid, provenance="MANUAL", updated_by=self.actor_id
             )
             if row is not None:
                 stored.append(serialize(await self._update("compat_attribute_value", row["id"], values_payload)) or {})
@@ -4118,7 +4109,8 @@ class ManufacturingService:
 
     async def get_item_attributes(self, item_id: Any) -> dict[str, Any]:
         item = await self._item(item_id)
-        return {"item_id": str(item["id"]), "attributes": await self._attributes_for_item(item["id"])}
+        saved = await self._library_items.saved([item["id"]])
+        return {"item_id": str(item["id"]), "attributes": saved[item["id"]]}
 
     async def create_rule_set(self, payload: Mapping[str, Any]) -> dict[str, Any]:
         return serialize(await self._create("compat_rule_set", payload)) or {}

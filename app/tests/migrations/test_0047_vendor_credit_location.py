@@ -5,7 +5,7 @@ Covers:
 * static revision chain (0047 -> 0046_outbox_relay), metadata column/FK shape matching the
   installed DDL convention (nullable ``location_id`` + tenant-scoped composite FK named
   ``fk_location_location_id`` to ``traceability.location (tenant_id, id)``);
-* fresh full ``upgrade head`` and downgrade ``0047 -> 0046 -> 0045 -> 0047``;
+* fresh full ``upgrade head`` and downgrade ``0048 -> 0046 -> 0045 -> 0048``;
 * dirty ``0046 -> 0047`` upgrade preserving existing credit lines with NULL ``location_id``;
 * database-level composite FK enforcement (same-tenant location allowed, cross-tenant/unknown
   rejected) and NULL allowed;
@@ -31,6 +31,7 @@ from app.tests.utils.phase2_fixtures import (
 REPO_ROOT = Path(__file__).resolve().parents[3]
 MIGRATION_PATH = REPO_ROOT / "app" / "migrations" / "versions" / "0047_vendor_credit_location.py"
 HEAD = "0047_vendor_credit_location"
+FINAL_HEAD = "0048_attribute_libraries"
 PRIOR = "0046_outbox_relay"
 PRIOR_0045 = "0045_defaults_approval_rounds"
 FK_NAME = "fk_location_location_id"
@@ -163,7 +164,7 @@ async def test_0047_fresh_upgrade_and_downgrade_chain() -> None:
         fresh = run_alembic(url, "upgrade", "head")
         assert fresh.returncode == 0, fresh.stdout + fresh.stderr
         conn = await asyncpg.connect(url)
-        assert await _alembic_version(conn) == HEAD
+        assert await _alembic_version(conn) == FINAL_HEAD
         col = await _column_info(conn)
         assert col == {"data_type": "uuid", "udt_name": "uuid", "is_nullable": "YES"}
         assert await _fk_definition(conn) == FK_DEF
@@ -182,7 +183,7 @@ async def test_0047_fresh_upgrade_and_downgrade_chain() -> None:
         # Re-upgrade restores the column and FK.
         again = run_alembic(url, "upgrade", "head")
         assert again.returncode == 0, again.stdout + again.stderr
-        assert await _alembic_version(conn) == HEAD
+        assert await _alembic_version(conn) == FINAL_HEAD
         assert (await _column_info(conn) or {}).get("data_type") == "uuid"
         assert await _fk_definition(conn) == FK_DEF
     finally:

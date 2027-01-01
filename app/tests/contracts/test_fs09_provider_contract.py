@@ -1,7 +1,7 @@
 """FS-09 provider contract: `manufacturing.execution@1.1.0` surface (API + events + facade + migrations).
 
 Covers the additive Δ-CFG/Δ-REUSE contract bump: 24 events (incl. `assembly.unbuild.disposition.recorded`),
-5 jobs, 42 tables across migrations 0018–0020, 116 implementation-backed operations with exactly one
+5 jobs, 44 tables across migrations 0018–0020 and 0048, 116 implementation-backed operations with exactly one
 catalogued scope each, and committed generated artefacts that are current (no skeleton TODO markers).
 """
 
@@ -41,6 +41,7 @@ def test_contract_metadata_versions_migrations_and_tables() -> None:
         "alembic:0018_manufacturing_master",
         "alembic:0019_manufacturing_routing",
         "alembic:0020_manufacturing_execution",
+        "alembic:0048_attribute_libraries",
     ]
     assert len(EVENT_TYPES) == 24 and len(set(EVENT_TYPES)) == 24
     assert "assembly.unbuild.disposition.recorded" in EVENT_TYPES  # Δ-REUSE event
@@ -60,7 +61,8 @@ def test_contract_metadata_versions_migrations_and_tables() -> None:
     ):
         assert job in JOB_NAMES
     assert ManufacturingFacade is not None
-    assert len(tables.ALL_TABLES) == 42
+    assert len(tables.ALL_TABLES) == 44
+    assert len(tables.LIBRARY_TABLES) == 2
     assert len(tables.MASTER_TABLES) == 6 and len(tables.ROUTING_TABLES) == 9 and len(tables.EXECUTION_TABLES) == 27
     assert tables.APPEND_ONLY_TABLES == ("compat_configuration",)
 

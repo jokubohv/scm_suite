@@ -955,6 +955,31 @@
       "table": "manufacturing.assembly_unbuild_component"
     },
     {
+      "definition": "CHECK (((btrim(group_code) <> ''::text) AND (btrim(label) <> ''::text)))",
+      "name": "ck_attribute_binding_labels",
+      "table": "manufacturing.attribute_binding"
+    },
+    {
+      "definition": "CHECK ((minimum <= maximum))",
+      "name": "ck_attribute_binding_range",
+      "table": "manufacturing.attribute_binding"
+    },
+    {
+      "definition": "CHECK ((btrim(code) <> ''::text))",
+      "name": "ck_attribute_library_code",
+      "table": "manufacturing.attribute_library"
+    },
+    {
+      "definition": "CHECK ((jsonb_typeof(manifest) = 'object'::text))",
+      "name": "ck_attribute_library_manifest",
+      "table": "manufacturing.attribute_library"
+    },
+    {
+      "definition": "CHECK ((revision > 0))",
+      "name": "ck_attribute_library_revision",
+      "table": "manufacturing.attribute_library"
+    },
+    {
       "definition": "CHECK (((effective_to IS NULL) OR (effective_from IS NULL) OR (effective_to >= effective_from)))",
       "name": "ck_bom_ck_bom_dates",
       "table": "manufacturing.bom"
@@ -7782,6 +7807,72 @@
       "target": "item_master.uom",
       "target_columns": [
         "tenant_id",
+        "id"
+      ]
+    },
+    {
+      "child": "manufacturing.attribute_binding",
+      "columns": [
+        "tenant_id"
+      ],
+      "name": "fk_attribute_binding_tenant",
+      "on_delete": "NO ACTION",
+      "target": "platform.tenant",
+      "target_columns": [
+        "id"
+      ]
+    },
+    {
+      "child": "manufacturing.attribute_binding",
+      "columns": [
+        "tenant_id",
+        "library_id"
+      ],
+      "name": "fk_attribute_library_library_id",
+      "on_delete": "NO ACTION",
+      "target": "manufacturing.attribute_library",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ]
+    },
+    {
+      "child": "manufacturing.attribute_binding",
+      "columns": [
+        "tenant_id",
+        "attribute_def_id"
+      ],
+      "name": "fk_compat_attribute_def_attribute_def_id",
+      "on_delete": "NO ACTION",
+      "target": "manufacturing.compat_attribute_def",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ]
+    },
+    {
+      "child": "manufacturing.attribute_binding",
+      "columns": [
+        "tenant_id",
+        "category_id"
+      ],
+      "name": "fk_item_category_category_id",
+      "on_delete": "NO ACTION",
+      "target": "item_master.item_category",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ]
+    },
+    {
+      "child": "manufacturing.attribute_library",
+      "columns": [
+        "tenant_id"
+      ],
+      "name": "fk_attribute_library_tenant",
+      "on_delete": "NO ACTION",
+      "target": "platform.tenant",
+      "target_columns": [
         "id"
       ]
     },
@@ -14828,7 +14919,7 @@
       ]
     }
   ],
-  "head": "0047_vendor_credit_location",
+  "head": "0048_attribute_libraries",
   "indexes": [
     {
       "constraint_name": null,
@@ -18582,6 +18673,87 @@
       "name": "uq_assembly_unbuild_component_tenant_id_id",
       "predicate": null,
       "table": "manufacturing.assembly_unbuild_component"
+    },
+    {
+      "constraint_name": null,
+      "definition": "CREATE INDEX ix_attribute_binding_category ON manufacturing.attribute_binding USING btree (tenant_id, category_id)",
+      "is_primary": false,
+      "is_unique": false,
+      "name": "ix_attribute_binding_category",
+      "predicate": null,
+      "table": "manufacturing.attribute_binding"
+    },
+    {
+      "constraint_name": null,
+      "definition": "CREATE INDEX ix_attribute_binding_definition ON manufacturing.attribute_binding USING btree (tenant_id, attribute_def_id)",
+      "is_primary": false,
+      "is_unique": false,
+      "name": "ix_attribute_binding_definition",
+      "predicate": null,
+      "table": "manufacturing.attribute_binding"
+    },
+    {
+      "constraint_name": "pk_attribute_binding",
+      "definition": "CREATE UNIQUE INDEX pk_attribute_binding ON manufacturing.attribute_binding USING btree (id)",
+      "is_primary": true,
+      "is_unique": true,
+      "name": "pk_attribute_binding",
+      "predicate": null,
+      "table": "manufacturing.attribute_binding"
+    },
+    {
+      "constraint_name": "uq_attribute_binding_scope",
+      "definition": "CREATE UNIQUE INDEX uq_attribute_binding_scope ON manufacturing.attribute_binding USING btree (tenant_id, library_id, category_id, attribute_def_id)",
+      "is_primary": false,
+      "is_unique": true,
+      "name": "uq_attribute_binding_scope",
+      "predicate": null,
+      "table": "manufacturing.attribute_binding"
+    },
+    {
+      "constraint_name": "uq_attribute_binding_tenant_id_id",
+      "definition": "CREATE UNIQUE INDEX uq_attribute_binding_tenant_id_id ON manufacturing.attribute_binding USING btree (tenant_id, id)",
+      "is_primary": false,
+      "is_unique": true,
+      "name": "uq_attribute_binding_tenant_id_id",
+      "predicate": null,
+      "table": "manufacturing.attribute_binding"
+    },
+    {
+      "constraint_name": "pk_attribute_library",
+      "definition": "CREATE UNIQUE INDEX pk_attribute_library ON manufacturing.attribute_library USING btree (id)",
+      "is_primary": true,
+      "is_unique": true,
+      "name": "pk_attribute_library",
+      "predicate": null,
+      "table": "manufacturing.attribute_library"
+    },
+    {
+      "constraint_name": null,
+      "definition": "CREATE UNIQUE INDEX uq_attribute_library_current ON manufacturing.attribute_library USING btree (tenant_id, code) WHERE is_current",
+      "is_primary": false,
+      "is_unique": true,
+      "name": "uq_attribute_library_current",
+      "predicate": "is_current",
+      "table": "manufacturing.attribute_library"
+    },
+    {
+      "constraint_name": "uq_attribute_library_revision",
+      "definition": "CREATE UNIQUE INDEX uq_attribute_library_revision ON manufacturing.attribute_library USING btree (tenant_id, code, revision)",
+      "is_primary": false,
+      "is_unique": true,
+      "name": "uq_attribute_library_revision",
+      "predicate": null,
+      "table": "manufacturing.attribute_library"
+    },
+    {
+      "constraint_name": "uq_attribute_library_tenant_id_id",
+      "definition": "CREATE UNIQUE INDEX uq_attribute_library_tenant_id_id ON manufacturing.attribute_library USING btree (tenant_id, id)",
+      "is_primary": false,
+      "is_unique": true,
+      "name": "uq_attribute_library_tenant_id_id",
+      "predicate": null,
+      "table": "manufacturing.attribute_library"
     },
     {
       "constraint_name": null,
@@ -28193,6 +28365,42 @@
       "columns": [
         "id",
         "tenant_id",
+        "library_id",
+        "category_id",
+        "attribute_def_id",
+        "group_code",
+        "label",
+        "is_required",
+        "minimum",
+        "maximum",
+        "created_at",
+        "updated_at",
+        "created_by",
+        "updated_by",
+        "version"
+      ],
+      "name": "manufacturing.attribute_binding"
+    },
+    {
+      "columns": [
+        "id",
+        "tenant_id",
+        "code",
+        "revision",
+        "is_current",
+        "manifest",
+        "created_at",
+        "updated_at",
+        "created_by",
+        "updated_by",
+        "version"
+      ],
+      "name": "manufacturing.attribute_library"
+    },
+    {
+      "columns": [
+        "id",
+        "tenant_id",
         "assembly_item_id",
         "bom_code",
         "name",
@@ -34765,6 +34973,67 @@
       "deferrable": false,
       "name": "uq_assembly_unbuild_component_tenant_id_id",
       "table": "manufacturing.assembly_unbuild_component",
+      "type": "u"
+    },
+    {
+      "columns": [
+        "id"
+      ],
+      "deferrable": false,
+      "name": "pk_attribute_binding",
+      "table": "manufacturing.attribute_binding",
+      "type": "p"
+    },
+    {
+      "columns": [
+        "tenant_id",
+        "library_id",
+        "category_id",
+        "attribute_def_id"
+      ],
+      "deferrable": false,
+      "name": "uq_attribute_binding_scope",
+      "table": "manufacturing.attribute_binding",
+      "type": "u"
+    },
+    {
+      "columns": [
+        "tenant_id",
+        "id"
+      ],
+      "deferrable": false,
+      "name": "uq_attribute_binding_tenant_id_id",
+      "table": "manufacturing.attribute_binding",
+      "type": "u"
+    },
+    {
+      "columns": [
+        "id"
+      ],
+      "deferrable": false,
+      "name": "pk_attribute_library",
+      "table": "manufacturing.attribute_library",
+      "type": "p"
+    },
+    {
+      "columns": [
+        "tenant_id",
+        "code",
+        "revision"
+      ],
+      "deferrable": false,
+      "name": "uq_attribute_library_revision",
+      "table": "manufacturing.attribute_library",
+      "type": "u"
+    },
+    {
+      "columns": [
+        "tenant_id",
+        "id"
+      ],
+      "deferrable": false,
+      "name": "uq_attribute_library_tenant_id_id",
+      "table": "manufacturing.attribute_library",
       "type": "u"
     },
     {

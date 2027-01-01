@@ -601,6 +601,16 @@ def _changelog(model: ContractModel) -> str:
 
 All provided contracts are semver'd; changes are additive within a major version (framework §5).
 
+## FS-09 industry attribute libraries (migration 0048)
+
+- Five additional operations under `/api/v1/manufacturing/attribute-libraries` require
+  `manufacturing.compat.manage`. Catalog, effective specifications and revision history are reads.
+  Preview is read-only. Apply requires an idempotency key and the current preview token.
+- Only installed fields add category and type checks on technical saves and mandatory component
+  checks in configuration validation, work order creation or release and direct build creation.
+  See [the rollout and compatibility notes](../design/ATTRIBUTE-LIBRARIES.md).
+- The aggregate now covers 1,000 paths and 1,287 operations, with 746 keyed operations and 21 exemptions.
+
 ## Post-E2E follow-ups — 2026-12-30 (F6 vendor-credit explicit location; migration 0047)
 
 - **FS-08 vendor credits (F6 — additive):** `POST /api/v1/vendor-credits` line input

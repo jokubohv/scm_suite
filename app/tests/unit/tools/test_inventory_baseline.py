@@ -995,7 +995,7 @@ def test_aggregate_grants_collapses_privileges_per_table_and_grantee() -> None:
 def test_discover_repo_alembic_head_real_and_synthetic(tmp_path: Path) -> None:
     real_head = ib.discover_repo_alembic_head(ib.DEFAULT_VERSIONS_DIR)
     assert real_head is not None
-    assert real_head.startswith("0047_")
+    assert real_head.startswith("0048_")
     (tmp_path / "0001_a.py").write_text('revision = "0001_a"\ndown_revision = None\n', encoding="utf-8")
     (tmp_path / "0002_b.py").write_text('revision = "0002_b"\ndown_revision = "0001_a"\n', encoding="utf-8")
     assert ib.discover_repo_alembic_head(tmp_path) == "0002_b"

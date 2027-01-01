@@ -1,0 +1,134 @@
+{
+  "file": "666b13f0-626b-8097-8009-2f21f95117b8",
+  "page": "50f0cc48-74c8-8067-8009-2f39c7ec2751",
+  "board": "50f0cc48-74c8-8067-8009-2f39cc84b3ec",
+  "title": "Create private library / Desktop",
+  "captured": "2027-01-01T06:04:45.068Z",
+  "total": 8,
+  "next": null,
+  "rows": [
+    {
+      "id": "50f0cc48-74c8-8067-8009-2f39cc84b3ec",
+      "type": "board",
+      "name": "Create private library / Desktop",
+      "box": [
+        0,
+        0,
+        1400,
+        920
+      ]
+    },
+    {
+      "id": "50f0cc48-74c8-8067-8009-2f3a6d09c618#0",
+      "parent": "50f0cc48-74c8-8067-8009-2f3a6d09c618",
+      "name": "Menu · Library catalog",
+      "type": "interaction",
+      "box": [
+        14,
+        135,
+        208,
+        42
+      ],
+      "trigger": "click",
+      "action": "navigate-to",
+      "to": "50f0cc48-74c8-8067-8009-2f39cc9975d0",
+      "destination": "Library catalog / Desktop"
+    },
+    {
+      "id": "50f0cc48-74c8-8067-8009-2f3a6d0e6872#0",
+      "parent": "50f0cc48-74c8-8067-8009-2f3a6d0e6872",
+      "name": "Menu · Installed libraries",
+      "type": "interaction",
+      "box": [
+        14,
+        183,
+        208,
+        42
+      ],
+      "trigger": "click",
+      "action": "navigate-to",
+      "to": "50f0cc48-74c8-8067-8009-2f39cc8801ef",
+      "destination": "Installed libraries / Desktop"
+    },
+    {
+      "id": "50f0cc48-74c8-8067-8009-2f3a6d1230e1#0",
+      "parent": "50f0cc48-74c8-8067-8009-2f3a6d1230e1",
+      "name": "Menu · Revision history",
+      "type": "interaction",
+      "box": [
+        14,
+        279,
+        208,
+        42
+      ],
+      "trigger": "click",
+      "action": "navigate-to",
+      "to": "50f0cc48-74c8-8067-8009-2f39cc865d43",
+      "destination": "Revision history / Desktop"
+    },
+    {
+      "id": "50f0cc48-74c8-8067-8009-2f3a6d161db5#0",
+      "parent": "50f0cc48-74c8-8067-8009-2f3a6d161db5",
+      "name": "Menu · Item specifications",
+      "type": "interaction",
+      "box": [
+        14,
+        379,
+        208,
+        42
+      ],
+      "trigger": "click",
+      "action": "navigate-to",
+      "to": "50f0cc48-74c8-8067-8009-2f39cc903fc0",
+      "destination": "Missing item specifications / Desktop"
+    },
+    {
+      "id": "50f0cc48-74c8-8067-8009-2f3a6d19f7f8#0",
+      "parent": "50f0cc48-74c8-8067-8009-2f3a6d19f7f8",
+      "name": "Menu · Build checks",
+      "type": "interaction",
+      "box": [
+        14,
+        427,
+        208,
+        42
+      ],
+      "trigger": "click",
+      "action": "navigate-to",
+      "to": "50f0cc48-74c8-8067-8009-2f39cc8b1c9c",
+      "destination": "Manufacturing hold / Desktop"
+    },
+    {
+      "id": "50f0cc48-74c8-8067-8009-2f3a6d1e1c51#0",
+      "parent": "50f0cc48-74c8-8067-8009-2f3a6d1e1c51",
+      "name": "Cancel",
+      "type": "interaction",
+      "box": [
+        268,
+        809,
+        196,
+        44
+      ],
+      "trigger": "click",
+      "action": "navigate-to",
+      "to": "50f0cc48-74c8-8067-8009-2f39cc9975d0",
+      "destination": "Library catalog / Desktop"
+    },
+    {
+      "id": "50f0cc48-74c8-8067-8009-2f3a6d2229f7#0",
+      "parent": "50f0cc48-74c8-8067-8009-2f3a6d2229f7",
+      "name": "Review library",
+      "type": "interaction",
+      "box": [
+        1120,
+        809,
+        248,
+        44
+      ],
+      "trigger": "click",
+      "action": "navigate-to",
+      "to": "50f0cc48-74c8-8067-8009-2f39cc8311d3",
+      "destination": "Review private library / Desktop"
+    }
+  ]
+}

@@ -300,7 +300,7 @@ def build_report() -> dict[str, Any]:
         "read_only_command_exemption_reason": (
             "Read-only POST commands (costs/reconcile, uom-conversions/resolve, coupons/validate, prices/resolve, "
             "price-lists/generate, numbered-inventory/fefo-plan, numbered-inventory/validate, "
-            "assemblies/{assembly_id}/explode (+{id} alias), available-to-build/calculate) do not mutate "
+            "assemblies/{assembly_id}/explode (+{id} alias), available-to-build/calculate, attribute-libraries/preview) do not mutate "
             "business state and take no Idempotency-Key. "
             "Auth/session lifecycle, MCP JSON-RPC, single-use invitation acceptance and pre-tenant bootstrap "
             "are also exempt; every other mutating write requires the header."

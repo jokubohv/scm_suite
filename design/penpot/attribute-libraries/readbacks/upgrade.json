@@ -1,0 +1,150 @@
+{
+  "file": "666b13f0-626b-8097-8009-2f21f95117b8",
+  "page": "50f0cc48-74c8-8067-8009-2f39c7ec2751",
+  "board": "50f0cc48-74c8-8067-8009-2f39cc803871",
+  "title": "Upgrade shop template / Desktop",
+  "captured": "2027-01-01T06:04:45.012Z",
+  "total": 9,
+  "next": null,
+  "rows": [
+    {
+      "id": "50f0cc48-74c8-8067-8009-2f39cc803871",
+      "type": "board",
+      "name": "Upgrade shop template / Desktop",
+      "box": [
+        0,
+        0,
+        1400,
+        920
+      ]
+    },
+    {
+      "id": "50f0cc48-74c8-8067-8009-2f3a6f4ee062#0",
+      "parent": "50f0cc48-74c8-8067-8009-2f3a6f4ee062",
+      "name": "Menu · Library catalog",
+      "type": "interaction",
+      "box": [
+        14,
+        135,
+        208,
+        42
+      ],
+      "trigger": "click",
+      "action": "navigate-to",
+      "to": "50f0cc48-74c8-8067-8009-2f39cc9975d0",
+      "destination": "Library catalog / Desktop"
+    },
+    {
+      "id": "50f0cc48-74c8-8067-8009-2f3a6f52dcaa#0",
+      "parent": "50f0cc48-74c8-8067-8009-2f3a6f52dcaa",
+      "name": "Menu · Installed libraries",
+      "type": "interaction",
+      "box": [
+        14,
+        183,
+        208,
+        42
+      ],
+      "trigger": "click",
+      "action": "navigate-to",
+      "to": "50f0cc48-74c8-8067-8009-2f39cc8801ef",
+      "destination": "Installed libraries / Desktop"
+    },
+    {
+      "id": "50f0cc48-74c8-8067-8009-2f3a6f56cfef#0",
+      "parent": "50f0cc48-74c8-8067-8009-2f3a6f56cfef",
+      "name": "Menu · New library",
+      "type": "interaction",
+      "box": [
+        14,
+        231,
+        208,
+        42
+      ],
+      "trigger": "click",
+      "action": "navigate-to",
+      "to": "50f0cc48-74c8-8067-8009-2f39cc84b3ec",
+      "destination": "Create private library / Desktop"
+    },
+    {
+      "id": "50f0cc48-74c8-8067-8009-2f3a6f5afcea#0",
+      "parent": "50f0cc48-74c8-8067-8009-2f3a6f5afcea",
+      "name": "Menu · Revision history",
+      "type": "interaction",
+      "box": [
+        14,
+        279,
+        208,
+        42
+      ],
+      "trigger": "click",
+      "action": "navigate-to",
+      "to": "50f0cc48-74c8-8067-8009-2f39cc865d43",
+      "destination": "Revision history / Desktop"
+    },
+    {
+      "id": "50f0cc48-74c8-8067-8009-2f3a6f5f7d22#0",
+      "parent": "50f0cc48-74c8-8067-8009-2f3a6f5f7d22",
+      "name": "Menu · Item specifications",
+      "type": "interaction",
+      "box": [
+        14,
+        379,
+        208,
+        42
+      ],
+      "trigger": "click",
+      "action": "navigate-to",
+      "to": "50f0cc48-74c8-8067-8009-2f39cc903fc0",
+      "destination": "Missing item specifications / Desktop"
+    },
+    {
+      "id": "50f0cc48-74c8-8067-8009-2f3a6f633cdf#0",
+      "parent": "50f0cc48-74c8-8067-8009-2f3a6f633cdf",
+      "name": "Menu · Build checks",
+      "type": "interaction",
+      "box": [
+        14,
+        427,
+        208,
+        42
+      ],
+      "trigger": "click",
+      "action": "navigate-to",
+      "to": "50f0cc48-74c8-8067-8009-2f39cc8b1c9c",
+      "destination": "Manufacturing hold / Desktop"
+    },
+    {
+      "id": "50f0cc48-74c8-8067-8009-2f3a6f673a2c#0",
+      "parent": "50f0cc48-74c8-8067-8009-2f3a6f673a2c",
+      "name": "Cancel",
+      "type": "interaction",
+      "box": [
+        268,
+        809,
+        196,
+        44
+      ],
+      "trigger": "click",
+      "action": "navigate-to",
+      "to": "50f0cc48-74c8-8067-8009-2f39cc8801ef",
+      "destination": "Installed libraries / Desktop"
+    },
+    {
+      "id": "50f0cc48-74c8-8067-8009-2f3a6f6baa64#0",
+      "parent": "50f0cc48-74c8-8067-8009-2f3a6f6baa64",
+      "name": "Review upgrade",
+      "type": "interaction",
+      "box": [
+        1120,
+        809,
+        248,
+        44
+      ],
+      "trigger": "click",
+      "action": "navigate-to",
+      "to": "50f0cc48-74c8-8067-8009-2f39cc7e4ee6",
+      "destination": "Review upgrade / Desktop"
+    }
+  ]
+}

@@ -12,15 +12,20 @@ import re
 from collections.abc import Mapping
 from datetime import date
 from typing import Annotated, Any, NoReturn
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.api.deps import DbDep, PrincipalDep, require_scope
 from app.api.routing import SCMAPIRoute
+from app.api.schemas import attribute_libraries as lib_schema
 from app.api.schemas.common import PROBLEM_RESPONSES
 from app.api.schemas.manufacturing import ManufacturingResponse
+from app.modules.manufacturing.attribute_libraries import AttributeLibraries
 from app.modules.manufacturing.errors import ManufacturingError, PreconditionInvalid
+from app.modules.manufacturing.library_catalog import TEMPLATES, ApplyLibrary, Code, LibrarySelection
+from app.modules.manufacturing.library_items import LibraryItems
 from app.modules.manufacturing.service import ManufacturingService
 
 router = APIRouter(prefix="/api/v1", responses=PROBLEM_RESPONSES, tags=["manufacturing"], route_class=SCMAPIRoute)
@@ -1390,6 +1395,66 @@ async def patch_condition_code(
         return {"condition": await svc.update_condition_code(condition_id, body, expected_version=expected)}
     except ManufacturingError as exc:
         _raise(exc)
+
+
+_LIBRARIES = "/manufacturing/attribute-libraries"
+
+
+def _library_scope(method: str, suffix: str = "") -> list[Any]:
+    return [_scoped(method, "/api/v1" + _LIBRARIES + suffix, COMPAT_MANAGE)]
+
+
+def _libraries(svc: ManufacturingService) -> AttributeLibraries:
+    return AttributeLibraries(svc.session, svc.tenant_id, svc.actor_id)
+
+
+@router.get(_LIBRARIES, dependencies=_library_scope("GET"), response_model=lib_schema.LibraryCatalog)
+async def attribute_libraries(svc: ServiceDep) -> dict[str, Any]:
+    """List built-in templates and the company's current installations, including private templates."""
+    return {
+        "templates": [{"code": k, **v.model_dump()} for k, v in TEMPLATES.items()],
+        "installed": await _libraries(svc).revisions(),
+    }
+
+
+@router.get(
+    _LIBRARIES + "/effective",
+    dependencies=_library_scope("GET", "/effective"),
+    response_model=lib_schema.EffectiveAttributes,
+)
+async def effective_attributes(
+    svc: ServiceDep, item_id: UUID | None = None, category_id: UUID | None = None, item_type_code: str | None = None
+) -> dict[str, Any]:
+    """Resolve an item or preview a category before item creation, including inherited field sources."""
+    return await LibraryItems(svc.session, svc.tenant_id).effective(
+        item_id=item_id, category_id=category_id, item_type_code=item_type_code
+    )
+
+
+@router.get(
+    _LIBRARIES + "/{code}/history",
+    dependencies=_library_scope("GET", "/{code}/history"),
+    response_model=lib_schema.LibraryHistory,
+)
+async def library_history(code: Code, svc: ServiceDep) -> dict[str, Any]:
+    """Return installation history for one library, latest first."""
+    return {"items": await _libraries(svc).revisions(code, current=False)}
+
+
+@router.post(
+    _LIBRARIES + "/preview", dependencies=_library_scope("POST", "/preview"), response_model=lib_schema.LibraryPreview
+)
+async def preview_library(payload: LibrarySelection, svc: ServiceDep) -> dict[str, Any]:
+    """Review category impact, new definitions and retained settings without making changes."""
+    return await _libraries(svc).preview(payload)
+
+
+@router.post(
+    _LIBRARIES + "/apply", dependencies=_library_scope("POST", "/apply"), response_model=lib_schema.LibraryReceipt
+)
+async def apply_library(payload: ApplyLibrary, svc: ServiceDep) -> dict[str, Any]:
+    """Apply the reviewed selection and preview token atomically. Preview again on HTTP 412."""
+    return await _libraries(svc).apply(payload)
 
 
 @router.get(
