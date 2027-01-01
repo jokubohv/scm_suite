@@ -32,7 +32,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 ORACLE_SNAPSHOT = REPO_ROOT / "inventory-data-model" / "phase2" / "expected-head-catalog.json"
 MODEL_JSON = REPO_ROOT / "inventory-data-model" / "inventory-data-model.json"
 MIGRATION_0035 = REPO_ROOT / "app" / "migrations" / "versions" / "0035_fields_fks_identity.py"
-HEAD_REVISION = "0047_vendor_credit_location"
+HEAD_REVISION = "0048_attribute_libraries"
 REVISION_0039 = "0039_serial_projection_writers"
 PARTITION_PARENTS = (
     "costing.cost_ledger_entry",
@@ -133,7 +133,7 @@ def _load_module(path: Path, name: str) -> ModuleType:
 
 
 def _metadata_union() -> MetaData:
-    """Union of every module's SQLAlchemy metadata (289 tables), same view the migrations compile."""
+    """Union of every module's SQLAlchemy metadata (291 tables), same view the migrations compile."""
     import app.modules as modules
     from app.core.models.platform import metadata as platform_metadata
 
@@ -190,8 +190,8 @@ async def test_installed_oracle_and_metadata_reconciliation_on_fresh_head() -> N
         expected = json.loads(ORACLE_SNAPSHOT.read_text(encoding="utf-8"))
         diffs = oracle.diff_catalog(expected, catalog)
         assert diffs == [], "\n".join(diffs[:40])
-        assert len(catalog["tables"]) == 289
-        assert len(catalog["fks"]) == 869
+        assert len(catalog["tables"]) == 291
+        assert len(catalog["fks"]) == 874
         assert len(catalog["fixed_month_partitions"]) == 72  # 48 costing + 24 demand_history
         assert len(catalog["anchored_month_partitions"]) == 14  # 6 serial + 4 audit + 4 outbox
         assert len(catalog["default_partitions"]) == 6
@@ -199,7 +199,7 @@ async def test_installed_oracle_and_metadata_reconciliation_on_fresh_head() -> N
         # 2. Metadata reconciliation: every metadata table/column is installed, and the only
         #    installed FKs beyond metadata are the expected 44 migration-only ones.
         metadata = _metadata_union()
-        assert len(metadata.tables) == 289
+        assert len(metadata.tables) == 291
         installed_tables = {row["name"]: row["columns"] for row in catalog["tables"]}
         assert set(metadata.tables) == set(installed_tables)
         for table in metadata.tables.values():
@@ -218,8 +218,8 @@ async def test_installed_oracle_and_metadata_reconciliation_on_fresh_head() -> N
         }
         assert md_fk_semantics <= installed_fk_semantics, sorted(md_fk_semantics - installed_fk_semantics)
         assert installed_fk_semantics - md_fk_semantics == _expected_migration_only_fks()
-        assert len(md_fk_semantics) == 825  # 821 at 0042 + 3 revenue FKs at 0044 (tenant/item/location) + vendor_credit_line.location_id at 0047
-        assert len(installed_fk_semantics) == 869  # 825 + 44 migration-only
+        assert len(md_fk_semantics) == 830  # 825 at 0047 + five tenant and binding FKs at 0048
+        assert len(installed_fk_semantics) == 874  # 830 + 44 migration-only
 
         # 3. Unique/PK semantics on metadata tables match installed constraint-backed unique/PK indexes.
         md_uqpk = {
@@ -236,7 +236,8 @@ async def test_installed_oracle_and_metadata_reconciliation_on_fresh_head() -> N
         assert md_uqpk == installed_uqpk
         # 828 at 0042 + revenue_transaction pk + uq(tenant, transaction_number, line_number) at 0044
         # - uq_approval_request_document at 0045 (replaced by partial unique index, not a constraint)
-        assert len(md_uqpk) == 829
+        # + 2 PK, 2 tenant/ID and 2 scope constraints at 0048
+        assert len(md_uqpk) == 835
 
         # 4. Explicit indexes: all metadata indexes installed; extras are the known 28 migration-only ones.
         md_indexes = {
@@ -309,7 +310,7 @@ async def test_installed_oracle_and_metadata_reconciliation_on_fresh_head() -> N
         release_source = function_sources["release_serial_from_commitment"]
         assert "identity.state = 'COMMITTED'" in release_source and "to_bin_id" in release_source
         # No catalog drift: 0039 only replaces trigger functions (counts above stay exact).
-        assert len(catalog["tables"]) == 289 and len(catalog["fks"]) == 869
+        assert len(catalog["tables"]) == 291 and len(catalog["fks"]) == 874
         # RLS gap fix: the 0037 stage-link table now carries the ledger tenant policies.
         stage_policies = await conn.fetch(
             "SELECT policyname FROM pg_policies WHERE schemaname = 'inventory_ledger' "

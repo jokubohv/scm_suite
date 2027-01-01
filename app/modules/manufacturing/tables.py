@@ -1,6 +1,6 @@
-"""SQLAlchemy Core metadata for the 42 ``manufacturing`` tables (FS-09 + Δ-CFG/Δ-REUSE).
+"""SQLAlchemy Core metadata for the 44 ``manufacturing`` tables (FS-09 + Δ-CFG/Δ-REUSE).
 
-Migrations ``0018_manufacturing_master`` / ``0019_manufacturing_routing`` / ``0020_manufacturing_execution``
+Migrations ``0018_manufacturing_master`` / ``0019_manufacturing_routing`` / ``0020_manufacturing_execution`` / ``0048_attribute_libraries``
 compile this metadata into explicit PostgreSQL DDL. Module services query it with async SQL Core; the
 compatibility engine and unbuild dispositions follow the Lead-approved addenda (`design/CONFIG-REUSE-ADDENDUM.md`,
 EXT/ASSUMPTION). No ORM imports: cross-context references use composite tenant FKs by table name and all
@@ -1324,6 +1324,56 @@ condition_code = mk(
     indexes=[("active", "is_active"), ("used", "is_used")],
 )
 
+# 0048 stores each tenant installation as a revision. Bindings refer to the shared
+# compatibility definitions, so historical values and rule references stay intact.
+attribute_library = mk(
+    "attribute_library",
+    [
+        Column("code", Text, nullable=False),
+        Column("revision", Integer, nullable=False),
+        Column("is_current", Boolean, nullable=False, server_default=text("true")),
+        Column("manifest", JSONB, nullable=False),
+    ],
+    extra=[
+        UniqueConstraint("tenant_id", "code", "revision", name="uq_attribute_library_revision"),
+        CheckConstraint("btrim(code) <> ''", name="code"),
+        CheckConstraint("revision > 0", name="revision"),
+        CheckConstraint("jsonb_typeof(manifest) = 'object'", name="manifest"),
+    ],
+)
+Index(
+    "uq_attribute_library_current",
+    attribute_library.c.tenant_id,
+    attribute_library.c.code,
+    unique=True,
+    postgresql_where=attribute_library.c.is_current,
+)
+
+attribute_binding = mk(
+    "attribute_binding",
+    [
+        Column("library_id", UUID_T, nullable=False),
+        Column("category_id", UUID_T, nullable=False),
+        Column("attribute_def_id", UUID_T, nullable=False),
+        Column("group_code", Text, nullable=False),
+        Column("label", Text, nullable=False),
+        Column("is_required", Boolean, nullable=False, server_default=text("false")),
+        Column("minimum", QTY, nullable=True),
+        Column("maximum", QTY, nullable=True),
+    ],
+    extra=[
+        UniqueConstraint(
+            "tenant_id", "library_id", "category_id", "attribute_def_id", name="uq_attribute_binding_scope"
+        ),
+        _fk("library_id", "manufacturing", "attribute_library"),
+        _fk("category_id", "item_master", "item_category"),
+        _fk("attribute_def_id", "manufacturing", "compat_attribute_def"),
+        CheckConstraint("btrim(group_code) <> '' AND btrim(label) <> ''", name="labels"),
+        CheckConstraint("minimum <= maximum", name="range"),
+    ],
+    indexes=[("category", "category_id"), ("definition", "attribute_def_id")],
+)
+
 #: Tables created by each FS-09 migration (used by the migration modules).
 MASTER_TABLES = (
     assembly_item,
@@ -1374,4 +1424,6 @@ EXECUTION_TABLES = (
     condition_code,
 )
 
-ALL_TABLES = MASTER_TABLES + ROUTING_TABLES + EXECUTION_TABLES
+LIBRARY_TABLES = (attribute_library, attribute_binding)
+
+ALL_TABLES = MASTER_TABLES + ROUTING_TABLES + EXECUTION_TABLES + LIBRARY_TABLES
