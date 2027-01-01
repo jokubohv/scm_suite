@@ -2042,8 +2042,29 @@ class ProcurementService:
         await self._audit("po.rejected", "procurement.purchase_order", po_id, {"reason": reason}, actor_id)
         return {"id": str(po_id), "status": "DRAFT"}
 
+    async def _po_for_termination(self, po_id: Any, *, close: bool) -> dict[str, Any]:
+        # Serialize against dispatch. Read the intent only after obtaining the PO lock,
+        # so a concurrent worker's committed SENDING state is visible at READ COMMITTED.
+        po = await self._one(
+            "SELECT * FROM procurement.purchase_order WHERE tenant_id = :tenant_id AND id = :id FOR UPDATE",
+            id=_as_uuid(po_id),
+        )
+        if po is None:
+            raise NotFound("purchase order not found")
+        intent = await self._one(
+            "SELECT status, outcome->>'status' AS remote FROM procurement.supplier_order "
+            "WHERE tenant_id = :tenant_id AND purchase_order_id = :id",
+            id=po["id"],
+        )
+        if intent and intent["status"] in {"SENDING", "UNKNOWN", "ACKNOWLEDGED", "PARTIAL"}:
+            cancelled = intent["status"] == "PARTIAL" and intent["remote"] == "CANCELLED"
+            completed = close and intent["status"] == "ACKNOWLEDGED" and intent["remote"] == "COMPLETED"
+            if not (cancelled or completed):
+                raise InvalidStateTransition("Reconcile the supplier order before changing this PO")
+        return po
+
     async def cancel_purchase_order(self, po_id: Any, reason: str, *, actor_id: str | None = None) -> dict[str, Any]:
-        po = await self._require_row("purchase_order", po_id, "purchase order")
+        po = await self._po_for_termination(po_id, close=False)
         if po["status"] in {"PARTIALLY_RECEIVED", "RECEIVED", "BILLED", "CLOSED", "CANCELLED", "VOID"}:
             raise InvalidStateTransition(f"PO is {po['status']}; cancel only before receipts")
         received = await self._scalar(
@@ -2068,7 +2089,7 @@ class ProcurementService:
         actor_id: str | None = None,
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        po = await self._require_row("purchase_order", po_id, "purchase order")
+        po = await self._po_for_termination(po_id, close=True)
         if po["status"] in {"CLOSED", "CANCELLED", "VOID"}:
             raise InvalidStateTransition(f"PO is already {po['status']}")
         lines = await self._all(

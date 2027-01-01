@@ -14,6 +14,8 @@ from typing import Any
 
 import httpx
 
+from app.core.security.errors import SecurityError
+
 _ORIGIN = "https://open.jlcpcb.com"
 _API = "/overseas/openapi"
 _CREATE = _API + "/smtComponent/order/create"
@@ -42,8 +44,10 @@ _ORDER = ("CREATED", "PAID", "FINISHED", "CANCELED", "DELETED")
 _GOODS = {10: "CONFIRMED", 20: "COMPLETED", 30: "CANCELED"}
 
 
-class SupplierError(Exception):
+class SupplierError(SecurityError):
     """Only stable local codes cross the adapter boundary."""
+
+    http_status = 502
 
     def __init__(self, code: str):
         super().__init__(code)
