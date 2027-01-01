@@ -1,0 +1,505 @@
+{
+  "title": "Attribute libraries in SCM Suite",
+  "basis": "Editable desktop designs for the manufacturing attribute library API. Each route is a fixed demonstration with sample data.",
+  "screens": {
+    "catalog": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-2f39c7ec2751&frame-id=50f0cc48-74c8-8067-8009-2f39cc9975d0&zoom=fit",
+      "purpose": "Library catalog"
+    },
+    "compute": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-2f39c7ec2751&frame-id=50f0cc48-74c8-8067-8009-2f39cc97dbcd&zoom=fit",
+      "purpose": "Computing overview"
+    },
+    "mapping": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-2f39c7ec2751&frame-id=50f0cc48-74c8-8067-8009-2f39cc968e18&zoom=fit",
+      "purpose": "Map processors"
+    },
+    "edit": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-2f39c7ec2751&frame-id=50f0cc48-74c8-8067-8009-2f39cc94fab4&zoom=fit",
+      "purpose": "Customize socket"
+    },
+    "review": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-2f39c7ec2751&frame-id=50f0cc48-74c8-8067-8009-2f39cc9367fb&zoom=fit",
+      "purpose": "Review installation"
+    },
+    "receipt": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-2f39c7ec2751&frame-id=50f0cc48-74c8-8067-8009-2f39cc91ed55&zoom=fit",
+      "purpose": "Installation receipt"
+    },
+    "missing": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-2f39c7ec2751&frame-id=50f0cc48-74c8-8067-8009-2f39cc903fc0&zoom=fit",
+      "purpose": "Missing item specifications"
+    },
+    "save": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-2f39c7ec2751&frame-id=50f0cc48-74c8-8067-8009-2f39cc8eb6ec&zoom=fit",
+      "purpose": "Complete item specifications"
+    },
+    "saved": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-2f39c7ec2751&frame-id=50f0cc48-74c8-8067-8009-2f39cc8cdec9&zoom=fit",
+      "purpose": "Item specifications saved"
+    },
+    "blocked": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-2f39c7ec2751&frame-id=50f0cc48-74c8-8067-8009-2f39cc8b1c9c&zoom=fit",
+      "purpose": "Manufacturing hold"
+    },
+    "clear": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-2f39c7ec2751&frame-id=50f0cc48-74c8-8067-8009-2f39cc89cbef&zoom=fit",
+      "purpose": "Work order accepted"
+    },
+    "current": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-2f39c7ec2751&frame-id=50f0cc48-74c8-8067-8009-2f39cc8801ef&zoom=fit",
+      "purpose": "Installed libraries"
+    },
+    "history": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-2f39c7ec2751&frame-id=50f0cc48-74c8-8067-8009-2f39cc865d43&zoom=fit",
+      "purpose": "Revision history"
+    },
+    "draft": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-2f39c7ec2751&frame-id=50f0cc48-74c8-8067-8009-2f39cc84b3ec&zoom=fit",
+      "purpose": "Create private library"
+    },
+    "custom": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-2f39c7ec2751&frame-id=50f0cc48-74c8-8067-8009-2f39cc8311d3&zoom=fit",
+      "purpose": "Review private library"
+    },
+    "created": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-2f39c7ec2751&frame-id=50f0cc48-74c8-8067-8009-2f39cc818fb9&zoom=fit",
+      "purpose": "Private library installed"
+    },
+    "upgrade": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-2f39c7ec2751&frame-id=50f0cc48-74c8-8067-8009-2f39cc803871&zoom=fit",
+      "purpose": "Upgrade shop template"
+    },
+    "upreview": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-2f39c7ec2751&frame-id=50f0cc48-74c8-8067-8009-2f39cc7e4ee6&zoom=fit",
+      "purpose": "Review upgrade"
+    },
+    "updated": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-2f39c7ec2751&frame-id=50f0cc48-74c8-8067-8009-2f39cc7ca75c&zoom=fit",
+      "purpose": "Upgrade receipt"
+    },
+    "stale": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-2f39c7ec2751&frame-id=50f0cc48-74c8-8067-8009-2f39cc7ac68f&zoom=fit",
+      "purpose": "Changed preview"
+    },
+    "inactive": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-2f39c7ec2751&frame-id=50f0cc48-74c8-8067-8009-2f39cc7939ef&zoom=fit",
+      "purpose": "Inactive category"
+    },
+    "denied": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-2f39c7ec2751&frame-id=50f0cc48-74c8-8067-8009-2f39cc76b880&zoom=fit",
+      "purpose": "Permission required"
+    },
+    "collision": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-2f39c7ec2751&frame-id=50f0cc48-74c8-8067-8009-2f39cc74abe2&zoom=fit",
+      "purpose": "Field code in use"
+    },
+    "pharmacy": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-2f39c7ec2751&frame-id=50f0cc48-74c8-8067-8009-2f39cc72cc98&zoom=fit",
+      "purpose": "Pharmacy overview"
+    },
+    "medical": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-2f39c7ec2751&frame-id=50f0cc48-74c8-8067-8009-2f39cc701a0b&zoom=fit",
+      "purpose": "Hospital & medical equipment overview"
+    },
+    "industrial": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-2f39c7ec2751&frame-id=50f0cc48-74c8-8067-8009-2f39cc6c7ea8&zoom=fit",
+      "purpose": "Industrial manufacturing overview"
+    },
+    "additive": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-2f39c7ec2751&frame-id=50f0cc48-74c8-8067-8009-2f39cc6a15c1&zoom=fit",
+      "purpose": "3D printing overview"
+    },
+    "agriculture": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-2f39c7ec2751&frame-id=50f0cc48-74c8-8067-8009-2f39cc63f121&zoom=fit",
+      "purpose": "Agriculture & veterinary overview"
+    }
+  },
+  "journeys": [
+    {
+      "name": "Install and complete specifications",
+      "context": "Map Processors to an existing category, use a local label, review the affected items and complete the sample record. The demo has a preconfigured assembly rule.",
+      "start": "catalog",
+      "end": "catalog",
+      "steps": [
+        {
+          "control": "Explore · Data center & computing",
+          "via": "50f0cc48-74c8-8067-8009-2f39d0559c16#0",
+          "to": "compute",
+          "expect": "Open Computing overview."
+        },
+        {
+          "control": "Set up processors",
+          "via": "50f0cc48-74c8-8067-8009-2f3a03379d1b#0",
+          "to": "mapping",
+          "expect": "Open Map processors."
+        },
+        {
+          "control": "Customize socket",
+          "via": "50f0cc48-74c8-8067-8009-2f3a04bb28f5#0",
+          "to": "edit",
+          "expect": "Open Customize socket."
+        },
+        {
+          "control": "Review installation",
+          "via": "50f0cc48-74c8-8067-8009-2f3a06495094#0",
+          "to": "review",
+          "expect": "Open Review installation."
+        },
+        {
+          "control": "Install library",
+          "via": "50f0cc48-74c8-8067-8009-2f3a29683ff6#0",
+          "to": "receipt",
+          "expect": "Open Installation receipt."
+        },
+        {
+          "control": "View sample item",
+          "via": "50f0cc48-74c8-8067-8009-2f3a2b7d9f91#0",
+          "to": "missing",
+          "expect": "Open Missing item specifications."
+        },
+        {
+          "control": "Enter SP5",
+          "via": "50f0cc48-74c8-8067-8009-2f3a2d294e19#0",
+          "to": "save",
+          "expect": "Open Complete item specifications."
+        },
+        {
+          "control": "Save specifications",
+          "via": "50f0cc48-74c8-8067-8009-2f3a2ecca15f#0",
+          "to": "saved",
+          "expect": "Open Item specifications saved."
+        },
+        {
+          "control": "Retry work order",
+          "via": "50f0cc48-74c8-8067-8009-2f3a36fed842#0",
+          "to": "clear",
+          "expect": "Open Work order accepted."
+        },
+        {
+          "control": "Installed libraries",
+          "via": "50f0cc48-74c8-8067-8009-2f3a60e106ab#0",
+          "to": "current",
+          "expect": "Open Installed libraries."
+        },
+        {
+          "control": "Shop revision history",
+          "via": "50f0cc48-74c8-8067-8009-2f3a62cafb0d#0",
+          "to": "history",
+          "expect": "Open Revision history."
+        },
+        {
+          "control": "Installed libraries",
+          "via": "50f0cc48-74c8-8067-8009-2f3a652685c5#0",
+          "to": "current",
+          "expect": "Open Installed libraries."
+        },
+        {
+          "control": "Library catalog",
+          "via": "50f0cc48-74c8-8067-8009-2f3a62c68d70#0",
+          "to": "catalog",
+          "expect": "Open Library catalog."
+        }
+      ],
+      "play": "Verified each destination in the Penpot viewer with sample records."
+    },
+    {
+      "name": "Inspect starter templates",
+      "context": "Inspect the first field group of each additional template. These examples use the same installation model as computing.",
+      "start": "catalog",
+      "end": "catalog",
+      "steps": [
+        {
+          "control": "Explore · Pharmacy",
+          "via": "50f0cc48-74c8-8067-8009-2f39d057f42f#0",
+          "to": "pharmacy",
+          "expect": "Open Pharmacy overview."
+        },
+        {
+          "control": "Back to catalog",
+          "via": "50f0cc48-74c8-8067-8009-2f3a07abfbef#0",
+          "to": "catalog",
+          "expect": "Open Library catalog."
+        },
+        {
+          "control": "Explore · Hospital & medical equipment",
+          "via": "50f0cc48-74c8-8067-8009-2f39d05aabc5#0",
+          "to": "medical",
+          "expect": "Open Hospital & medical equipment overview."
+        },
+        {
+          "control": "Back to catalog",
+          "via": "50f0cc48-74c8-8067-8009-2f3a10a7b8cf#0",
+          "to": "catalog",
+          "expect": "Open Library catalog."
+        },
+        {
+          "control": "Explore · Industrial manufacturing",
+          "via": "50f0cc48-74c8-8067-8009-2f39d05cd837#0",
+          "to": "industrial",
+          "expect": "Open Industrial manufacturing overview."
+        },
+        {
+          "control": "Back to catalog",
+          "via": "50f0cc48-74c8-8067-8009-2f3a12172000#0",
+          "to": "catalog",
+          "expect": "Open Library catalog."
+        },
+        {
+          "control": "Explore · 3D printing",
+          "via": "50f0cc48-74c8-8067-8009-2f39d05f3e12#0",
+          "to": "additive",
+          "expect": "Open 3D printing overview."
+        },
+        {
+          "control": "Back to catalog",
+          "via": "50f0cc48-74c8-8067-8009-2f3a1392ccc9#0",
+          "to": "catalog",
+          "expect": "Open Library catalog."
+        },
+        {
+          "control": "Explore · Agriculture & veterinary",
+          "via": "50f0cc48-74c8-8067-8009-2f39d0611e61#0",
+          "to": "agriculture",
+          "expect": "Open Agriculture & veterinary overview."
+        },
+        {
+          "control": "Back to catalog",
+          "via": "50f0cc48-74c8-8067-8009-2f3a1504fce0#0",
+          "to": "catalog",
+          "expect": "Open Library catalog."
+        }
+      ],
+      "play": "Verified each destination in the Penpot viewer with sample records."
+    },
+    {
+      "name": "Publish a private library and upgrade it",
+      "context": "A second library maps to the same category. Confirm that the local label and required setting survive the additive upgrade.",
+      "start": "catalog",
+      "end": "current",
+      "steps": [
+        {
+          "control": "New library",
+          "via": "50f0cc48-74c8-8067-8009-2f39d0536f6e#0",
+          "to": "draft",
+          "expect": "Open Create private library."
+        },
+        {
+          "control": "Review library",
+          "via": "50f0cc48-74c8-8067-8009-2f3a6d2229f7#0",
+          "to": "custom",
+          "expect": "Open Review private library."
+        },
+        {
+          "control": "Install library",
+          "via": "50f0cc48-74c8-8067-8009-2f3a38e45e18#0",
+          "to": "created",
+          "expect": "Open Private library installed."
+        },
+        {
+          "control": "Prepare version 2",
+          "via": "50f0cc48-74c8-8067-8009-2f3a3ad441e9#0",
+          "to": "upgrade",
+          "expect": "Open Upgrade shop template."
+        },
+        {
+          "control": "Review upgrade",
+          "via": "50f0cc48-74c8-8067-8009-2f3a6f6baa64#0",
+          "to": "upreview",
+          "expect": "Open Review upgrade."
+        },
+        {
+          "control": "Apply upgrade",
+          "via": "50f0cc48-74c8-8067-8009-2f3a3cebbd78#0",
+          "to": "updated",
+          "expect": "Open Upgrade receipt."
+        },
+        {
+          "control": "View revision history",
+          "via": "50f0cc48-74c8-8067-8009-2f3a44b0a4a4#0",
+          "to": "history",
+          "expect": "Open Revision history."
+        },
+        {
+          "control": "Installed libraries",
+          "via": "50f0cc48-74c8-8067-8009-2f3a652685c5#0",
+          "to": "current",
+          "expect": "Open Installed libraries."
+        }
+      ],
+      "play": "Verified each destination in the Penpot viewer with sample records."
+    },
+    {
+      "name": "Correct an incomplete component",
+      "context": "Start with a blocked order. Review the missing value, discard the entry once, then save and retry.",
+      "start": "current",
+      "end": "clear",
+      "steps": [
+        {
+          "control": "Menu · Build checks",
+          "via": "50f0cc48-74c8-8067-8009-2f3a62c2d3de#0",
+          "to": "blocked",
+          "expect": "Open Manufacturing hold."
+        },
+        {
+          "control": "Open processor",
+          "via": "50f0cc48-74c8-8067-8009-2f3a5f162c9c#0",
+          "to": "missing",
+          "expect": "Open Missing item specifications."
+        },
+        {
+          "control": "Enter SP5",
+          "via": "50f0cc48-74c8-8067-8009-2f3a2d294e19#0",
+          "to": "save",
+          "expect": "Open Complete item specifications."
+        },
+        {
+          "control": "Discard changes",
+          "via": "50f0cc48-74c8-8067-8009-2f3a2ec9bd1e#0",
+          "to": "missing",
+          "expect": "Open Missing item specifications."
+        },
+        {
+          "control": "Enter SP5",
+          "via": "50f0cc48-74c8-8067-8009-2f3a2d294e19#0",
+          "to": "save",
+          "expect": "Open Complete item specifications."
+        },
+        {
+          "control": "Save specifications",
+          "via": "50f0cc48-74c8-8067-8009-2f3a2ecca15f#0",
+          "to": "saved",
+          "expect": "Open Item specifications saved."
+        },
+        {
+          "control": "Retry work order",
+          "via": "50f0cc48-74c8-8067-8009-2f3a36fed842#0",
+          "to": "clear",
+          "expect": "Open Work order accepted."
+        }
+      ],
+      "play": "Verified each destination in the Penpot viewer with sample records."
+    },
+    {
+      "name": "Refresh a stale preview",
+      "context": "Check the refreshed impact before applying a change.",
+      "start": "stale",
+      "end": "catalog",
+      "steps": [
+        {
+          "control": "Refresh preview",
+          "via": "50f0cc48-74c8-8067-8009-2f3a710d0754#0",
+          "to": "review",
+          "expect": "Open Review installation."
+        },
+        {
+          "control": "Back to setup",
+          "via": "50f0cc48-74c8-8067-8009-2f3a2965667a#0",
+          "to": "edit",
+          "expect": "Open Customize socket."
+        },
+        {
+          "control": "Restore default",
+          "via": "50f0cc48-74c8-8067-8009-2f3a0644379f#0",
+          "to": "mapping",
+          "expect": "Open Map processors."
+        },
+        {
+          "control": "Back to template",
+          "via": "50f0cc48-74c8-8067-8009-2f3a04b8a837#0",
+          "to": "compute",
+          "expect": "Open Computing overview."
+        },
+        {
+          "control": "Back to catalog",
+          "via": "50f0cc48-74c8-8067-8009-2f3a03357a68#0",
+          "to": "catalog",
+          "expect": "Open Library catalog."
+        }
+      ],
+      "play": "Verified each destination in the Penpot viewer with sample records."
+    },
+    {
+      "name": "Resolve a duplicate field code",
+      "context": "Use the suggested unique code and review the private draft.",
+      "start": "collision",
+      "end": "catalog",
+      "steps": [
+        {
+          "control": "Use finish",
+          "via": "50f0cc48-74c8-8067-8009-2f3a7a38a9f7#0",
+          "to": "draft",
+          "expect": "Open Create private library."
+        },
+        {
+          "control": "Review library",
+          "via": "50f0cc48-74c8-8067-8009-2f3a6d2229f7#0",
+          "to": "custom",
+          "expect": "Open Review private library."
+        },
+        {
+          "control": "Back to setup",
+          "via": "50f0cc48-74c8-8067-8009-2f3a38e1321d#0",
+          "to": "draft",
+          "expect": "Open Create private library."
+        },
+        {
+          "control": "Cancel",
+          "via": "50f0cc48-74c8-8067-8009-2f3a6d1e1c51#0",
+          "to": "catalog",
+          "expect": "Open Library catalog."
+        }
+      ],
+      "play": "Verified each destination in the Penpot viewer with sample records."
+    },
+    {
+      "name": "Keep an inactive mapping",
+      "context": "Inspect prior revisions. An authorized category administrator handles reactivation separately.",
+      "start": "inactive",
+      "end": "current",
+      "steps": [
+        {
+          "control": "View history",
+          "via": "50f0cc48-74c8-8067-8009-2f3a72c28634#0",
+          "to": "history",
+          "expect": "Open Revision history."
+        },
+        {
+          "control": "Installed libraries",
+          "via": "50f0cc48-74c8-8067-8009-2f3a652685c5#0",
+          "to": "current",
+          "expect": "Open Installed libraries."
+        }
+      ],
+      "play": "Verified each destination in the Penpot viewer with sample records."
+    },
+    {
+      "name": "Restricted user",
+      "context": "No library data appears until the demo changes personas. The switch is for prototyping only.",
+      "start": "denied",
+      "end": "catalog",
+      "steps": [
+        {
+          "control": "Switch to manager demo",
+          "via": "50f0cc48-74c8-8067-8009-2f3a787ad56f#0",
+          "to": "catalog",
+          "expect": "Open Library catalog."
+        },
+        {
+          "control": "View installations",
+          "via": "50f0cc48-74c8-8067-8009-2f39d0634877#0",
+          "to": "current",
+          "expect": "Open Installed libraries."
+        },
+        {
+          "control": "Library catalog",
+          "via": "50f0cc48-74c8-8067-8009-2f3a62c68d70#0",
+          "to": "catalog",
+          "expect": "Open Library catalog."
+        }
+      ],
+      "play": "Verified each destination in the Penpot viewer with sample records."
+    }
+  ],
+  "notes": "Menu shortcuts switch between independent sample scenarios. The installed overview shows the final two-library snapshot. The processor correction exercise starts with Computing alone. Previews are illustrative. See ../../ATTRIBUTE-LIBRARIES.md for service behavior and limitations."
+}
