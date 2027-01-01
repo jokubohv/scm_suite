@@ -55,7 +55,7 @@ def test_runtime_write_idempotency_counts_drop_absent_by_14() -> None:
     runtime = json.loads(RUNTIME.read_text(encoding="utf-8"))
     ops = _ops(runtime)
     contract_ops = _ops(json.loads(CONTRACT.read_text(encoding="utf-8")))
-    assert len(runtime["paths"]) == 1000 and len(ops) == 1287
+    assert len(runtime["paths"]) == 1017 and len(ops) == 1305
     states: Counter[str] = Counter()
     fs_states: dict[str, Counter[str]] = {}
     required_ops = set()
@@ -68,11 +68,11 @@ def test_runtime_write_idempotency_counts_drop_absent_by_14() -> None:
         fs_states.setdefault(feature_set, Counter())[state] += 1
         if state == "required":
             required_ops.add(key)
-    assert dict(states) == {"required": 746, "absent": 21}
+    assert dict(states) == {"required": 756, "absent": 21}
     assert FS10_IDEMPOTENT_WRITES <= required_ops
     assert fs_states["FS-10"] == {"required": 63}
     assert fs_states["FS-05"] == {"required": 54, "absent": 1}
-    assert fs_states["FS-08"] == {"required": 101}
+    assert fs_states["FS-08"] == {"required": 111}
     assert fs_states["FS-09"] == {"required": 126, "absent": 4}
     assert fs_states["FS-11"] == {"required": 64}
     assert fs_states["FS-00"] == {"required": 68, "absent": 10}
@@ -113,8 +113,8 @@ def test_api_residual_report_classifies_reconcile_and_clears_known_required(tmp_
     assert idem["contract_equals_runtime"] is True
     assert idem["contract_runtime_mismatches"] == []
     assert idem["duplicate_header_parameters"] == []
-    assert idem["write_operations"] == 767
-    assert idem["contract_totals"] == idem["runtime_totals"] == {"required": 746, "absent": 21}
+    assert idem["write_operations"] == 777
+    assert idem["contract_totals"] == idem["runtime_totals"] == {"required": 756, "absent": 21}
     assert idem["by_feature_set"]["FS-10"] == {"required": 63}
     assert idem["by_feature_set"]["FS-05"] == {"required": 54, "absent": 1}
     assert idem["known_required_but_runtime_absent"] == []
@@ -144,10 +144,10 @@ def test_api_residual_report_classifies_reconcile_and_clears_known_required(tmp_
     assert len(idem["exempt_operations"]["pre_tenant_bootstrap"]) == 2
     assert "every mutating external write" in idem["decision"]
     assert "Idempotency-Key" in idem["decision"]
-    # Attribute libraries add three reads, a read-only preview and one keyed apply.
-    assert report["specs"]["runtime"] == {"paths": 1000, "operations": 1287}
+    # Supplier integrations add eight reads and ten keyed operations.
+    assert report["specs"]["runtime"] == {"paths": 1017, "operations": 1305}
     etag = report["if_match_etag"]
-    assert etag["get_operations"] == 520
+    assert etag["get_operations"] == 528
     assert etag["versioned_get_operations_emit_etag"] == 232
     assert etag["paths_with_versioned_get"] == 172
     assert etag["if_match_operations"] == 141
@@ -179,8 +179,8 @@ def test_api_residual_report_classifies_reconcile_and_clears_known_required(tmp_
     # not loose bodies; 27 wrap permissive (extra="allow") targets; tranche 2 adds 4 request bodies
     # (worksheet approve/reject/refresh + revenue feed) and libraries add two typed bodies.
     dto = report["dto"]
-    assert dto["json_request_bodies"] == 653
-    assert dto["request_bodies_with_properties"] == 653
+    assert dto["json_request_bodies"] == 663
+    assert dto["request_bodies_with_properties"] == 663
     assert dto["request_bodies_with_additional_properties_true"] == 319
     assert dto["loose_request_bodies_count"] == 0
     assert dto["loose_request_bodies_sample"] == []

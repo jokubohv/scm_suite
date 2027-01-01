@@ -4,7 +4,7 @@
 Outputs (deterministic, no timestamps, all inside ``app/contracts/procurement/``):
 
 * ``openapi.fragment.json`` — implementation-backed OpenAPI 3.1 operations for the mounted procurement
-  router (real request/response schemas, refs inlined, exactly one catalogued scope, idempotency header
+  router (real request/response schemas, refs inlined, catalogued scopes, idempotency header
   on write operations, ``x-implemented`` markers) consumed by ``python -m app.contracts.cli generate``;
 * ``events/<event>.schema.json`` — payload JSON Schemas for the 15 ``procurement.p2p`` events with the
   final outbox envelope and the documented key fields.
@@ -123,7 +123,7 @@ def build_fragment() -> dict[str, Any]:
             resolved["x-contract"] = ["procurement.p2p"]
             resolved["x-implemented"] = True
             resolved["x-skeleton"] = False
-            resolved["x-required-scopes"] = [scope]
+            resolved.setdefault("x-required-scopes", [scope])
             # Parameters (including Idempotency-Key) are copied verbatim from the mounted runtime
             # operation; do not fabricate headers the router does not declare.
             resolved["responses"].setdefault(

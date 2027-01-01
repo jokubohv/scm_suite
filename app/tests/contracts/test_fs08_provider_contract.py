@@ -67,11 +67,14 @@ def test_openapi_fragment_is_implementation_backed_and_scope_complete() -> None:
             assert operation.get("x-implemented") is True and operation.get("x-skeleton") is False
             assert operation.get("x-contract") == ["procurement.p2p"]
             scopes = operation.get("x-required-scopes") or []
-            assert len(scopes) == 1, (method, path, scopes)
-            assert scopes[0] in catalogue, (method, path, scopes)
-            assert scopes[0] in ROUTE_SCOPES[(method.upper(), path)]
+            extra = {
+                "/api/v1/supplier-integrations/purchase-orders/{po_id}/packages": ["procurement.po.read"],
+                "/api/v1/supplier-integrations/purchase-orders/{po_id}/fulfillment": ["procurement.receipt.read"],
+            }
+            assert scopes == [ROUTE_SCOPES[(method.upper(), path)], *extra.get(path, [])]
+            assert set(scopes) <= catalogue, (method, path, scopes)
             assert "TODO" not in json.dumps(operation)
-            assert any(code in operation["responses"] for code in ("200", "201", "204"))
+            assert any(code in operation["responses"] for code in ("200", "201", "202", "204"))
     assert set(operations) == set(ROUTE_SCOPES)
     assert len(operations) >= 80, len(operations)
 
