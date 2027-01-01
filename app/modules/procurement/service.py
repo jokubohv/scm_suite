@@ -2059,7 +2059,13 @@ class ProcurementService:
         if intent and intent["status"] in {"SENDING", "UNKNOWN", "ACKNOWLEDGED", "PARTIAL"}:
             cancelled = intent["status"] == "PARTIAL" and intent["remote"] == "CANCELLED"
             completed = close and intent["status"] == "ACKNOWLEDGED" and intent["remote"] == "COMPLETED"
-            if not (cancelled or completed):
+            if completed:
+                # A supplier completion is neither a local receipt nor evidence of settlement.
+                raise InvalidStateTransition(
+                    "Supplier-held purchases require external settlement before closure",
+                    code="EXTERNAL_SETTLEMENT_REQUIRED",
+                )
+            if not cancelled:
                 raise InvalidStateTransition("Reconcile the supplier order before changing this PO")
         return po
 
@@ -2446,7 +2452,11 @@ class ProcurementService:
             return replay["replay"]
         po_id = data.get("purchase_order_id")
         po = await self.require_receivable_po(po_id) if po_id else None
-        vendor_id = data.get("vendor_id") or (po["vendor_id"] if po else None)
+        vendor_id = data.get("vendor_id")
+        if po:
+            if vendor_id and _as_uuid(vendor_id) != _as_uuid(po["vendor_id"]):
+                raise ValidationFailed("Receipt vendor must match the purchase order")
+            vendor_id = po["vendor_id"]
         if not vendor_id:
             raise ValidationFailed("vendor_id is required for standalone receipts")
         lines = list(data.get("lines") or [])

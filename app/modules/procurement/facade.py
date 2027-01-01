@@ -109,7 +109,14 @@ class ProcurementFacade:
     async def get_open_po_supply(
         self, item_id: str, location_id: str | None = None, date_from: str | None = None, date_to: str | None = None
     ) -> dict[str, Any]:
-        clauses = ["po.tenant_id = :tenant_id", "pol.item_id = :item", f"po.status IN {OPEN_PO_STATUSES!r}"]
+        clauses = [
+            "po.tenant_id = :tenant_id",
+            "pol.item_id = :item",
+            f"po.status IN {OPEN_PO_STATUSES!r}",
+            # Supplier-held components cannot satisfy any local warehouse's demand.
+            "NOT EXISTS (SELECT 1 FROM procurement.supplier_order so "
+            "WHERE so.tenant_id = po.tenant_id AND so.purchase_order_id = po.id)",
+        ]
         params: dict[str, Any] = {"item": uuid.UUID(str(item_id))}
         if location_id:
             clauses.append(

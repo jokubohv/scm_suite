@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from decimal import Decimal
 from uuid import uuid4
 
 import httpx
@@ -79,13 +80,18 @@ def supplier(monkeypatch, world):
             assert operation == "detail"
             data = {
                 "batchNum": "PB123",
-                "batchStatus": "PROCESSING",
+                "batchStatus": "COMPLETED" if state["completed"] else "PROCESSING",
                 "orders": [
                     {
                         "presaleOrderNo": "PR1",
-                        "orderStatus": "CREATED",
+                        "orderStatus": "FINISHED" if state["completed"] else "CREATED",
                         "goods": [
-                            {"componentCode": "C8734", "presaleNumber": 10, "goodsStatus": 10, "unitPrice": 2.35}
+                            {
+                                "componentCode": "C8734",
+                                "presaleNumber": 10,
+                                "goodsStatus": 20 if state["completed"] else 10,
+                                "unitPrice": 2.35,
+                            }
                         ],
                     }
                 ],
@@ -153,8 +159,23 @@ async def test_connection_isolation_and_read_only(api, world, supplier, db_sessi
         )
 
 
-@pytest.mark.parametrize("scenario", ["accepted", "timeout", "revoked"])
+async def grant_approval(db, world):
+    params = {"role": uuid4(), "scope": uuid4(), "tenant": world["tenant_id"], "user": world["app_user_id"]}
+    for statement in (
+        "INSERT INTO platform.role(id,tenant_id,code,name) VALUES(:role,:tenant,'PO','PO approver')",
+        "INSERT INTO platform.permission_scope(id,tenant_id,scope,domain,action) "
+        "VALUES(:scope,:tenant,'procurement.po.approve','procurement','approve')",
+        "INSERT INTO platform.role_permission(tenant_id,role_id,scope_id) VALUES(:tenant,:role,:scope)",
+        "INSERT INTO platform.user_role(tenant_id,user_id,role_id,effective_from) "
+        "VALUES(:tenant,:user,:role,now()-interval '1 minute')",
+    ):
+        await db.execute(text(statement), params)
+    return params
+
+
+@pytest.mark.parametrize("scenario", ["accepted", "timeout", "revoked", "role_removed", "completed"])
 async def test_link_draft_confirm_and_reconcile(api, client, world, db_session, supplier, scenario, monkeypatch):
+    grant = await grant_approval(db_session, world)
     lost = scenario == "timeout"
     path = await connect(api, world)
     selection = {"lines": [{"code": "C8734", "item_id": str(world["item_id"])}]}
@@ -191,16 +212,21 @@ async def test_link_draft_confirm_and_reconcile(api, client, world, db_session, 
 
     if scenario == "revoked":
         monkeypatch.delenv("SCM_SUPPLIER_BUYERS")
+    if scenario == "role_removed":
+        await db_session.execute(
+            text("DELETE FROM platform.user_role WHERE tenant_id=:tenant AND user_id=:user AND role_id=:role"), grant
+        )
     supplier["timeout"] = lost
     factory = async_sessionmaker(db_session.bind, expire_on_commit=False, join_transaction_mode="create_savepoint")
     await db_session.commit()
     await run_once(str(world["tenant_id"]), factory)
     status = await api("GET", f"/orders/{order_id}")
-    if scenario == "revoked":
+    if scenario in {"revoked", "role_removed"}:
         assert status["status"] == "REJECTED"
         assert "create" not in supplier["calls"]
         return
     assert status["status"] == ("UNKNOWN" if lost else "ACKNOWLEDGED")
+    supplier["completed"] = scenario == "completed"
     sync = await api("POST", path + "/syncs", {"operation": "ALL"}, 202)
     await db_session.commit()
     await run_once(str(world["tenant_id"]), factory)
@@ -209,7 +235,7 @@ async def test_link_draft_confirm_and_reconcile(api, client, world, db_session, 
     fulfillment = await api("GET", f"/orders/{order_id}/fulfillment")
     assert fulfillment["custody"] == "SUPPLIER" and fulfillment["packages"] == []
     if not lost:
-        assert fulfillment["order"]["outcome"]["status"] == "PROCESSING"
+        assert fulfillment["order"]["outcome"]["status"] == ("COMPLETED" if supplier["completed"] else "PROCESSING")
     assert not await db_session.scalar(
         text("SELECT count(*) FROM procurement.item_receipt WHERE tenant_id=:tid"), {"tid": world["tenant_id"]}
     )
@@ -219,6 +245,8 @@ async def test_link_draft_confirm_and_reconcile(api, client, world, db_session, 
             json={"reason": "manual"},
             headers={**world["headers"], "Idempotency-Key": str(uuid4())},
         )
+        if scenario == "completed" and action == "close":
+            assert response.json()["code"] == "EXTERNAL_SETTLEMENT_REQUIRED", response.text
         assert response.status_code == 409 and "supplier" in response.text.lower(), response.text
 
 
@@ -241,3 +269,29 @@ async def test_new_item_requires_create_grant(api, world, supplier):
     assert len(result["offers"]) == 1
     draft = await api("POST", path + "/po-drafts", {"lines": [{"code": "C8734", "quantity": 10}]}, 201)
     assert draft["status"] == "DRAFT"
+
+
+async def test_replenishment_excludes_supplier_custody(api, client, world, db_session, supplier):
+    from app.modules.procurement.facade import ProcurementFacade
+    from app.modules.procurement.testing import _insert_location
+    from app.tests.integration.procurement.test_p2p_flow import _submit_and_approve
+
+    path = await connect(api, world)
+    selection = {"lines": [{"code": "C8734", "item_id": str(world["item_id"])}]}
+    view = await api("POST", path + "/imports/preview", selection)
+    await api("POST", path + "/imports/apply", {**selection, "preview": view["preview"]})
+    intent = await api("POST", path + "/po-drafts", {"lines": [{"code": "C8734", "quantity": 10}]}, 201)
+    await _submit_and_approve(client, world, intent["purchase_order_id"])
+    facade = ProcurementFacade(db_session, world["tenant_id"])
+    item = str(world["item_id"])
+    other = await _insert_location(db_session, world["tenant_id"], code="OTHER")
+    for location in (world["location_id"], other):
+        supply = await facade.get_open_po_supply(item, str(location))
+        assert Decimal(supply["total_open_qty"]) == 0
+    physical = await facade.create_draft_po(
+        [{"item_id": item, "qty_ordered": 7, "unit_price": 2}],
+        world["vendor_id"],
+        {"actor_id": str(world["app_user_id"])},
+    )
+    await _submit_and_approve(client, world, physical["purchase_order_id"])
+    assert Decimal((await facade.get_open_po_supply(item))["total_open_qty"]) == 7

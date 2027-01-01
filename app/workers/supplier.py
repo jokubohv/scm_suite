@@ -11,6 +11,7 @@ from datetime import timedelta
 from uuid import UUID
 
 from app.core.models.platform import app_user, tenant
+from app.core.repositories.auth import AuthRepository
 from app.core.security.errors import ForbiddenScope, SecurityError
 from app.db.session import get_sessionmaker
 from app.modules.procurement.jlcpcb import SupplierError
@@ -33,6 +34,10 @@ async def _active(store: SupplierStore, record: Row) -> None:
         or user["token_version"] != record["selection"]["token_version"]
     ):
         raise ForbiddenScope("Buyer permission changed")
+    # Role removal and grant expiry need not change the session token version.
+    scopes = await AuthRepository(store.db).effective_scopes(store.tenant, actor)
+    if "procurement.po.approve" not in scopes:
+        raise ForbiddenScope("Buyer no longer has purchase approval permission")
     if record["selection"]["expires"] <= time.time():
         raise ForbiddenScope("Supplier review expired", code="REVIEW_EXPIRED")
 

@@ -387,3 +387,24 @@ async def test_legacy_inbound_keeps_its_receiving_path(client, db_session, seede
             )
     await _count(client, legacy["id"], 25)
     assert Decimal(await balance_on_hand(db_session, seeded["item_id"])) == 25
+
+
+async def test_package_cannot_change_vendor_at_completion(client, seeded, db_session):
+    from app.modules.procurement.supplier_receiving import fulfillment, prepare_inbound
+
+    po = await _po(db_session, seeded)
+    args = (db_session, seeded["tenant_id"], po["id"])
+    actor = seeded["app_user_id"]
+    other = await ProcurementService(db_session, TENANT_ID).create_vendor(
+        {"vendor_number": "ALT-1", "name": "Other parts"}, actor_id=actor
+    )
+    package = await prepare_inbound(*args, _plan(seeded, po, "VENDOR", 5), actor, uuid4().hex)
+    order = await _post(client, "receiving-orders", {"inbound_shipment_id": str(package.id)}, 201)
+    route = f"receiving-orders/{order['id']}/complete"
+    body = {"lines": [{"line_number": 1, "qty_received": 5}], "generate_putaway": False}
+    await _post(client, route, {**body, "vendor_id": str(other["id"])}, 422)
+    assert not (await fulfillment(*args)).receipts
+    assert Decimal(await balance_on_hand(db_session, seeded["item_id"])) == 0
+    posted = await _post(client, route, body)
+    receipt = await ProcurementService(db_session, TENANT_ID).get_receipt(posted["item_receipt"]["id"])
+    assert str(receipt["vendor_id"]) == str(seeded["vendor_id"])
