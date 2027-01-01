@@ -84,7 +84,11 @@ A new private code includes a `custom` manifest on preview and apply. Example fo
 }
 ```
 
-There are two version numbers. The template author increments `version` on additive changes. SCM creates a company `revision` for every accepted install, upgrade or settings change. Send the full next custom template with a higher version to add fields. Omitted selections and overrides persist. An explicit null on an override restores the template default. Field codes are tenant-wide and may belong to only one library or a standalone definition. A group maps to one category root per installation. Bind several groups to the same root to install the whole template. Reassigning installed roots, deleting fields, changing stored types and removing libraries with historical data are unsupported. Add a new distinct field or library for new meanings. Raw PATCH is blocked for managed definitions.
+There are two version numbers. The template author increments `version` on additive changes. SCM creates a company `revision` for every accepted install, upgrade or settings change. Send the full next custom template with a higher version to add fields. Omitted selections and overrides persist. An explicit null on an override restores the template default.
+
+**Inactive category recovery.** Preview validates all retained category roots, even on an upgrade that adds a different group. If a retained root is inactive, its requirements still apply to assigned items. A preview returns 404. Compare installation history with the category directory including inactive entries. An authorized category administrator can reactivate the same root and then request a fresh preview. Never auto-reactivate a category or silently move an assignment. If the category must stay retired, keep the current installation and defer the upgrade.
+
+Field codes are tenant-wide and may belong to only one library or a standalone definition. A group maps to one category root per installation. Bind several groups to the same root to install the whole template. Reassigning installed roots, deleting fields, changing stored types and removing libraries with historical data are unsupported. Add a new distinct field or library for new meanings. Raw PATCH is blocked for managed definitions.
 
 ## Verification log
 
@@ -106,3 +110,9 @@ mypy app
 ```
 
 The first integrated run caught two stale contract expectations for named response schemas and scoped route counts. The tests now require each new typed schema and all 1,268 scoped operations. The integrated rerun passed all 122 tests. Contract generation, lint, runtime export, Ruff and mypy passed. Comparing decoded runtime JSON with main showed no changes to the original 995 paths or 934 schemas. The candidate adds five operations. Phase 2 passed locally. Phase 3 is now active for independent review of the integrated commits and narrowly targeted remediation before design.
+
+### Independent review and design entry
+
+An independent agent reviewed commit `7de992a6b900d807c58a96428e7ff9f752cb8062` against `4739aea` after the automated gate. It found no blockers and relied on the recorded test runs. Its nonblocking inactive-root finding is addressed by the recovery guidance above and a specific design state. No behavior changed after the review.
+
+The Penpot phase can now begin. Use the existing file and one new Attribute libraries page. The admin journey runs from catalog through selection and category mapping to preview, confirmation and receipt. Include stale preview and inactive root recovery. Show a second private library and a revision that preserves settings. Cover required fields on a component, correction and manufacturing retry. Use a read-only permission state. Verify primary paths in Play, check all interactions against saved board IDs and document fixed sample data and boundaries.
