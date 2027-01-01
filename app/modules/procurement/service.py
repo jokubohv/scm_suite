@@ -120,6 +120,9 @@ def _rows(rows: Sequence[Any]) -> list[dict[str, Any]]:
 
 
 class ProcurementService:
+    # WMS shipment numbers are tenant-unique and immutable, including after reversal.
+    SUPPLIER_PACKAGE_PREFIX = "SI:PHYSICAL:"
+
     def __init__(self, session: AsyncSession, tenant_id: str | uuid.UUID) -> None:
         self.session = session
         self.tenant_id = tenant_id if isinstance(tenant_id, uuid.UUID) else uuid.UUID(str(tenant_id))
@@ -2387,28 +2390,63 @@ class ProcurementService:
         tolerance = dec(await self._setting("over_receipt_tolerance_percent", 0))
         return ordered * (1 + tolerance / 100)
 
+    async def require_local_purchase_order(self, po_id: Any) -> dict[str, Any]:
+        """Serialize package planning and receipt changes. Supplier-held parts never enter WMS."""
+        po = await self._one(
+            "SELECT * FROM procurement.purchase_order WHERE tenant_id = :tenant_id AND id = :id FOR UPDATE",
+            id=_as_uuid(po_id),
+        )
+        if not po:
+            raise NotFound("purchase order not found")
+        if await self._scalar(
+            "SELECT 1 FROM procurement.supplier_order WHERE tenant_id = :tenant_id AND purchase_order_id = :po",
+            po=_as_uuid(po_id),
+        ):
+            raise InvalidStateTransition("supplier-held components cannot be received at a local warehouse")
+        return po
+
+    async def require_receivable_po(self, po_id: Any) -> dict[str, Any]:
+        po = await self.require_local_purchase_order(po_id)
+        if po["po_type"] == "BLANKET":
+            raise ValidationFailed("blanket POs cannot be receipted directly; release them first")
+        if po["status"] not in {"APPROVED", "PENDING_RECEIPT", "PARTIALLY_RECEIVED"}:
+            raise InvalidStateTransition(
+                f"PO is {po['status']}; only approved/partially received POs can be receipted"
+            )
+        return po
+
     async def create_receipt(
-        self, data: Mapping[str, Any], *, actor_id: str | None = None, idempotency_key: str | None = None
+        self, data: Mapping[str, Any], *, actor_id: str | None = None, idempotency_key: str | None = None,
+        inbound_shipment_id: Any = None,
     ) -> dict[str, Any]:
         await self._require_enabled()
         replay = await self._idem_begin("POST /api/v1/item-receipts", idempotency_key, data, actor_id)
         if replay:
             return replay["replay"]
         po_id = data.get("purchase_order_id")
-        po = await self._require_row("purchase_order", po_id, "purchase order") if po_id else None
-        if po is not None:
-            if po["po_type"] == "BLANKET":
-                raise ValidationFailed("blanket POs cannot be receipted directly; release them first")
-            if po["status"] not in {"APPROVED", "PENDING_RECEIPT", "PARTIALLY_RECEIVED"}:
-                raise InvalidStateTransition(
-                    f"PO is {po['status']}; only approved/partially received POs can be receipted"
-                )
+        po = await self.require_receivable_po(po_id) if po_id else None
         vendor_id = data.get("vendor_id") or (po["vendor_id"] if po else None)
         if not vendor_id:
             raise ValidationFailed("vendor_id is required for standalone receipts")
         lines = list(data.get("lines") or [])
         if not lines:
             raise ValidationFailed("at least one receipt line is required")
+        if po:
+            # The public receipt_type field is not proof of a WMS count. Only the WMS
+            # bridge supplies the actual shipment whose order it has locked.
+            packages = await self._all(
+                "SELECT s.id, l.purchase_order_line_id FROM wms.inbound_shipment s "
+                "JOIN wms.inbound_shipment_line l ON l.tenant_id=s.tenant_id AND l.inbound_shipment_id=s.id "
+                "WHERE s.tenant_id=:tenant_id AND s.purchase_order_id=:po AND s.status <> 'CANCELLED' "
+                "AND starts_with(s.shipment_number, :prefix)",
+                po=_as_uuid(po_id), prefix=self.SUPPLIER_PACKAGE_PREFIX,
+            )
+            packaged = {row["purchase_order_line_id"] for row in packages}
+            matched = {row["purchase_order_line_id"] for row in packages if row["id"] == str(inbound_shipment_id)}
+            for line in lines:
+                reference = str(line.get("purchase_order_line_id") or "")
+                if packaged and (not reference or (reference in packaged and reference not in matched)):
+                    raise InvalidStateTransition("use the matching WMS package to receive this PO line")
         receipt_id = uuid.uuid4()
         deferred = bool(data.get("deferred_posting", False))
         status = "PENDING_POSTING" if deferred else "DRAFT"
@@ -2443,17 +2481,25 @@ class ProcurementService:
                 raise ValidationFailed(f"receipt line {index} qty_received must be > 0")
             po_line = None
             if line.get("purchase_order_line_id"):
-                po_line = await self._require_row(
-                    "purchase_order_line", line["purchase_order_line_id"], "purchase order line"
+                if not po:
+                    raise ValidationFailed("a receipt with PO lines requires a purchase order")
+                po_line = await self._one(
+                    "SELECT * FROM procurement.purchase_order_line WHERE tenant_id = :tenant_id "
+                    "AND purchase_order_id = :po AND id = :id FOR UPDATE",
+                    po=_as_uuid(po_id), id=_as_uuid(line["purchase_order_line_id"]),
                 )
-                if po:
-                    po_line = await self._one(
-                        "SELECT * FROM procurement.purchase_order_line WHERE tenant_id = :tenant_id AND id = :id FOR UPDATE",
-                        id=_as_uuid(line["purchase_order_line_id"]),
-                    )
-                assert po_line is not None
+                if not po_line:
+                    raise ValidationFailed("receipt line does not belong to the purchase order")
                 limit = await self._over_receipt_limit(po_line)
-                already = dec(po_line["qty_received"])
+                # Include earlier lines of this receipt as well as other unposted counts.
+                reserved = await self._scalar(
+                    "SELECT coalesce(sum(l.qty_received), 0) FROM procurement.item_receipt_line l "
+                    "JOIN procurement.item_receipt r ON r.tenant_id = l.tenant_id AND r.id = l.item_receipt_id "
+                    "WHERE l.tenant_id = :tenant_id AND l.purchase_order_line_id = :line "
+                    "AND r.status IN ('DRAFT', 'PENDING_POSTING')",
+                    line=_as_uuid(po_line["id"]),
+                )
+                already = dec(po_line["qty_received"]) + dec(reserved)
                 if already + qty_received > limit:
                     raise QuantityExceedsOrder(
                         "receipt quantity exceeds the PO open quantity / over-receipt tolerance",
@@ -2619,11 +2665,17 @@ class ProcurementService:
     ) -> dict[str, Any]:
         from app.modules.inventory_ledger.facade import PostingPort
 
+        await self._exec(
+            "SELECT id FROM procurement.item_receipt WHERE tenant_id = :tenant_id AND id = :id FOR UPDATE",
+            id=_as_uuid(receipt_id),
+        )
         receipt = await self.get_receipt(receipt_id)
         if receipt["status"] not in {"DRAFT", "PENDING_POSTING"}:
             raise InvalidStateTransition(f"receipt is {receipt['status']}, expected DRAFT/PENDING_POSTING")
         if not receipt["lines"]:
             raise ValidationFailed("receipt has no lines to post")
+        if receipt.get("purchase_order_id"):
+            await self.require_receivable_po(receipt["purchase_order_id"])
         movements = []
         for line in receipt["lines"]:
             if not line.get("location_id"):
