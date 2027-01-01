@@ -1241,6 +1241,27 @@ class WmsService:
         await self._audit(f"receiving_order.{target.lower()}", "wms.receiving_order", order_id, {}, actor_id)
         return await self.get_receiving_order(order_id)
 
+    @staticmethod
+    def _receipt_line(line: Mapping[str, Any]) -> dict[str, Any]:
+        """Translate a validated warehouse count into the procurement receipt contract."""
+        return {
+            "item_id": line["item_id"],
+            "purchase_order_line_id": line.get("purchase_order_line_id"),
+            "qty_received": line["qty_received"],
+            "unit_cost": line["unit_cost"],
+            "location_id": line["location_id"],
+            "inventory_status_id": line["inventory_status_id"],
+            "details": [
+                {
+                    "bin_id": line["bin_id"],
+                    "qty_received": line["qty_received"],
+                    "lot_id": line.get("lot_id"),
+                    "serial_ids": line.get("serial_ids"),
+                    "inventory_status_id": line["inventory_status_id"],
+                }
+            ],
+        }
+
     async def complete_receiving_order(self, order_id: Any, data: Mapping[str, Any], *, actor_id: Any = None,
                                        idempotency_key: str | None = None) -> dict[str, Any]:
         await self._require_enabled()
@@ -1299,26 +1320,7 @@ class WmsService:
                 "deferred_posting": deferred,
                 "received_at": str(data.get("received_at") or datetime.now(UTC)),
                 "memo": data.get("memo") or f"WMS receiving order {order['receiving_order_number']}",
-                "lines": [
-                    {
-                        "item_id": line["item_id"],
-                        "purchase_order_line_id": line.get("purchase_order_line_id"),
-                        "qty_received": line["qty_received"],
-                        "unit_cost": line["unit_cost"],
-                        "location_id": line["location_id"],
-                        "inventory_status_id": line["inventory_status_id"],
-                        "details": [
-                            {
-                                "bin_id": line["bin_id"],
-                                "qty_received": line["qty_received"],
-                                "lot_id": line.get("lot_id"),
-                                "serial_ids": line.get("serial_ids"),
-                                "inventory_status_id": line["inventory_status_id"],
-                            }
-                        ],
-                    }
-                    for line in receipt_lines
-                ],
+                "lines": [self._receipt_line(line) for line in receipt_lines],
             },
             actor_id=actor_id,
             idempotency_key=idempotency_key,
