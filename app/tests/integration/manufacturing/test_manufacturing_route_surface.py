@@ -1,5 +1,5 @@
 """FS-09 canonical route surface: alias behaviour, auth/scope, 404/validation, tenant isolation and
-the genuine-gap operations implemented on the existing service (198 declared = 198 mounted)."""
+the genuine-gap operations implemented on the existing service (203 declared = 203 mounted)."""
 
 from __future__ import annotations
 

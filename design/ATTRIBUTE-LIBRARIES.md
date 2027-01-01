@@ -27,3 +27,82 @@ Use existing manufacturing.compat.manage for installation, private authoring and
 1. Verified discovery. Manager checked baseline and auth, storage and workflow specialists inspected schema, category and compatibility consumers independently. A separate local PostgreSQL 17 cluster provides the API test boundary.
 2. Active, implementation authorized. Freeze the HTTP journey and failure tests before changes. Storage specialist owns 0048, migration verification, table and head manifests. Workflow specialist owns the resolver, technical write validation and manufacturing service integration. Manager owns built-in catalog, private authoring, install planner, endpoints, API acceptance and contract generation. No shared file writes without coordination. Integrate schema before running dependent journeys. Verify the primary API path with real PostgreSQL, denial and recovery, inheritance, multi-library use, upgrade and preservation. Check migration, existing compatibility behavior, changed route and OpenAPI contracts, lint and type checks. Bound fixes to observed failures.
 3. Pending independent review of the integrated implementation after automated checks. Address material findings with regression evidence. Only then design the Penpot journeys and verify Play, links, board limits and handoff. Record commands and remaining gaps here.
+
+## API reference and integration order
+
+Use the [runtime OpenAPI](../deployment/runtime.openapi.json) for exact fields. All five operations are under `/api/v1/manufacturing/attribute-libraries` and require `manufacturing.compat.manage`. This follows the existing technical catalog access policy. Item creation permissions alone do not grant attribute access.
+
+| Method and suffix | Effect |
+| --- | --- |
+| GET base | Lists the six available starter templates and current company installations, including private templates. No automatic installation. |
+| POST `/preview` | Read-only. Resolve template and category selections, local overrides, affected item count, definitions to create or reuse, proposed revision and a preview token. |
+| POST `/apply` | Submit the same selection with its token and a new `Idempotency-Key`. Reuse the key and identical body on lost acknowledgement. The response identifies the revision and fields created or reused. |
+| GET `/{code}/history` | Shows the current and previous manifests with actor, timestamp and revision. |
+| GET `/effective` | Pass `category_id` with optional `item_type_code` for a new item, or `item_id` alone for an existing one. Returns fields, inherited sources, missing requirements and invalid codes. |
+
+### Install processors
+
+Choose or create the destination through `/api/v1/item-categories`. Replace the example UUID with the active category's ID. Send this selection to preview.
+
+```json
+{
+  "code": "computing",
+  "selections": [{
+    "group_code": "cpu",
+    "category_id": "00000000-0000-4000-8000-000000000001",
+    "overrides": {"server_socket": {"label": "Socket family", "is_required": true}}
+  }]
+}
+```
+
+Use the returned manifest to display defaults and local settings. The affected count covers distinct items in selected categories and descendants that match at least one field's applicable item types. It is a point-in-time count, not a frozen list of affected IDs. Future items inherit automatically. A disabled apply action for `unchanged` avoids redundant revisions. A 412 requires a new preview. A 409 indicates a policy conflict such as code ownership, remapping or incompatible upgrade. A 404 can mean that a selected category is unavailable in the company. A 422 indicates a malformed definition, invalid field or incomplete save. A 403 requires a user with the right scope.
+
+Write the master with its primary category first. Read `/effective` for the fields and `GET /api/v1/items/{item_id}/compat-attributes` for values. Join by code. Only render active fields in the library section. Historical values outside the effective set are retained and excluded from component checks. A partial update through the existing item PUT merges with stored values and validates all applicable requirements before updating managed values. Standalone legacy codes remain usable on incomplete items. Supply exact fractional quantities as decimal strings to avoid client floating-point rounding.
+
+```json
+{"values":[{"code":"server_socket","value":"SP5"},{"code":"server_cores","value":"64"}]}
+```
+
+Only the data owner can establish actual compatibility policy. Configure the existing rule engine with the installed codes. For example, an assembly rule can test `server_socket` against a specific socket. The field library alone does not determine whether a CPU and a motherboard match. Required specifications are independent of optional compatibility rules. A component that lacks required data returns a 409 before a manufacturing request can commit. Reload its effective fields, correct the item and retry the manufacturing command. The existing BOM activation path passes a BOM ID where the checker expects an assembly ID. Treat activation as insufficient evidence of compatibility. The change leaves that separate issue outside this feature.
+
+### Author a private library
+
+A new private code includes a `custom` manifest on preview and apply. Example for a second library on the same category follows.
+
+```json
+{
+  "code": "shop",
+  "custom": {
+    "name": "Shop",
+    "version": 1,
+    "groups": [{
+      "code": "hardware", "name": "Hardware",
+      "fields": [{"code": "finish", "name": "Finish", "data_type": "SELECT", "choices": ["Black", "Silver"]}]
+    }]
+  },
+  "selections": [{"group_code": "hardware", "category_id": "00000000-0000-4000-8000-000000000001"}]
+}
+```
+
+There are two version numbers. The template author increments `version` on additive changes. SCM creates a company `revision` for every accepted install, upgrade or settings change. Send the full next custom template with a higher version to add fields. Omitted selections and overrides persist. An explicit null on an override restores the template default. Field codes are tenant-wide and may belong to only one library or a standalone definition. A group maps to one category root per installation. Bind several groups to the same root to install the whole template. Reassigning installed roots, deleting fields, changing stored types and removing libraries with historical data are unsupported. Add a new distinct field or library for new meanings. Raw PATCH is blocked for managed definitions.
+
+## Verification log
+
+- The original API acceptance request failed with HTTP 404 before implementation. The existing compatibility suite passed before and after the value-reader extraction in `06c31e0`. Migration `6c94c66` and workflow integration `73b50f8` separate storage and item behavior. First-run negative tests exposed missing validation and an exact-decimal edge case. The shared validator rejects nonrepresentable bounds and item values.
+- PostgreSQL 17 migration checks covered upgrading 0047 with seeded rows, clean downgrade, nonempty downgrade refusal, history, uniqueness, composite tenant references and row-level access. The schema parity check used a fresh UTC cluster after an initial mismatch from local time zone partition boundaries. A separate non-owner smoke test on a fresh database exercised the install service, label revision and technical value write as `platform_app`.
+- For local reproduction use an isolated migrated database with the normal app roles provisioned before migration. Set `TEST_DB_PROFILE=url`, `TEST_DATABASE_URL` and `ALEMBIC_DATABASE_URL` to disposable PostgreSQL databases following the repository test guide. Migration tests need database and role creation privileges. Use UTC and Python 3.12. No production system is required.
+- The API journey uses the repository's manufacturing ASGI fixture with signed tokens, the real router, service and PostgreSQL. The session uses rollback isolation and the stock posting/balance ports are fixtures. The test makes no stock posting or external HTTP request. The production session rolls back exceptions in `app/db/session.py`. No live web client or deployment is claimed.
+
+```sh
+python3 -m alembic upgrade head
+python3 -m pytest -n0 -q app/tests/migrations/test_0048_attribute_libraries.py
+python3 -m pytest -n0 -o addopts='' -q -rs app/tests/{unit,integration}/manufacturing app/tests/contracts/test_{fs09_provider_contract,idempotency_residual_regression,phase1_contract_hardening}.py
+python3 -m app.contracts.manufacturing.build_from_app --check
+python3 -m app.contracts.cli generate --check
+python3 -m app.contracts.cli lint
+python3 tools/export_runtime_openapi.py --check
+ruff check app
+mypy app
+```
+
+The first integrated run caught two stale contract expectations for named response schemas and scoped route counts. The tests now require each new typed schema and all 1,268 scoped operations. The integrated rerun passed all 122 tests. Contract generation, lint, runtime export, Ruff and mypy passed. Comparing decoded runtime JSON with main showed no changes to the original 995 paths or 934 schemas. The candidate adds five operations. Phase 2 passed locally. Phase 3 is now active for independent review of the integrated commits and narrowly targeted remediation before design.

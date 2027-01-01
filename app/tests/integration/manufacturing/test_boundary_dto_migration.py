@@ -16,6 +16,13 @@ from app.api.routers.traceability import router as traceability_router
 from app.api.routers.traceability_numbered import router as numbered_router
 
 RESPONSE_COMPONENTS = {"ManufacturingResponse", "QualityResponse", "TraceabilityResponse"}
+LIBRARY_RESPONSES = {
+    "/api/v1/manufacturing/attribute-libraries": "LibraryCatalog",
+    "/api/v1/manufacturing/attribute-libraries/effective": "EffectiveAttributes",
+    "/api/v1/manufacturing/attribute-libraries/{code}/history": "LibraryHistory",
+    "/api/v1/manufacturing/attribute-libraries/preview": "LibraryPreview",
+    "/api/v1/manufacturing/attribute-libraries/apply": "LibraryReceipt",
+}
 REQUEST_COMPONENTS = {"QualityRequest", "TraceabilityRequest"}
 
 
@@ -52,7 +59,9 @@ def test_named_response_components_and_migrated_operations() -> None:
                     assert not response_schema
                     continue
                 ref = str(response_schema.get("$ref") or "").rsplit("/", 1)[-1]
-                if ref not in RESPONSE_COMPONENTS:
+                if route.path in LIBRARY_RESPONSES:
+                    assert ref == LIBRARY_RESPONSES[route.path]
+                elif ref not in RESPONSE_COMPONENTS:
                     unmigrated.append(f"{method} {route.path} -> {ref!r}")
     assert unmigrated == [], unmigrated
 

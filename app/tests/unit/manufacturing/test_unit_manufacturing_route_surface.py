@@ -45,7 +45,7 @@ def test_every_declared_fs09_operation_is_mounted() -> None:
     missing = sorted(set(declared) - mounted)
     assert missing == [], missing
     assert set(declared) == mounted  # no extra/undeclared manufacturing routes either
-    assert len(declared) == 198
+    assert len(declared) == 203
 
 
 def test_route_scopes_cover_every_route_and_are_catalogued() -> None:

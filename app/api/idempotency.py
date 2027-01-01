@@ -55,6 +55,7 @@ READ_ONLY_POST_OPERATIONS: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/api/v1/assemblies/{assembly_id}/explode"),
         ("POST", "/api/v1/assemblies/{id}/explode"),
         ("POST", "/api/v1/available-to-build/calculate"),
+        ("POST", "/api/v1/manufacturing/attribute-libraries/preview"),
     }
 )
 AUTH_SESSION_OPERATIONS: frozenset[tuple[str, str]] = frozenset(

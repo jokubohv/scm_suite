@@ -55,7 +55,7 @@ def test_runtime_write_idempotency_counts_drop_absent_by_14() -> None:
     runtime = json.loads(RUNTIME.read_text(encoding="utf-8"))
     ops = _ops(runtime)
     contract_ops = _ops(json.loads(CONTRACT.read_text(encoding="utf-8")))
-    assert len(runtime["paths"]) == 995 and len(ops) == 1282
+    assert len(runtime["paths"]) == 1000 and len(ops) == 1287
     states: Counter[str] = Counter()
     fs_states: dict[str, Counter[str]] = {}
     required_ops = set()
@@ -68,12 +68,12 @@ def test_runtime_write_idempotency_counts_drop_absent_by_14() -> None:
         fs_states.setdefault(feature_set, Counter())[state] += 1
         if state == "required":
             required_ops.add(key)
-    assert dict(states) == {"required": 745, "absent": 20}
+    assert dict(states) == {"required": 746, "absent": 21}
     assert FS10_IDEMPOTENT_WRITES <= required_ops
     assert fs_states["FS-10"] == {"required": 63}
     assert fs_states["FS-05"] == {"required": 54, "absent": 1}
     assert fs_states["FS-08"] == {"required": 101}
-    assert fs_states["FS-09"] == {"required": 125, "absent": 3}
+    assert fs_states["FS-09"] == {"required": 126, "absent": 4}
     assert fs_states["FS-11"] == {"required": 64}
     assert fs_states["FS-00"] == {"required": 68, "absent": 10}
     assert fs_states["FS-04"] == {"required": 49}
@@ -113,20 +113,21 @@ def test_api_residual_report_classifies_reconcile_and_clears_known_required(tmp_
     assert idem["contract_equals_runtime"] is True
     assert idem["contract_runtime_mismatches"] == []
     assert idem["duplicate_header_parameters"] == []
-    assert idem["write_operations"] == 765
-    assert idem["contract_totals"] == idem["runtime_totals"] == {"required": 745, "absent": 20}
+    assert idem["write_operations"] == 767
+    assert idem["contract_totals"] == idem["runtime_totals"] == {"required": 746, "absent": 21}
     assert idem["by_feature_set"]["FS-10"] == {"required": 63}
     assert idem["by_feature_set"]["FS-05"] == {"required": 54, "absent": 1}
     assert idem["known_required_but_runtime_absent"] == []
     assert idem["runtime_writes_without_header_are_exempt"] is True
-    assert len(idem["runtime_writes_without_header"]) == 20
-    assert idem["exempt_write_count"] == 20
+    assert len(idem["runtime_writes_without_header"]) == 21
+    assert idem["exempt_write_count"] == 21
     assert idem["read_only_command_exemptions"] == [
         "POST /api/v1/assemblies/{assembly_id}/explode",
         "POST /api/v1/assemblies/{id}/explode",
         "POST /api/v1/available-to-build/calculate",
         "POST /api/v1/costs/reconcile",
         "POST /api/v1/coupons/validate",
+        "POST /api/v1/manufacturing/attribute-libraries/preview",
         "POST /api/v1/numbered-inventory/fefo-plan",
         "POST /api/v1/numbered-inventory/validate",
         "POST /api/v1/price-lists/generate",
@@ -143,11 +144,10 @@ def test_api_residual_report_classifies_reconcile_and_clears_known_required(tmp_
     assert len(idem["exempt_operations"]["pre_tenant_bootstrap"]) == 2
     assert "every mutating external write" in idem["decision"]
     assert "Idempotency-Key" in idem["decision"]
-    # Tranche 2: R-12 full If-Match enforcement + remaining gap paths, worksheet approval/refresh,
-    # reporting revenue/feed: 995 paths / 1,282 ops (GET 517). All new writes are required.
-    assert report["specs"]["runtime"] == {"paths": 995, "operations": 1282}
+    # Attribute libraries add three reads, a read-only preview and one keyed apply.
+    assert report["specs"]["runtime"] == {"paths": 1000, "operations": 1287}
     etag = report["if_match_etag"]
-    assert etag["get_operations"] == 517
+    assert etag["get_operations"] == 520
     assert etag["versioned_get_operations_emit_etag"] == 232
     assert etag["paths_with_versioned_get"] == 172
     assert etag["if_match_operations"] == 141
@@ -177,10 +177,10 @@ def test_api_residual_report_classifies_reconcile_and_clears_known_required(tmp_
     assert etag["if_match_by_feature_set"]["FS-14"] == {"optional": 5}
     # R-13 T0 corrected request-body classification: optional nullable wrappers are typed models,
     # not loose bodies; 27 wrap permissive (extra="allow") targets; tranche 2 adds 4 request bodies
-    # (worksheet approve/reject/refresh + revenue feed) -> 651 request bodies / 102 wrapped.
+    # (worksheet approve/reject/refresh + revenue feed) and libraries add two typed bodies.
     dto = report["dto"]
-    assert dto["json_request_bodies"] == 651
-    assert dto["request_bodies_with_properties"] == 651
+    assert dto["json_request_bodies"] == 653
+    assert dto["request_bodies_with_properties"] == 653
     assert dto["request_bodies_with_additional_properties_true"] == 319
     assert dto["loose_request_bodies_count"] == 0
     assert dto["loose_request_bodies_sample"] == []
