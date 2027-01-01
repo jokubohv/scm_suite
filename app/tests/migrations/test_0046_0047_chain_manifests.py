@@ -65,6 +65,7 @@ def test_0046_0047_data_model_rows_and_oracle_metadata_heads() -> None:
     assert catalog["head"] == HEAD
     # 0048 adds two tenant tables and five FKs beyond 0047.
     assert len(catalog["tables"]) == 291
+    assert f"| **Base tables total** | | **{len(catalog['tables'])}** | |" in data_model
     assert len(catalog["fks"]) == 874
     vendor_credit_fk = [
         fk

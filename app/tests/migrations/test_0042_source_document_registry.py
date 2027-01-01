@@ -105,7 +105,6 @@ def test_0042_is_registered_head_and_manifests_include_it() -> None:
     data_model = (REPO_ROOT / "design" / "DATA-MODEL.md").read_text(encoding="utf-8")
     assert f"| M26 | `{HEAD_REVISION}` |" in data_model
     assert "| Platform core | `platform` | 35 |" in data_model
-    assert "| **Base tables total** | | **289** | |" in data_model
 
 
 def test_0042_metadata_shape_and_seed_vocabulary() -> None:
