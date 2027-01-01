@@ -1,10 +1,10 @@
 # Operating the SCM supplier integration
 
-This is an opt-in SCM REST integration for JLCPCB component orders. It does not pay invoices, upload inventory, order fabricated boards or subscribe to carrier events. A component preorder supplies assembly at JLCPCB. Treat the shipping address as confidential account configuration. Keep independent deliveries to a local warehouse on their own physical purchase orders.
+This is an opt-in SCM REST integration for JLCPCB component orders. It does not pay invoices, upload inventory, order fabricated boards or subscribe to carrier webhooks. A separate worker polls the four supported carriers for physical packages. A component preorder supplies assembly at JLCPCB. Treat the shipping address as confidential account configuration. Keep independent deliveries to a local warehouse on their own physical purchase orders.
 
 ## Configure a read-only account first
 
-1. Apply Alembic revision `0049_supplier_integrations` before routing traffic. Keep procurement enabled. Prepare an active vendor in the correct company and currency. Use the same SCM database, signing configuration and credential profile for the API and its worker.
+1. Apply Alembic through `0050_carrier_tracking` before routing traffic, including when tracking is disabled. Keep procurement enabled. Prepare an active vendor in the correct company and currency. Use the same SCM database, signing configuration and credential profile for the API and its worker.
 2. Inject `SCM_JLCPCB_CREDENTIALS` from the deployment secret manager as one JSON object. The outer key is the company UUID. The next key is an opaque credential reference such as `lab-v1`. Its value contains `account_ref`, `app_id`, `access_key` and `secret_key`. Each account reference must identify one supplier account. Never reuse it for a different account. The only host is `open.jlcpcb.com`. Omit purchasing flags for reads. Never put credentials in API requests, logs, tickets or source control.
 3. Use an authenticated user session and a unique `Idempotency-Key` per POST or PATCH. Reuse a key for a repeat of that exact request only. API keys are denied. All paths below use `/api/v1/supplier-integrations`. Connection management and imports require `procurement.vendor.write`. Catalog and sync reads require `procurement.vendor.read`.
 4. POST `/connections` with `vendor_id`, `account_ref` and `credential_ref`. The new record is inactive. POST `/connections/{id}/test` with a known component such as `{"code":"C8734"}`. This checks lookup only. Confirm the returned part and account holdings directly with an authorized buyer. PATCH `/connections/{id}` with the latest `version` and `"status":"ENABLED"`. Omit `allow_orders`. Use GET `/connections` for versions.
@@ -38,6 +38,60 @@ Keep ordering disabled until live read access, custody accounting, address, pric
 
 For a separate approved PO shipping to an active WMS location, POST `/purchase-orders/{po_id}/packages` with `package_id`, `location_id`, and `lines` containing `purchase_order_line_id` and `qty_expected`. Include verified carrier_code, tracking_number, expected_arrival_date and in_transit when known. Use a different package ID for each split shipment. This needs both `wms.receive` and `procurement.po.read`. Use ordinary WMS arrival, count, posting and reversal operations. GET `/purchase-orders/{po_id}/fulfillment` with PO and receipt read permissions for line totals, discrepancies, packages and receipt evidence. Posted status is historical. Query inventory balances for current availability.
 
-## Stop and rotate
+## Stop and rotate a JLCPCB account
 
 Pause using PATCH with the current version and `"status":"PAUSED"`. Stop the worker and reconcile in-flight sends. Pausing cannot recall an order already sent. For rotation, supply only `version` and a new `credential_ref`. This deactivates the connection and clears ordering permission. Test again before enabling. Preserve the database history across application rollback. Do not automatically downgrade the migration.
+
+## Automatic carrier tracking for inbound packages
+
+Use this independently of JLCPCB purchasing. The carrier worker only reads tracking APIs. It never dispatches a supplier order or posts warehouse inventory. Keep the supplier worker off if all you need is package tracking.
+
+### Enable the account
+
+Apply migration `0050_carrier_tracking` and use the existing application database role. Enable procurement and WMS for the company. Before activating a carrier, verify its account entitlements, permitted tracking numbers, request limits, display and retention terms. Confirm these separately for each company. The code uses production endpoints. Test only with an authorized package.
+
+| Carrier code | Tracking product | Secret fields |
+| --- | --- | --- |
+| `USPS` | [Tracking 3.2](https://developers.usps.com/trackingv3r2) | OAuth client_id and client_secret |
+| `UPS` | [UPS Track](https://developer.ups.com/tag/Tracking?loc=en_US) | OAuth client_id and client_secret |
+| `FEDEX` | [Basic Integrated Visibility](https://developer.fedex.com/api/en-us/catalog/track/v1/docs.html) | Standard OAuth client_id and client_secret |
+| `DHL` | [Shipment Tracking Unified](https://developer.dhl.com/api-reference/shipment-tracking) | api_key |
+
+Inject `SCM_CARRIER_CREDENTIALS` through the worker's secret store. The example shows the JSON shape. Replace the company identifier with its UUID. Omit unused carriers and set `enabled` to true only for verified accounts. Keep credentials outside SCM API requests.
+
+```json
+{
+  "company-uuid": {
+    "USPS":  {"enabled": false, "client_id": "...", "client_secret": "..."},
+    "UPS":   {"enabled": false, "client_id": "...", "client_secret": "..."},
+    "FEDEX": {"enabled": false, "client_id": "...", "client_secret": "..."},
+    "DHL":   {"enabled": false, "api_key": "...", "poll_minutes": 60, "request_interval_seconds": 360}
+  }
+}
+```
+
+Run a supervised process per company with the same database as the API.
+
+```sh
+python -m app.workers.carrier_tracking --tenant "$COMPANY_UUID"
+```
+
+Add `--once` to perform one sweep. It can contact real carriers. Each sweep checks up to one due package per configured carrier, then waits ten seconds. Successful lookups default to every 60 minutes per package. Set `poll_minutes` from 15 to 1,440. The company-wide minimum interval between starts for each carrier is configurable with `request_interval_seconds` from 10 to 86,400. It defaults to 360 for DHL and 30 for the other three. These are scheduling defaults, not guaranteed provider quotas or update times. Include authentication traffic and other consumers of the same account in your budget.
+
+### Follow a shipment
+
+When creating a physical package, supply `carrier_code` and its individual alphanumeric `tracking_number` through the existing package operation. Do not use a shipment reference that identifies multiple pieces. Enabling a carrier includes pre-existing open supplier packages with matching labels. Only packages created through the supplier flow in DRAFT or IN_TRANSIT on eligible POs are polled. Missing or unsupported carriers keep manual handling. Tracking numbers are supplied by the buyer or shipping system. SCM does not discover them from component orders.
+
+Read `GET /api/v1/supplier-integrations/purchase-orders/{po_id}/fulfillment` using a bearer session with `procurement.po.read` and `procurement.receipt.read`. The new fields are additive. No client migration, new write scope, webhook endpoint or manual refresh command is needed.
+
+- `packages[].status` remains the warehouse state. `packages[].tracking` is null before a result is available. It reports carrier status, event_at, estimated_delivery_date, observed_at, last_attempt_at, next_poll_at, error_code and up to 20 recent scans. Times without a reliable offset stay unknown. Estimated delivery remains separate from the buyer's expected date.
+- Carrier states are LABEL_CREATED, IN_TRANSIT, OUT_FOR_DELIVERY, EXCEPTION, DELIVERED, RETURNED and UNKNOWN. DELIVERED and RETURNED stop polling. An exception warrants checking the carrier. A terminal scan does not create a return, proof of quantity or a local arrival.
+- For an uncounted package a delivery increments `lines[].delivered_pending_count` and removes its quantity from the in-transit estimate. This is part of the expected quantity. Do not add it to expected stock. Warehouse staff still count, record shortages and post as usual.
+
+### Failure handling, retention and rollback
+
+Lookups have a 20-second overall timeout. A two-minute database lease allows recovery from a crashed worker. Failed attempts retain the last accepted observation and set a safe error code and retry time. RATE_LIMITED and UNAUTHORIZED also delay other requests for the same carrier in that company. Verify credentials or the tracking number for repeated errors. A successful process exit alone does not establish delivery or prove account access.
+
+The worker stores normalized statuses and times. It excludes raw carrier responses, recipient names, signatures, photos and addresses. Fulfillment hides snapshots older than seven days since observation. The worker clears expired snapshots on startup and hourly, including when provider profiles are disabled. The WMS package, original tracking number and receipt history remain separate SCM records. Keep the cleanup sweep running when disabling polling. Review account-specific retention requirements before activation, particularly for DHL.
+
+Disable the affected profile and restart the worker to pause lookups or rotate secrets. Stop the process for immediate shutdown. A request already sent cannot be recalled. If reverting application code, retain migration 0050 and the package history. A populated tracking table has a guarded downgrade.

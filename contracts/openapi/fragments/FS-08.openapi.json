@@ -240020,6 +240020,12 @@
                             "title": "Counted Deferred",
                             "type": "string"
                           },
+                          "delivered_pending_count": {
+                            "default": "0",
+                            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                            "title": "Delivered Pending Count",
+                            "type": "string"
+                          },
                           "draft": {
                             "default": "0",
                             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
@@ -240229,6 +240235,140 @@
                           "status": {
                             "title": "Status",
                             "type": "string"
+                          },
+                          "tracking": {
+                            "anyOf": [
+                              {
+                                "properties": {
+                                  "error_code": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "title": "Error Code"
+                                  },
+                                  "estimated_delivery_date": {
+                                    "anyOf": [
+                                      {
+                                        "format": "date",
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "title": "Estimated Delivery Date"
+                                  },
+                                  "event_at": {
+                                    "anyOf": [
+                                      {
+                                        "format": "date-time",
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "title": "Event At"
+                                  },
+                                  "events": {
+                                    "items": {
+                                      "properties": {
+                                        "at": {
+                                          "format": "date-time",
+                                          "title": "At",
+                                          "type": "string"
+                                        },
+                                        "status": {
+                                          "enum": [
+                                            "LABEL_CREATED",
+                                            "IN_TRANSIT",
+                                            "OUT_FOR_DELIVERY",
+                                            "DELIVERED",
+                                            "EXCEPTION",
+                                            "RETURNED",
+                                            "UNKNOWN"
+                                          ],
+                                          "title": "Status",
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "status",
+                                        "at"
+                                      ],
+                                      "title": "CarrierScan",
+                                      "type": "object"
+                                    },
+                                    "title": "Events",
+                                    "type": "array"
+                                  },
+                                  "last_attempt_at": {
+                                    "format": "date-time",
+                                    "title": "Last Attempt At",
+                                    "type": "string"
+                                  },
+                                  "next_poll_at": {
+                                    "anyOf": [
+                                      {
+                                        "format": "date-time",
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "title": "Next Poll At"
+                                  },
+                                  "observed_at": {
+                                    "anyOf": [
+                                      {
+                                        "format": "date-time",
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "title": "Observed At"
+                                  },
+                                  "status": {
+                                    "anyOf": [
+                                      {
+                                        "enum": [
+                                          "LABEL_CREATED",
+                                          "IN_TRANSIT",
+                                          "OUT_FOR_DELIVERY",
+                                          "DELIVERED",
+                                          "EXCEPTION",
+                                          "RETURNED",
+                                          "UNKNOWN"
+                                        ],
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "title": "Status"
+                                  }
+                                },
+                                "required": [
+                                  "last_attempt_at",
+                                  "next_poll_at",
+                                  "error_code"
+                                ],
+                                "title": "CarrierObservation",
+                                "type": "object"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
                           },
                           "tracking_number": {
                             "anyOf": [
@@ -242222,6 +242362,140 @@
                     "status": {
                       "title": "Status",
                       "type": "string"
+                    },
+                    "tracking": {
+                      "anyOf": [
+                        {
+                          "properties": {
+                            "error_code": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "title": "Error Code"
+                            },
+                            "estimated_delivery_date": {
+                              "anyOf": [
+                                {
+                                  "format": "date",
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "title": "Estimated Delivery Date"
+                            },
+                            "event_at": {
+                              "anyOf": [
+                                {
+                                  "format": "date-time",
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "title": "Event At"
+                            },
+                            "events": {
+                              "items": {
+                                "properties": {
+                                  "at": {
+                                    "format": "date-time",
+                                    "title": "At",
+                                    "type": "string"
+                                  },
+                                  "status": {
+                                    "enum": [
+                                      "LABEL_CREATED",
+                                      "IN_TRANSIT",
+                                      "OUT_FOR_DELIVERY",
+                                      "DELIVERED",
+                                      "EXCEPTION",
+                                      "RETURNED",
+                                      "UNKNOWN"
+                                    ],
+                                    "title": "Status",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "status",
+                                  "at"
+                                ],
+                                "title": "CarrierScan",
+                                "type": "object"
+                              },
+                              "title": "Events",
+                              "type": "array"
+                            },
+                            "last_attempt_at": {
+                              "format": "date-time",
+                              "title": "Last Attempt At",
+                              "type": "string"
+                            },
+                            "next_poll_at": {
+                              "anyOf": [
+                                {
+                                  "format": "date-time",
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "title": "Next Poll At"
+                            },
+                            "observed_at": {
+                              "anyOf": [
+                                {
+                                  "format": "date-time",
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "title": "Observed At"
+                            },
+                            "status": {
+                              "anyOf": [
+                                {
+                                  "enum": [
+                                    "LABEL_CREATED",
+                                    "IN_TRANSIT",
+                                    "OUT_FOR_DELIVERY",
+                                    "DELIVERED",
+                                    "EXCEPTION",
+                                    "RETURNED",
+                                    "UNKNOWN"
+                                  ],
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "title": "Status"
+                            }
+                          },
+                          "required": [
+                            "last_attempt_at",
+                            "next_poll_at",
+                            "error_code"
+                          ],
+                          "title": "CarrierObservation",
+                          "type": "object"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     },
                     "tracking_number": {
                       "anyOf": [
