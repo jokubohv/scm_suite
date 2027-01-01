@@ -1,6 +1,6 @@
 # SCM supplier integrations with JLCPCB first
 
-**SI1 · SCM REST and worker · Local implementation**
+**SI1 and SI2 · SCM REST, supplier and carrier workers · Local implementation**
 
 [Operations, configuration and recovery](../deployment/SUPPLIER-INTEGRATIONS.md) describe the delivered release. The design below records intended capabilities and follow-on work. The acceptance table and execution record distinguish tested behavior from external gates.
 
@@ -113,7 +113,7 @@ Report missing permissions, account rejection, unsupported operations, throttlin
 | B · Match and import | Compare public and private quantities, match a package, import selected records twice without duplicates, and show zero ledger change. | Local pass. Existing or new item, reviewed mapping and separate observations. |
 | C · Draft and approve | Produce a correctly priced draft with traceable offer selections. Existing approval still works. Zero supplier purchase requests. | Local pass. Stock-only component lines in pieces and verified vendor currency. |
 | D · Send and reconcile | Explicit buyer confirmation dispatches once. Exercise lost acknowledgment and partial acceptance against a controlled supplier. Enable live ordering only once provider terms and recovery are verified. | Local pass with simulated supplier. Ambiguous purchases require out-of-band reconciliation. No automatic resubmission or payment. |
-| E · Sync and track | On a configured schedule refresh linked items, holdings and open orders. Verify split shipments, duplicate and out-of-order updates, manual fallback and stale data. A confirmed external order may be linked for read-only tracking before live sending is enabled. | Local pass for polling, changed identity, pagination, manual package tracking and supplier status. Carrier events, outside order matching and notifications deferred. |
+| E · Sync and track | On a configured schedule refresh linked items, holdings and open orders. Verify split shipments, duplicate and out-of-order updates, manual fallback and stale data. A confirmed external order may be linked for read-only tracking before live sending is enabled. | Local pass for polling, changed identity, pagination, manual package tracking and supplier status. SI2 adds carrier polling for verified physical packages. Outside order matching and notifications remain deferred. |
 | F · Receive and reconcile | Exercise the 100-board example with actual WMS, procurement and ledger paths, deferred posting, reversal and duplicate prevention. Cover non-WMS receipt and external custody separately. Verify lot or serial capture for tracked items. No stock posting from a carrier event. | Local pass. WMS and standard receipts, holds, serials, partial counts, replay and reversal. |
 
 ### Initial implementation brief (historical)
@@ -201,3 +201,35 @@ git diff --check 0950566..HEAD
 **Dispatch and integration.** Manager owns the common HTTP transport, provider interface, worker, fulfillment read model, contracts, end-to-end gate and runbook. Parallel specialists own additive 0050 storage and schema manifests, USPS/UPS mapping and FedEx/DHL mapping respectively. No child assignments. Use existing PostgreSQL, FastAPI, httpx and pytest conventions. Each specialist validates its source assumptions and submits a failing regression first. Identity is company plus inbound shipment ID. Store a fingerprint of the carrier and number to isolate changed mappings. Use one bounded latest snapshot per package with dated status, ETA, safe recent events and retry metadata.
 
 **Acceptance.** Baseline supplier receiving, then new tests before implementation. Exercise package creation → scheduled polling → signed-in fulfillment → real count and posting. Test missing credentials, cross-company access, replay, stale results, terminal delivery and a failed poll. Use controlled HTTP only. No increase in stock on carrier delivery. Run PostgreSQL 17 in UTC and Python 3.12, pytest -n0 -o addopts='' on the affected WMS, tracking, migration, supplier and API contract suites. Verify the three SI1 schema drift commands, contract lint, Ruff, mypy and git diff --check. Two attempts per integrated outcome before reassessing. One independent read-only review of the green integrated candidate, test-first correction and affected gate rerun. Retain SI2 evidence in the local execution directory. Checkpoint after 20 active minutes.
+
+### SI2 local execution record
+
+The [carrier runbook](../deployment/SUPPLIER-INTEGRATIONS.md#automatic-carrier-tracking-for-inbound-packages) defines configuration, defaults, permission requirements and recovery. The company opts in separately to each provider. Operators supply the parcel number when registering the package. Automatic tracking starts from the known label. Accounts and lookups are independent of the JLCPCB credential and buyer grant. Carrier updates never manufacture receipt or settlement evidence.
+
+| Packet | Integrated result |
+| --- | --- |
+| Tenant storage | `33e3a2d` adds the 0050 table, a composite WMS foreign key, row policies, lease index and migration checks. |
+| Provider boundary | `e383a1d`, `22f4442`, `408275a` and `5224980` add bounded HTTP, per-client OAuth reuse and four validated request and response mappings. |
+| Warehouse workflow | `013f33d` adds an independent process, per-company pacing and separated package and line observations. |
+| Client compatibility | `c4e9ba1` publishes additive fields on Package and FulfillmentLine and adds CarrierObservation and CarrierScan. All 1,017 paths are retained. |
+
+The isolated PostgreSQL 17 UTC and Python 3.12 baseline passed nine receiving tests. Failing checks first demonstrated the missing migration, missing worker, missing adapters and an old label preventing later refresh. The integrated candidate `c4e9ba109e578c00e3667e630b175dc54ffe090b` passed 171 procurement, receiving, carrier and migration tests plus 31 contract tests. A separate schema parity check verified row policies and application-role isolation. The empty carrier worker CLI poll exited successfully. Contract lint, drift, Ruff, mypy and whitespace checks passed.
+
+Using signed REST requests, the test entered a physical USPS shipment, simulated a 429 and an older scan, and observed a delivery of 60 expected units. The local balance stayed zero until a worker counted and posted 58 units. Other checks covered cancellation during a request, a changed label, expiry and a polling lease. Carrier HTTPS used synthetic credentials and controlled responses. Production permissions, quotas and permitted data retention remain unverified for all four accounts. No production service, callback or paid shipment was configured.
+
+Reproduce in the same isolated database profile as SI1. Use the three schema drift commands, lint, type and diff checks listed under SI1 and run the following.
+
+```sh
+python3 -m pytest -n0 -o addopts='' -q app/tests/unit/procurement app/tests/integration/procurement \
+  app/tests/integration/wms/test_supplier_receiving.py app/tests/integration/wms/test_wms_inbound.py \
+  app/tests/integration/wms/test_carrier_tracking.py app/tests/migrations/test_0050_carrier_tracking.py \
+  app/tests/migrations/test_0049_supplier_integrations.py
+python3 -m pytest -n0 -o addopts='' -q app/tests/contracts/test_fs08_provider_contract.py \
+  app/tests/contracts/test_idempotency_residual_regression.py app/tests/contracts/test_phase1_contract_hardening.py
+```
+
+### Review disposition
+
+The independent reviewer requested changes on `c4e9ba1`. Three failing PostgreSQL regressions reproduced the findings. Consolidated correction `a5f4932565f671a9a79b7b1c32430a49da0b4808` preserves the latest dated event time across undated responses, recognizes a changed label after a previous delivery and prevents expired terminal observations from putting goods back in transit. Warehouse confirmation remains authoritative. The four tracking journeys passed after correction.
+
+The corrected candidate passed 172 application and migration tests plus 31 contract tests. Both generated API specifications are current, with no lint warnings, type errors or whitespace failures. The final check is automated verification of the corrections, with no second review. SI2 is complete locally. Carrier setup, live authorized parcel verification, production deployment, notifications and external settlement remain outside this run.
