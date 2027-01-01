@@ -39,6 +39,7 @@ from app.modules.manufacturing.errors import (
     WipMethodIncompatible,
     WoOverBuild,
 )
+from app.modules.manufacturing.library_items import LibraryItems
 from app.modules.manufacturing.state_machines import (
     is_same_state,
     require_reopen_allowed,
@@ -261,6 +262,7 @@ class ManufacturingService:
         self.session = session
         self.tenant_id = _uuid(tenant_id, field="tenant_id")
         self.actor_id = _uuid(actor_id, field="actor_id") if actor_id else None
+        self._library_items = LibraryItems(session, self.tenant_id)
         self._posting = posting
         self._balances = balances
         self._procurement = procurement
@@ -3895,8 +3897,9 @@ class ManufacturingService:
                 )
             ]
         enriched_components = []
+        saved = await self._library_items.saved([_uuid(component["item_id"]) for component in components])
         for component in components:
-            attributes = await self._attributes_for_item(_uuid(component["item_id"]))
+            attributes = saved[_uuid(component["item_id"])]
             enriched_components.append({**dict(component), "attributes": attributes})
         effective_override = bool(override)
         if effective_override and not override_reason:
@@ -3985,27 +3988,6 @@ class ManufacturingService:
                 continue
             matched.append(row)
         return matched
-
-    async def _attributes_for_item(self, item_id: uuid.UUID) -> dict[str, Any]:
-        rows = await self._all(
-            "SELECT d.code AS attribute_code, d.data_type, v.value_text, v.value_number, v.value_bool, v.value_json "
-            "FROM manufacturing.compat_attribute_value v "
-            "JOIN manufacturing.compat_attribute_def d ON d.tenant_id = v.tenant_id AND d.id = v.attribute_def_id "
-            "WHERE v.tenant_id = :tenant_id AND v.item_id = :item_id",
-            item_id=item_id,
-        )
-        result: dict[str, Any] = {}
-        for row in rows:
-            data_type = str(row["data_type"])
-            if data_type == "TEXT":
-                result[row["attribute_code"]] = row["value_text"]
-            elif data_type == "NUMERIC":
-                result[row["attribute_code"]] = str(row["value_number"]) if row["value_number"] is not None else None
-            elif data_type == "BOOL":
-                result[row["attribute_code"]] = row["value_bool"]
-            else:
-                result[row["attribute_code"]] = row["value_json"]
-        return result
 
     async def validate_configuration(self, payload: Mapping[str, Any], *, simulate: bool = False) -> dict[str, Any]:
         assembly = await self._assembly(payload.get("assembly_item_id"))
@@ -4118,7 +4100,8 @@ class ManufacturingService:
 
     async def get_item_attributes(self, item_id: Any) -> dict[str, Any]:
         item = await self._item(item_id)
-        return {"item_id": str(item["id"]), "attributes": await self._attributes_for_item(item["id"])}
+        saved = await self._library_items.saved([item["id"]])
+        return {"item_id": str(item["id"]), "attributes": saved[item["id"]]}
 
     async def create_rule_set(self, payload: Mapping[str, Any]) -> dict[str, Any]:
         return serialize(await self._create("compat_rule_set", payload)) or {}
