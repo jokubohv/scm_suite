@@ -131,12 +131,12 @@ async def fulfillment(session: AsyncSession, tenant_id: str, po_id: str) -> Fulf
         SELECT id AS purchase_order_line_id, item_id, uom_id, qty_ordered AS ordered,
                CASE WHEN :closed THEN qty_ordered-qty_received ELSE qty_cancelled END AS cancelled,
                qty_returned AS returned, qty_received AS posted,
-               CASE WHEN :closed OR is_closed THEN 0
+               CASE WHEN :closed OR :supplier_only OR is_closed THEN 0
                     ELSE greatest(0, qty_ordered-qty_cancelled-qty_received) END AS open
         FROM procurement.purchase_order_line
         WHERE tenant_id=:tenant AND purchase_order_id=:po ORDER BY line_number
     """),
-            {**params, "closed": po.status in {"CANCELLED", "VOID"}},
+            {**params, "closed": po.status in {"CANCELLED", "VOID"}, "supplier_only": po.external_custody},
         )
     ).mappings()
     lines = {row["purchase_order_line_id"]: FulfillmentLine.model_validate(row) for row in rows}

@@ -89,7 +89,7 @@ def supplier(monkeypatch, world):
                             {
                                 "componentCode": "C8734",
                                 "presaleNumber": 10,
-                                "goodsStatus": 20 if state["completed"] else 10,
+                                "goodsStatus": 20 if state["completed"] and not state["incomplete"] else 10,
                                 "unitPrice": 2.35,
                             }
                         ],
@@ -173,7 +173,7 @@ async def grant_approval(db, world):
     return params
 
 
-@pytest.mark.parametrize("scenario", ["accepted", "timeout", "revoked", "role_removed", "completed"])
+@pytest.mark.parametrize("scenario", ["accepted", "timeout", "revoked", "role_removed", "completed", "incomplete"])
 async def test_link_draft_confirm_and_reconcile(api, client, world, db_session, supplier, scenario, monkeypatch):
     grant = await grant_approval(db_session, world)
     lost = scenario == "timeout"
@@ -226,7 +226,8 @@ async def test_link_draft_confirm_and_reconcile(api, client, world, db_session, 
         assert "create" not in supplier["calls"]
         return
     assert status["status"] == ("UNKNOWN" if lost else "ACKNOWLEDGED")
-    supplier["completed"] = scenario == "completed"
+    supplier["completed"] = scenario in {"completed", "incomplete"}
+    supplier["incomplete"] = scenario == "incomplete"
     sync = await api("POST", path + "/syncs", {"operation": "ALL"}, 202)
     await db_session.commit()
     await run_once(str(world["tenant_id"]), factory)
@@ -246,8 +247,41 @@ async def test_link_draft_confirm_and_reconcile(api, client, world, db_session, 
             headers={**world["headers"], "Idempotency-Key": str(uuid4())},
         )
         if scenario == "completed" and action == "close":
-            assert response.json()["code"] == "EXTERNAL_SETTLEMENT_REQUIRED", response.text
+            assert response.status_code == 200 and response.json()["status"] == "CLOSED", response.text
+            continue
         assert response.status_code == 409 and "supplier" in response.text.lower(), response.text
+
+    # A supplier-only component PO records the order without implying a local receipt or settlement.
+    status = await client.get(f"/api/v1/purchase-orders/{po_id}/status", headers=world["headers"])
+    assert status.status_code == 200, status.text
+    info = status.json()
+    assert info["status"] == ("CLOSED" if scenario == "completed" else "APPROVED")
+    assert not info["received_fully"] and not info["billed_fully"]
+    line = info["lines"][0]
+    assert all(
+        Decimal(line[field]) == 0
+        for field in ("qty_received", "qty_billed", "qty_cancelled", "open_for_receipt", "open_for_billing")
+    )
+    local = await api("GET", f"/purchase-orders/{po_id}/fulfillment")
+    assert local["external_custody"] and not local["receipts"] and not local["packages"]
+    assert Decimal(local["lines"][0]["open"]) == 0
+    if scenario == "completed":
+        refresh = await api("POST", path + "/syncs", {"operation": "ALL"}, 202)
+        await db_session.commit()
+        await run_once(str(world["tenant_id"]), factory)
+        assert (await api("GET", f"/syncs/{refresh['id']}"))["status"] == "SUCCEEDED"
+        assert supplier["calls"].count("detail") == 1
+        assert supplier["calls"].count("getPrivateComponentLibrary") == 2
+    for table in (
+        "procurement.item_receipt",
+        "procurement.vendor_bill",
+        "inventory_ledger.inventory_transaction",
+        "inventory_ledger.inventory_balance",
+        "platform.finance_journal_intent",
+    ):
+        assert not await db_session.scalar(
+            text(f"SELECT count(*) FROM {table} WHERE tenant_id=:tid"), {"tid": world["tenant_id"]}
+        ), table
 
 
 async def test_new_item_requires_create_grant(api, world, supplier):

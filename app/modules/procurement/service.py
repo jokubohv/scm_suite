@@ -1842,14 +1842,28 @@ class ProcurementService:
         return result
 
     async def get_purchase_order(self, po_id: Any) -> dict[str, Any]:
-        po = await self._require_row("purchase_order", po_id, "purchase order")
+        po, _ = await self._purchase_order_detail(po_id)
+        return po
+
+    async def _purchase_order_detail(self, po_id: Any) -> tuple[dict[str, Any], bool]:
+        po = await self._one(
+            "SELECT p.*, EXISTS (SELECT 1 FROM procurement.supplier_order s "
+            "WHERE s.tenant_id = p.tenant_id AND s.purchase_order_id = p.id) AS supplier_only "
+            "FROM procurement.purchase_order p WHERE p.tenant_id = :tenant_id AND p.id = :id",
+            id=_as_uuid(po_id),
+        )
+        if po is None:
+            raise NotFound("purchase order not found")
+        supplier_only = po.pop("supplier_only")
         lines = await self._all(
             "SELECT * FROM procurement.purchase_order_line WHERE tenant_id = :tenant_id AND purchase_order_id = :id ORDER BY line_number",
             id=_as_uuid(po_id),
         )
         for line in lines:
             line["open_for_receipt"] = _num(
-                dec(line["qty_ordered"]) - dec(line["qty_received"]) - dec(line["qty_cancelled"])
+                ZERO
+                if supplier_only
+                else dec(line["qty_ordered"]) - dec(line["qty_received"]) - dec(line["qty_cancelled"])
             )
             line["open_for_billing"] = _num(
                 max(ZERO, dec(line["qty_received"]) - dec(line["qty_billed"]) - dec(line["qty_returned"]))
@@ -1863,7 +1877,7 @@ class ProcurementService:
             "SELECT id, document_number, status, total FROM procurement.vendor_bill WHERE tenant_id = :tenant_id AND purchase_order_id = :id ORDER BY created_at",
             id=_as_uuid(po_id),
         )
-        return po
+        return po, supplier_only
 
     async def list_purchase_orders(
         self,
@@ -2042,7 +2056,7 @@ class ProcurementService:
         await self._audit("po.rejected", "procurement.purchase_order", po_id, {"reason": reason}, actor_id)
         return {"id": str(po_id), "status": "DRAFT"}
 
-    async def _po_for_termination(self, po_id: Any, *, close: bool) -> dict[str, Any]:
+    async def _po_for_termination(self, po_id: Any, *, close: bool) -> tuple[dict[str, Any], bool]:
         # Serialize against dispatch. Read the intent only after obtaining the PO lock,
         # so a concurrent worker's committed SENDING state is visible at READ COMMITTED.
         po = await self._one(
@@ -2052,25 +2066,37 @@ class ProcurementService:
         if po is None:
             raise NotFound("purchase order not found")
         intent = await self._one(
-            "SELECT status, outcome->>'status' AS remote FROM procurement.supplier_order "
+            "SELECT status, outcome, batch_number FROM procurement.supplier_order "
             "WHERE tenant_id = :tenant_id AND purchase_order_id = :id",
             id=po["id"],
         )
-        if intent and intent["status"] in {"SENDING", "UNKNOWN", "ACKNOWLEDGED", "PARTIAL"}:
-            cancelled = intent["status"] == "PARTIAL" and intent["remote"] == "CANCELLED"
-            completed = close and intent["status"] == "ACKNOWLEDGED" and intent["remote"] == "COMPLETED"
-            if completed:
-                # A supplier completion is neither a local receipt nor evidence of settlement.
-                raise InvalidStateTransition(
-                    "Supplier-held purchases require external settlement before closure",
-                    code="EXTERNAL_SETTLEMENT_REQUIRED",
+        if not intent:
+            return po, False
+        outcome = intent["outcome"]
+        if close:
+            # Only a reconciled supplier-only batch can finish without a local receipt.
+            # The buyer closes the order record, never a bill or inventory transaction.
+            lines = outcome.get("lines") or []
+            if (
+                intent["status"] != "ACKNOWLEDGED"
+                or not intent["batch_number"]
+                or outcome.get("status") != "COMPLETED"
+                or outcome.get("error")
+                or not lines
+                or not all(
+                    line.get("status") == "COMPLETED" and line.get("order_status") == "FINISHED"
+                    for line in lines
                 )
-            if not cancelled:
-                raise InvalidStateTransition("Reconcile the supplier order before changing this PO")
-        return po
+            ):
+                raise InvalidStateTransition("Reconcile the supplier order before closing this PO")
+            return po, True
+        cancelled = intent["status"] == "PARTIAL" and outcome.get("status") == "CANCELLED"
+        if not cancelled and intent["status"] in {"SENDING", "UNKNOWN", "ACKNOWLEDGED", "PARTIAL"}:
+            raise InvalidStateTransition("Reconcile the supplier order before cancelling this PO")
+        return po, False
 
     async def cancel_purchase_order(self, po_id: Any, reason: str, *, actor_id: str | None = None) -> dict[str, Any]:
-        po = await self._po_for_termination(po_id, close=False)
+        po, _ = await self._po_for_termination(po_id, close=False)
         if po["status"] in {"PARTIALLY_RECEIVED", "RECEIVED", "BILLED", "CLOSED", "CANCELLED", "VOID"}:
             raise InvalidStateTransition(f"PO is {po['status']}; cancel only before receipts")
         received = await self._scalar(
@@ -2095,14 +2121,14 @@ class ProcurementService:
         actor_id: str | None = None,
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        po = await self._po_for_termination(po_id, close=True)
+        po, supplier_only = await self._po_for_termination(po_id, close=True)
         if po["status"] in {"CLOSED", "CANCELLED", "VOID"}:
             raise InvalidStateTransition(f"PO is already {po['status']}")
         lines = await self._all(
             "SELECT * FROM procurement.purchase_order_line WHERE tenant_id = :tenant_id AND purchase_order_id = :id",
             id=_as_uuid(po_id),
         )
-        open_receipt = sum(
+        open_receipt = ZERO if supplier_only else sum(
             (
                 max(ZERO, dec(line["qty_ordered"]) - dec(line["qty_received"]) - dec(line["qty_cancelled"]))
                 for line in lines
@@ -2151,11 +2177,14 @@ class ProcurementService:
                 "reason": reason,
             },
         )
-        await self._audit("po.closed", "procurement.purchase_order", po_id, {"reason": reason}, actor_id)
+        audit = {"reason": reason}
+        if supplier_only:
+            audit["fulfillment"] = "SUPPLIER_ONLY"
+        await self._audit("po.closed", "procurement.purchase_order", po_id, audit, actor_id)
         return {"id": str(po_id), "status": "CLOSED"}
 
     async def po_status(self, po_id: Any) -> dict[str, Any]:
-        po = await self.get_purchase_order(po_id)
+        po, supplier_only = await self._purchase_order_detail(po_id)
         lines = po["lines"]
         return {
             "id": po["id"],
@@ -2181,8 +2210,8 @@ class ProcurementService:
                 }
                 for line in lines
             ],
-            "received_fully": all(dec(line["open_for_receipt"]) <= 0 for line in lines),
-            "billed_fully": all(dec(line["open_for_billing"]) <= 0 for line in lines),
+            "received_fully": not supplier_only and all(dec(line["open_for_receipt"]) <= 0 for line in lines),
+            "billed_fully": not supplier_only and all(dec(line["open_for_billing"]) <= 0 for line in lines),
         }
 
     async def po_history(self, po_id: Any) -> dict[str, Any]:

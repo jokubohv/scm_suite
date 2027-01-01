@@ -26,6 +26,7 @@ from app.modules.procurement.supplier_store import (
 )
 
 _STAGES = ("OFFERS", "BALANCES", "ORDERS")
+_FINAL_PO_STATES = ("CANCELLED", "CLOSED", "VOID")
 _PAGE_SIZE = 100
 _PAGES_PER_POLL = 8
 _LEASE = timedelta(minutes=2)
@@ -139,10 +140,17 @@ async def _targets(store: SupplierStore, account: Row, stage: str, details: Row)
         query = _linked(store, account)
         table, size = offer, _PAGE_SIZE
     elif stage == "ORDERS":
-        query = store.query(order).where(
-            order.c.connection_id == account["id"],
-            order.c.status.in_(("ACKNOWLEDGED", "PARTIAL")),
-            order.c.batch_number.is_not(None),
+        po = t.purchase_order
+        query = (
+            store.query(order)
+            .join(po, po.c.id == order.c.purchase_order_id)
+            .where(
+                po.c.tenant_id == store.tenant,
+                po.c.status.not_in(_FINAL_PO_STATES),
+                order.c.connection_id == account["id"],
+                order.c.status.in_(("ACKNOWLEDGED", "PARTIAL")),
+                order.c.batch_number.is_not(None),
+            )
         )
         table, size = order, 1
     else:
@@ -218,6 +226,11 @@ async def _apply(store: SupplierStore, account: Row, stage: str, targets: list[R
                 raise SupplierError("SUPPLIER_IDENTITY_CHANGED")
             await store.change(offer, row, snapshot=observed, observed_at=now())
         else:
+            # Serialize the single batch result with manual closure. A lookup that was
+            # already in flight must not revise the evidence after the PO closes.
+            po = await store.require(t.purchase_order, row["purchase_order_id"], lock=True)
+            if po["status"] in _FINAL_PO_STATES:
+                return 0
             await store.change(order, row, **_reconcile(row, observed))
     return len(targets)
 
