@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from uuid import UUID
 
@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.idempotency_store import IdempotencyStore, build_fingerprint
 from app.core.security.idempotency import IdempotencyOutcome
+from app.modules.procurement.carrier_observations import RETENTION, CarrierObservation, tracking_key
 from app.modules.procurement.errors import InvalidStateTransition, NotFound, QuantityExceedsOrder, ValidationFailed
 from app.modules.procurement.service import ProcurementService
 from app.modules.wms.service import WmsService
@@ -53,6 +54,7 @@ class Package(BaseModel):
     carrier_code: str | None
     tracking_number: str | None
     expected_arrival_date: date | None
+    tracking: CarrierObservation | None = None
     lines: list[PackageLine] = Field(default_factory=list)
 
     @computed_field
@@ -91,6 +93,7 @@ class FulfillmentLine(BaseModel):
     remaining_to_count: Decimal = Decimal(0)
     expected: Decimal = Decimal(0)
     in_transit: Decimal = Decimal(0)
+    delivered_pending_count: Decimal = Decimal(0)
     short: Decimal = Decimal(0)
 
 
@@ -189,9 +192,12 @@ async def fulfillment(session: AsyncSession, tenant_id: str, po_id: str) -> Fulf
             text("""
         SELECT s.id, s.shipment_number, s.status, s.location_id, s.carrier_code,
                s.tracking_number, s.expected_arrival_date, l.id AS line_id,
-               l.purchase_order_line_id, l.item_id, l.uom_id, l.qty_expected
+               l.purchase_order_line_id, l.item_id, l.uom_id, l.qty_expected,
+               c.tracking_key, c.snapshot, c.observed_at, c.last_attempt_at, c.next_poll_at, c.error_code
         FROM wms.inbound_shipment s JOIN wms.inbound_shipment_line l
           ON l.tenant_id=s.tenant_id AND l.inbound_shipment_id=s.id
+        LEFT JOIN procurement.carrier_tracking c
+          ON c.tenant_id=s.tenant_id AND c.inbound_shipment_id=s.id
         WHERE s.tenant_id=:tenant AND s.purchase_order_id=:po ORDER BY s.created_at, s.id, l.line_number
     """),
             params,
@@ -202,7 +208,18 @@ async def fulfillment(session: AsyncSession, tenant_id: str, po_id: str) -> Fulf
     for row in shipment_rows:
         shipment = row["id"]
         if shipment not in packages:
-            packages[shipment] = Package.model_validate(row)
+            package = Package.model_validate(row)
+            if (
+                package.status != "CANCELLED"
+                and package.carrier_code
+                and package.tracking_number
+                and row["last_attempt_at"]
+                and row["tracking_key"] == tracking_key(package.carrier_code, package.tracking_number)
+                and (not row["observed_at"] or row["observed_at"] >= datetime.now(UTC) - RETENTION)
+                and (row["snapshot"] or row["error_code"])
+            ):
+                package.tracking = CarrierObservation.model_validate({**row, **(row["snapshot"] or {})})
+            packages[shipment] = package
         allocation = PackageLine.model_validate({**row, "id": row["line_id"]})
         packages[shipment].lines.append(allocation)
         key = allocation.purchase_order_line_id
@@ -214,7 +231,13 @@ async def fulfillment(session: AsyncSession, tenant_id: str, po_id: str) -> Fulf
             lines[key].short += max(Decimal(0), quantity - counted[shipment, key])
         elif packages[shipment].status != "RECEIVED":
             lines[key].expected += quantity
-            if packages[shipment].status == "IN_TRANSIT":
+            package = packages[shipment]
+            carrier_status = package.tracking.status if package.tracking else None
+            if carrier_status == "DELIVERED" or package.status in {"ARRIVED", "RECEIVING"}:
+                lines[key].delivered_pending_count += quantity
+            elif carrier_status != "RETURNED" and (
+                package.status == "IN_TRANSIT" or carrier_status in {"IN_TRANSIT", "OUT_FOR_DELIVERY"}
+            ):
                 lines[key].in_transit += quantity
     if not po.external_custody:
         for line in lines.values():
