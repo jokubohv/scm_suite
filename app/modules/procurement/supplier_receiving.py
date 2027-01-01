@@ -204,6 +204,7 @@ async def fulfillment(session: AsyncSession, tenant_id: str, po_id: str) -> Fulf
         )
     ).mappings()
     packages: dict[UUID, Package] = {}
+    terminal_labels: set[UUID] = set()
     allocations: defaultdict[tuple[UUID, UUID], Decimal] = defaultdict(Decimal)
     for row in shipment_rows:
         shipment = row["id"]
@@ -215,10 +216,14 @@ async def fulfillment(session: AsyncSession, tenant_id: str, po_id: str) -> Fulf
                 and package.tracking_number
                 and row["last_attempt_at"]
                 and row["tracking_key"] == tracking_key(package.carrier_code, package.tracking_number)
-                and (not row["observed_at"] or row["observed_at"] >= datetime.now(UTC) - RETENTION)
-                and (row["snapshot"] or row["error_code"])
             ):
-                package.tracking = CarrierObservation.model_validate({**row, **(row["snapshot"] or {})})
+                # Purging a delivered or returned parcel must not resurrect an old transit estimate.
+                if row["observed_at"] and row["next_poll_at"] is None:
+                    terminal_labels.add(shipment)
+                if (not row["observed_at"] or row["observed_at"] >= datetime.now(UTC) - RETENTION) and (
+                    row["snapshot"] or row["error_code"]
+                ):
+                    package.tracking = CarrierObservation.model_validate({**row, **(row["snapshot"] or {})})
             packages[shipment] = package
         allocation = PackageLine.model_validate({**row, "id": row["line_id"]})
         packages[shipment].lines.append(allocation)
@@ -235,7 +240,7 @@ async def fulfillment(session: AsyncSession, tenant_id: str, po_id: str) -> Fulf
             carrier_status = package.tracking.status if package.tracking else None
             if carrier_status == "DELIVERED" or package.status in {"ARRIVED", "RECEIVING"}:
                 lines[key].delivered_pending_count += quantity
-            elif carrier_status != "RETURNED" and (
+            elif shipment not in terminal_labels and (
                 package.status == "IN_TRANSIT" or carrier_status in {"IN_TRANSIT", "OUT_FOR_DELIVERY"}
             ):
                 lines[key].in_transit += quantity

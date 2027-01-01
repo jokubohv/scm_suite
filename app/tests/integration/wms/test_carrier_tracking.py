@@ -80,7 +80,11 @@ async def test_automatic_delivery_is_independent_from_posting(inbound, client, d
         assert json.loads(request.content) == [{"trackingNumber": NUMBER}]
         if state == "error":
             return httpx.Response(429, headers={"Retry-After": "14400"}, text="recipient private")
-        scan = {"eventType": state, "GMTTimestamp": observed.isoformat(), "recipientName": "Ada Private"}
+        scan = {
+            "eventType": state,
+            "GMTTimestamp": observed.isoformat() if observed else None,
+            "recipientName": "Ada Private",
+        }
         return httpx.Response(
             200,
             json=[
@@ -126,7 +130,18 @@ async def test_automatic_delivery_is_independent_from_posting(inbound, client, d
         assert await tick()
         assert (await read())["packages"][0]["tracking"]["status"] == "OUT_FOR_DELIVERY"
         await due(db_session)
+        # A valid undated observation must not erase the prior dated event boundary.
+        observed = None
+        assert await tick()
+        undated = (await read())["packages"][0]["tracking"]
+        assert undated["status"] == "IN_TRANSIT" and undated["event_at"] is None
+        await due(db_session)
         state = "Delivered"
+        observed = now - timedelta(hours=2)
+        assert await tick()
+        stale = (await read())["packages"][0]["tracking"]
+        assert stale["error_code"] == "STALE_RESPONSE" and stale["next_poll_at"] is not None
+        await due(db_session)
         observed = now
         assert await tick()
         assert not await tick()
@@ -220,3 +235,42 @@ async def test_changed_label_drops_old_scans_and_expired_terminal_does_not_repol
         )
         assert not await poll_once(str(TENANT_ID), factory, "USPS", http)
         assert numbers == [NUMBER, replacement]
+        line = (await client.get(view)).json()["lines"][0]
+        assert Decimal(line["in_transit"]) == 0
+        assert Decimal(line["delivered_pending_count"]) == 0
+        assert Decimal(line["expected"]) == 60 and Decimal(line["posted"]) == 0
+
+
+async def test_new_number_after_delivery_restarts_polling(inbound, client, db_session, monkeypatch):
+    shipment, view, factory, _ = inbound
+    enable(monkeypatch)
+    replacement = "9400000000000000000003"
+    requests = []
+
+    async def respond(request):
+        if request.url.path.endswith("/token"):
+            return httpx.Response(200, json={"access_token": "fixture"})
+        number = json.loads(request.content)[0]["trackingNumber"]
+        requests.append(number)
+        return httpx.Response(
+            200, json=[{"trackingNumber": number, "status": "Delivered" if number == NUMBER else "In Transit"}]
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as transport:
+        http = CarrierHTTP(transport)
+        assert await poll_once(str(TENANT_ID), factory, "USPS", http)
+        await db_session.execute(
+            text(
+                "UPDATE procurement.carrier_tracking SET last_attempt_at=now()-interval '2 hours' WHERE inbound_shipment_id=:id"
+            ),
+            {"id": shipment},
+        )
+        await db_session.execute(
+            text("UPDATE wms.inbound_shipment SET tracking_number=:number WHERE id=:id"),
+            {"number": replacement, "id": shipment},
+        )
+        await db_session.commit()
+        assert await poll_once(str(TENANT_ID), factory, "USPS", http)
+        assert requests == [NUMBER, replacement]
+    package = (await client.get(view)).json()["packages"][0]
+    assert package["tracking"]["status"] == "IN_TRANSIT"

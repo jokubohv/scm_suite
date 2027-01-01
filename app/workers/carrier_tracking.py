@@ -113,10 +113,18 @@ async def _claim(store: SupplierStore, carrier: str, profile: Profile) -> tuple[
     )
     if (await store.db.execute(recent)).first():
         return None
+    # Match tracking_key() for immutable labels, including terminal rows with no
+    # next poll. A different label is a new parcel even after the old one expired.
+    label = (
+        func.upper(func.trim(shipment.c.carrier_code))
+        .concat(":")
+        .concat(func.upper(func.trim(shipment.c.tracking_number)))
+    )
+    current_key = func.encode(func.sha256(func.convert_to(label, text("'UTF8'"))), "hex")
     query = (
         _packages(store, carrier)
         .outerjoin(tracking, link)
-        .where(or_(tracking.c.id.is_(None), tracking.c.next_poll_at <= clock))
+        .where(or_(tracking.c.id.is_(None), tracking.c.next_poll_at <= clock, tracking.c.tracking_key != current_key))
         .order_by(func.coalesce(tracking.c.next_poll_at, shipment.c.created_at), shipment.c.id)
         .with_for_update(of=shipment, skip_locked=True)
         .limit(1)

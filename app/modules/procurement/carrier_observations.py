@@ -37,7 +37,8 @@ class CarrierObservation(BaseModel):
 
 def normalized(snapshot: Snapshot, previous: dict, checked: datetime) -> dict | None:
     """Reject older updates, including a stale delivered scan after a more recent exception."""
-    prior_at = previous.get("event_at")
+    # Undated updates can change the display state, but cannot make older evidence current.
+    prior_at = previous.get("latest_dated_at") or previous.get("event_at")
     if prior_at and snapshot.at and snapshot.at < datetime.fromisoformat(prior_at):
         return None
     if previous and snapshot.status == "UNKNOWN":
@@ -48,6 +49,7 @@ def normalized(snapshot: Snapshot, previous: dict, checked: datetime) -> dict | 
         if at >= checked - RETENTION:
             events.add((at, entry["status"]))
     return {
+        "latest_dated_at": snapshot.at.isoformat() if snapshot.at else prior_at,
         "status": snapshot.status,
         "event_at": snapshot.at.isoformat() if snapshot.at else None,
         "estimated_delivery_date": snapshot.eta.isoformat() if snapshot.eta else None,
