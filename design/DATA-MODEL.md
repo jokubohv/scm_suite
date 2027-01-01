@@ -117,7 +117,7 @@ Counts are authoritative from the per-context tables in §3–§16; the companio
 | Costing & valuation | `costing` | 24 | 0C / FS-05 |
 | Numbered inventory (lot/serial) | `traceability` (part 2) | 3 | 1A / FS-06 |
 | Counts & cycle counts | `counts` | 6 | 1A / FS-07 |
-| Procurement (P2P) | `procurement` | 33 | 1B / FS-08 |
+| Procurement (P2P) | `procurement` | 34 | 1B / FS-08 |
 | Manufacturing | `manufacturing` | 44 | 1C / FS-09 |
 | Replenishment & planning | `replenishment` | 24 | 1D / FS-10 |
 | WMS execution | `wms` | 38 | 1E / FS-11 |
@@ -125,7 +125,7 @@ Counts are authoritative from the per-context tables in §3–§16; the companio
 | Consignment | `consigned` | 5 | 1F / FS-13 |
 | Extensions (warranty, part numbers, UPC) | `extensions` | 7 | 1F / FS-14 |
 | Reporting read models | `reporting` | 1 table + 23 views | 2 / FS-15 |
-| **Base tables total** | | **295** | |
+| **Base tables total** | | **296** | |
 
 Legend for the per-context tables: **A/O** = `†` append-only, `‡` immutable-after-post (unmarked = normal row lifecycle). **FS** = owning feature-set slot. **Ext-deps** = tables from *other* contexts this table references (FKs), with `(deferred)` when the FK is added by a later FS. Standard columns from §1.2–§1.4 are not repeated.
 
@@ -487,6 +487,7 @@ Vendor master, contracts/blanket, requisitions/requests/RFQ, purchase orders, re
 | `supplier_offer` | Account-specific listing and separately timed private balance. Neither posts local inventory. | `connection_id`, `code`, `item_vendor_id NULL`, `snapshot JSONB`, `observed_at NULL`, `private_balance JSONB NULL`, `balance_at NULL` | `uq(tenant_id,connection_id,code)` | | | FS-08 | `supplier_connection`, `item_vendor` |
 | `supplier_order` | One external purchase intent per internal PO | `connection_id`, `purchase_order_id`, `status`, `selection JSONB`, `payload_digest NULL`, `confirmed_by NULL`, `confirmed_at NULL`, `batch_number NULL`, `outcome JSONB` | `uq(tenant_id,purchase_order_id)`, `uq(tenant_id,connection_id,batch_number)`, `ck(status)` | `ix(tenant,status,updated_at)` | | FS-08 | `supplier_connection`, `purchase_order` |
 | `supplier_sync` | Durable supplier refresh request and result | `connection_id`, `status`, `operation`, `details JSONB`, `completed_at NULL` | `ck(status)` | `ix(tenant,status,created_at)` | | FS-08 | `supplier_connection` |
+| `carrier_tracking` | Latest safe carrier observation for a physical inbound package | `inbound_shipment_id`, `tracking_key`, `snapshot JSONB NULL`, `observed_at NULL`, `last_attempt_at NULL`, `next_poll_at NULL`, `error_code NULL`, `failure_count` | `uq(tenant_id,inbound_shipment_id)`, `ck(failure_count>=0)` | `ix(tenant,next_poll_at)` | | FS-08 | `wms.inbound_shipment` |
 
 **Procurement invariants/rules**
 
@@ -960,7 +961,7 @@ One row per **feature-set slot** listing the tables it owns (liftable into `feat
 | **FS-05** | 0C | costing | `item_cost`, `cost_layer`, `cost_layer_consumption`, `cost_ledger_entry`, `cost_revaluation`, `cost_revaluation_line`, `standard_cost`, `cost_category`, `cost_template`, `cost_template_line`, `cost_version`, `planned_standard_cost`, `cost_rollup_run`, `cost_rollup_line`, `cost_variance`, `cogs_adjustment`, `cogs_adjustment_line`, `landed_cost`, `landed_cost_line`, `landed_cost_allocation`, `estimated_landed_cost_template`, `estimated_landed_cost_template_line`, `location_costing_group`, `location_costing_group_member` | 24 | FS-00, FS-01, FS-03, FS-04 |
 | **FS-06** | 1A | traceability (numbered inventory) | `lot`, `serial_number`, `serial_number_history` | 3 | FS-00, FS-01, FS-03, FS-04, FS-05 |
 | **FS-07** | 1A | counts | `count_plan`, `count_plan_filter`, `inventory_count`, `inventory_count_line`, `inventory_count_snapshot`, `inventory_count_recount` | 6 | FS-00, FS-01, FS-03, FS-04, FS-05, FS-06 |
-| **FS-08** | 1B | procurement | `vendor`, `vendor_category`, `item_vendor`, `item_vendor_price`, `vendor_contract`, `vendor_contract_item`, `purchase_requisition`, `purchase_requisition_line`, `purchase_request`, `purchase_request_line`, `rfq`, `rfq_line`, `rfq_response`, `rfq_response_line`, `purchase_order`, `purchase_order_line`, `purchase_order_release`, `item_receipt`, `item_receipt_line`, `item_receipt_detail`, `vendor_bill`, `vendor_bill_line`, `vendor_bill_variance`, `vendor_bill_match`, `vendor_credit`, `vendor_credit_line`, `vendor_return_authorization`, `vendor_return_authorization_line`, `special_order_link`, `supplier_connection`, `supplier_offer`, `supplier_order`, `supplier_sync` | 33 | FS-00, FS-01, FS-03, FS-04, FS-05 |
+| **FS-08** | 1B | procurement | `vendor`, `vendor_category`, `item_vendor`, `item_vendor_price`, `vendor_contract`, `vendor_contract_item`, `purchase_requisition`, `purchase_requisition_line`, `purchase_request`, `purchase_request_line`, `rfq`, `rfq_line`, `rfq_response`, `rfq_response_line`, `purchase_order`, `purchase_order_line`, `purchase_order_release`, `item_receipt`, `item_receipt_line`, `item_receipt_detail`, `vendor_bill`, `vendor_bill_line`, `vendor_bill_variance`, `vendor_bill_match`, `vendor_credit`, `vendor_credit_line`, `vendor_return_authorization`, `vendor_return_authorization_line`, `special_order_link`, `supplier_connection`, `supplier_offer`, `supplier_order`, `supplier_sync`, `carrier_tracking` | 34 | FS-00, FS-01, FS-03, FS-04, FS-05 |
 | **FS-09** | 1C | manufacturing | `assembly_item`, `bom`, `bom_revision`, `bom_component`, `bom_component_control`, `assembly_revision`, `routing`, `routing_step`, `routing_step_charge`, `work_center`, `work_center_group`, `work_center_calendar`, `work_center_calendar_day`, `manufacturing_cost_template`, `manufacturing_cost_template_line`, `work_order`, `work_order_line`, `work_order_component`, `work_order_operation`, `operation_completion`, `wip_transaction`, `wip_transaction_line`, `assembly_build`, `assembly_build_component`, `assembly_unbuild`, `assembly_unbuild_component`, `outsourced_operation`, `outsourced_charge`, `eco`, `eco_line`, `scheduling_run`, `scheduled_operation`, `capacity_plan`, `work_center_load`, `work_order_wip_balance`, `compat_attribute_def`, `compat_attribute_value`, `compat_rule_set`, `compat_rule`, `compat_slot_def`, `compat_configuration`, `condition_code`, `attribute_library`, `attribute_binding` | 44 | FS-00, FS-01, FS-03, FS-04, FS-05, FS-08 (vendor/outsourced) |
 | **FS-10** | 1D | replenishment | `planning_rule`, `planning_rule_scope`, `demand_history`, `demand_plan`, `demand_plan_line`, `supply_plan`, `supply_plan_line`, `supply_plan_suggestion`, `planning_action_message`, `time_fence`, `drp_network`, `drp_network_member`, `bill_of_distribution`, `bill_of_distribution_level`, `distribution_category`, `distribution_category_member`, `allocation_strategy`, `allocation_strategy_rule`, `allocation_run`, `allocation_result`, `allocation_exception`, `atp_projection`, `replenishment_calculation`, `replenishment_calculation_line` | 24 | FS-00, FS-01, FS-03, FS-04, FS-05, FS-08, FS-09 |
 | **FS-11** | 1E | wms | `warehouse`, `item_process_family`, `item_process_group`, `item_process_assignment`, `item_stock_location`, `order_type`, `ucc_code_format`, `carrier_service_level`, `pick_strategy`, `pick_strategy_rule`, `putaway_strategy`, `putaway_strategy_rule`, `system_rule`, `system_rule_setting`, `bin_block`, `inbound_shipment`, `inbound_shipment_line`, `receiving_order`, `receiving_order_line`, `putaway_task`, `putaway_task_line`, `wave`, `wave_line`, `wave_release_schedule`, `pick_task`, `pick_task_line`, `pack_task`, `pack_carton`, `pack_carton_line`, `shipment`, `shipment_line`, `ship_manifest`, `ship_manifest_line`, `replenishment_plan`, `replenishment_task`, `status_change_task`, `warehouse_cart`, `device_session` | 38 | FS-00, FS-01, FS-03, FS-04, FS-06, FS-07, FS-08, FS-09 |
@@ -968,7 +969,7 @@ One row per **feature-set slot** listing the tables it owns (liftable into `feat
 | **FS-13** | 1F | consigned | `consignment_agreement`, `consignment_agreement_item`, `consignment_ownership_transfer`, `consignment_ownership_transfer_line`, `consignment_consumption` | 5 | FS-00, FS-01, FS-03, FS-04, FS-05, FS-06, FS-08 |
 | **FS-14** | 1F | extensions | `item_warranty`, `warranty_registration`, `warranty_claim`, `warranty_claim_action`, `warranty_repair_order`, `customer_part`, `upc_registry` | 7 | FS-00, FS-01, FS-06, FS-08 |
 | **FS-15** | 2 | reporting | 23 views + 1 revenue feed table (§17) | 1 base table (`reporting.revenue_transaction`) | all prior slots (read-only); **Phase-1 backend read models + external revenue feed** (Δ-3: analytics workbooks/dashboards deferred) |
-| **Total** | | | | **295 base tables + 23 views** | |
+| **Total** | | | | **296 base tables + 23 views** | |
 
 **Write-through boundaries (Δ-4):** planning code (FS-10) never writes `item_master.item_location`/`item_inventory` directly; planning values are applied through the FS-01 contract `item_master.contract.apply_planning_values` (DM-PLAN-10, ARCHITECTURE §1.4). The FS-10 owned-table list above therefore always excludes item-master tables; a direct write is a dependency-gate violation.
 
@@ -1013,6 +1014,7 @@ Each row is one or more revisions; `expand` steps never drop/rename in prod (fra
 | M31 | `0047_vendor_credit_location` | FS-08 | F6 explicit T-05 posting location on vendor credit lines: add nullable `procurement.vendor_credit_line.location_id uuid` and tenant-scoped composite FK `fk_location_location_id (tenant_id, location_id) → traceability.location (tenant_id, id)` (matching metadata `_fk("location_id", "traceability", "location")`). NULL keeps legacy T-05 resolution (linked return→receipt→PO→bill location→oldest active non-UNALLOCATED; 422 when only UNALLOCATED); non-NULL is an explicit per-line posting location validated against the caller's tenant (unknown/cross-tenant 404, inactive/UNALLOCATED 422) and re-validated at posting; precedence explicit line → linked document → non-UNALLOCATED fallback. Guarded/idempotent upgrade (orphan preflight before FK DDL); downgrade drops FK then column (explicit per-line locations discarded). No new table; one non-core FK (`procurement.vendor_credit_line` → `traceability.location`), so installed oracle FKs 868→869 while the 86-table core appendix counts stay 86/43/257/300. | M30 |
 | M32 | `0048_attribute_libraries` | FS-09 | Add `manufacturing.attribute_library` and `attribute_binding` with tenant isolation and composite references. Install before enabling library writes. Downgrade rejects databases with installation history. | M31 |
 | M33 | `0049_supplier_integrations` | FS-08 | Add four tenant-private supplier tables for accounts, observed offers and balances, order intents and syncs. Deploy before enabling integrations. Downgrade requires empty supplier tables. | M32 |
+| M34 | `0050_carrier_tracking` | FS-08 | Store per-package observations and poll scheduling separately from WMS counts and receipts. Requires WMS inbound shipments. Downgrade requires empty tracking state. | M33 |
 
 ### 21.2 Seed/reference data (idempotent, per tenant unless marked global)
 
@@ -1150,7 +1152,7 @@ Every `EXT`/`ASSUMPTION` marker in this document, consolidated for review. Each 
 | Recommended migration order and seed data | §21.1, §21.2 |
 | ERD dependency ordering / table groups / wave mapping | §22.1–§22.2 |
 
-**Totals (authoritative):** 295 base tables across 15 table-bearing schemas (14 domain + platform) + 23 reporting views (15th schema, `reporting`); 15 feature-set slots FS-00..FS-14 + reporting FS-15; 147 scoped business rules/invariants (DM-*) + 10 global rules; 31 posting transaction types + 6 non-posting commands; 44 state-machine specifications covering 53 document aggregates (§19).
+**Totals (authoritative):** 296 base tables across 15 table-bearing schemas (14 domain + platform) + 23 reporting views (15th schema, `reporting`); 15 feature-set slots FS-00..FS-14 + reporting FS-15; 147 scoped business rules/invariants (DM-*) + 10 global rules; 31 posting transaction types + 6 non-posting commands; 44 state-machine specifications covering 53 document aggregates (§19).
 
 
 ---

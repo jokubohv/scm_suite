@@ -2,8 +2,8 @@
   "meta": {
     "generated_by": "tools/refresh_fk_appendix.py (task-66 R-31 metadata FK name alignment)",
     "repo_baseline": "main @ 8058075",
-    "verified_snapshot": "2026-12-28 task-66 R-31 metadata FK name alignment (head 0049_supplier_integrations); metadata FK names pinned to installed 0044 DDL names; full 0035/0037/0038 metadata FK refresh from installed oracle + SQLAlchemy metadata",
-    "oracle_head": "0049_supplier_integrations",
+    "verified_snapshot": "2026-12-28 task-66 R-31 metadata FK name alignment (head 0050_carrier_tracking); metadata FK names pinned to installed 0044 DDL names; full 0035/0037/0038 metadata FK refresh from installed oracle + SQLAlchemy metadata",
+    "oracle_head": "0050_carrier_tracking",
     "definitions": {
       "migration_only_fks": "FK constraints added by migration DDL on the 86 core tables whose constraint name is not declared in SQLAlchemy metadata. 43 total = 1 (0005) + 3 (0006) + 6 (0007) + 8 (0008) + 21 (0013) + 1 (0015) + 3 (0017). Includes 4 target tables outside the core (pricing.*, procurement.*).",
       "cross_entity_edges": "Installed FK edges whose child and target tables both belong to the 86 core tables and whose child and parent map to different logical entities (52 entity ids), including both metadata and migration-only constraints. Deduplicated by (child_entity, parent_entity, child_table, child_columns, target_table, target_columns).",

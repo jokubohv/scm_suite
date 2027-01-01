@@ -19,7 +19,7 @@ from app.modules.procurement.state_machines import (
 
 
 def test_metadata_table_groups_and_names() -> None:
-    assert len(tables.ALL_TABLES) == 33
+    assert len(tables.ALL_TABLES) == 34
     assert {t.name for t in tables.REVISION_0049_TABLES} == {
         "supplier_connection", "supplier_offer", "supplier_order", "supplier_sync"
     }

@@ -38,6 +38,7 @@ def test_contract_metadata_versions_and_migrations() -> None:
         "alembic:0017_procurement_billing",
         "alembic:0047_vendor_credit_location",
         "alembic:0049_supplier_integrations",
+        "alembic:0050_carrier_tracking",
     ]
     assert len(EVENT_TYPES) == 15
     assert len(JOB_NAMES) == 4
@@ -141,10 +142,11 @@ def test_in_process_facade_surface() -> None:
 def test_migrations_metadata_and_deferred_fks() -> None:
     from app.modules.procurement import tables as t
 
-    assert len(t.ALL_TABLES) == 33
+    assert len(t.ALL_TABLES) == 34
     assert (len(t.REVISION_0015_TABLES), len(t.REVISION_0016_TABLES), len(t.REVISION_0017_TABLES)) == (6, 11, 12)
     assert len(t.REVISION_0049_TABLES) == 4
-    assert len(t.metadata.tables) == 33
+    assert t.REVISION_0050_TABLES == (t.carrier_tracking,)
+    assert len(t.metadata.tables) == 34
     versions = REPO_ROOT / "app" / "migrations" / "versions"
     migration_0015 = (versions / "0015_procurement_vendors.py").read_text(encoding="utf-8")
     migration_0016 = (versions / "0016_procurement_ordering.py").read_text(encoding="utf-8")

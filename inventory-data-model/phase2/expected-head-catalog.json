@@ -1845,6 +1845,11 @@
       "table": "pricing.pricing_group"
     },
     {
+      "definition": "CHECK ((failure_count >= 0))",
+      "name": "ck_carrier_tracking_failure_count",
+      "table": "procurement.carrier_tracking"
+    },
+    {
       "definition": "CHECK ((status = ANY (ARRAY['DRAFT'::text, 'PENDING_POSTING'::text, 'POSTED'::text, 'REVERSED'::text, 'VOID'::text])))",
       "name": "ck_item_receipt_ck_item_receipt_status",
       "table": "procurement.item_receipt"
@@ -10385,6 +10390,32 @@
       ]
     },
     {
+      "child": "procurement.carrier_tracking",
+      "columns": [
+        "tenant_id"
+      ],
+      "name": "fk_carrier_tracking_tenant",
+      "on_delete": "NO ACTION",
+      "target": "platform.tenant",
+      "target_columns": [
+        "id"
+      ]
+    },
+    {
+      "child": "procurement.carrier_tracking",
+      "columns": [
+        "tenant_id",
+        "inbound_shipment_id"
+      ],
+      "name": "fk_inbound_shipment_inbound_shipment_id",
+      "on_delete": "NO ACTION",
+      "target": "wms.inbound_shipment",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ]
+    },
+    {
       "child": "procurement.item_receipt",
       "columns": [
         "tenant_id"
@@ -15071,7 +15102,7 @@
       ]
     }
   ],
-  "head": "0049_supplier_integrations",
+  "head": "0050_carrier_tracking",
   "indexes": [
     {
       "constraint_name": null,
@@ -21921,6 +21952,42 @@
       "name": "uq_pricing_group_tenant_id_id",
       "predicate": null,
       "table": "pricing.pricing_group"
+    },
+    {
+      "constraint_name": null,
+      "definition": "CREATE INDEX ix_carrier_tracking_due ON procurement.carrier_tracking USING btree (tenant_id, next_poll_at)",
+      "is_primary": false,
+      "is_unique": false,
+      "name": "ix_carrier_tracking_due",
+      "predicate": null,
+      "table": "procurement.carrier_tracking"
+    },
+    {
+      "constraint_name": "pk_carrier_tracking",
+      "definition": "CREATE UNIQUE INDEX pk_carrier_tracking ON procurement.carrier_tracking USING btree (id)",
+      "is_primary": true,
+      "is_unique": true,
+      "name": "pk_carrier_tracking",
+      "predicate": null,
+      "table": "procurement.carrier_tracking"
+    },
+    {
+      "constraint_name": "uq_carrier_tracking_shipment",
+      "definition": "CREATE UNIQUE INDEX uq_carrier_tracking_shipment ON procurement.carrier_tracking USING btree (tenant_id, inbound_shipment_id)",
+      "is_primary": false,
+      "is_unique": true,
+      "name": "uq_carrier_tracking_shipment",
+      "predicate": null,
+      "table": "procurement.carrier_tracking"
+    },
+    {
+      "constraint_name": "uq_carrier_tracking_tenant_id_id",
+      "definition": "CREATE UNIQUE INDEX uq_carrier_tracking_tenant_id_id ON procurement.carrier_tracking USING btree (tenant_id, id)",
+      "is_primary": false,
+      "is_unique": true,
+      "name": "uq_carrier_tracking_tenant_id_id",
+      "predicate": null,
+      "table": "procurement.carrier_tracking"
     },
     {
       "constraint_name": null,
@@ -30432,6 +30499,26 @@
       "columns": [
         "id",
         "tenant_id",
+        "inbound_shipment_id",
+        "tracking_key",
+        "snapshot",
+        "observed_at",
+        "last_attempt_at",
+        "next_poll_at",
+        "error_code",
+        "failure_count",
+        "created_at",
+        "updated_at",
+        "created_by",
+        "updated_by",
+        "version"
+      ],
+      "name": "procurement.carrier_tracking"
+    },
+    {
+      "columns": [
+        "id",
+        "tenant_id",
         "document_number",
         "purchase_order_id",
         "vendor_id",
@@ -37849,6 +37936,35 @@
       "deferrable": false,
       "name": "uq_pricing_group_tenant_id_id",
       "table": "pricing.pricing_group",
+      "type": "u"
+    },
+    {
+      "columns": [
+        "id"
+      ],
+      "deferrable": false,
+      "name": "pk_carrier_tracking",
+      "table": "procurement.carrier_tracking",
+      "type": "p"
+    },
+    {
+      "columns": [
+        "tenant_id",
+        "inbound_shipment_id"
+      ],
+      "deferrable": false,
+      "name": "uq_carrier_tracking_shipment",
+      "table": "procurement.carrier_tracking",
+      "type": "u"
+    },
+    {
+      "columns": [
+        "tenant_id",
+        "id"
+      ],
+      "deferrable": false,
+      "name": "uq_carrier_tracking_tenant_id_id",
+      "table": "procurement.carrier_tracking",
       "type": "u"
     },
     {

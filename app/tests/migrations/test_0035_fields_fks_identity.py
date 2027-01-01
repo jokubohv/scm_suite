@@ -37,7 +37,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 MIGRATION_PATH = REPO_ROOT / "app" / "migrations" / "versions" / "0035_fields_fks_identity.py"
 HEAD_REVISION = "0035_fields_fks_identity"
 PRIOR_REVISION = "0034_posted_link_headers"
-FINAL_HEAD = "0049_supplier_integrations"
+FINAL_HEAD = "0050_carrier_tracking"
 
 VALUE_ONLY_MOVEMENT_TYPES = (
     "COST_ONLY",
