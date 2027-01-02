@@ -1,0 +1,102 @@
+{
+  "file": "666b13f0-626b-8097-8009-2f21f95117b8",
+  "page": "50f0cc48-74c8-8067-8009-3023dfcfa0ed",
+  "board": "50f0cc48-74c8-8067-8009-3023e273d433",
+  "title": "Assembly receiving · 12 · Inspection failed / Desktop",
+  "captured": "2027-01-02T02:24:38.856Z",
+  "total": 6,
+  "next": null,
+  "rows": [
+    {
+      "id": "50f0cc48-74c8-8067-8009-3023e273d433",
+      "type": "board",
+      "name": "Assembly receiving · 12 · Inspection failed / Desktop",
+      "box": [
+        0,
+        0,
+        1400,
+        920
+      ]
+    },
+    {
+      "id": "50f0cc48-74c8-8067-8009-3024036f7030#0",
+      "parent": "50f0cc48-74c8-8067-8009-3024036f7030",
+      "name": "Menu · Inbound order",
+      "type": "interaction",
+      "box": [
+        14,
+        135,
+        208,
+        42
+      ],
+      "trigger": "click",
+      "action": "navigate-to",
+      "to": "50f0cc48-74c8-8067-8009-3023e29bab76",
+      "destination": "Assembly receiving · 01 · Receive a shipment / Desktop"
+    },
+    {
+      "id": "50f0cc48-74c8-8067-8009-30240372405a#0",
+      "parent": "50f0cc48-74c8-8067-8009-30240372405a",
+      "name": "Menu · Quality review",
+      "type": "interaction",
+      "box": [
+        14,
+        183,
+        208,
+        42
+      ],
+      "trigger": "click",
+      "action": "navigate-to",
+      "to": "50f0cc48-74c8-8067-8009-3023e28ce840",
+      "destination": "Assembly receiving · 07 · Incoming inspection / Desktop"
+    },
+    {
+      "id": "50f0cc48-74c8-8067-8009-302403755284#0",
+      "parent": "50f0cc48-74c8-8067-8009-302403755284",
+      "name": "Menu · Receipt history",
+      "type": "interaction",
+      "box": [
+        14,
+        231,
+        208,
+        42
+      ],
+      "trigger": "click",
+      "action": "navigate-to",
+      "to": "50f0cc48-74c8-8067-8009-3023e27bb4ed",
+      "destination": "Assembly receiving · 10 · Receipt posted / Desktop"
+    },
+    {
+      "id": "50f0cc48-74c8-8067-8009-302403787311#0",
+      "parent": "50f0cc48-74c8-8067-8009-302403787311",
+      "name": "View passing example",
+      "type": "interaction",
+      "box": [
+        268,
+        809,
+        196,
+        44
+      ],
+      "trigger": "click",
+      "action": "navigate-to",
+      "to": "50f0cc48-74c8-8067-8009-3023e28ce840",
+      "destination": "Assembly receiving · 07 · Incoming inspection / Desktop"
+    },
+    {
+      "id": "50f0cc48-74c8-8067-8009-3024037b9cae#0",
+      "parent": "50f0cc48-74c8-8067-8009-3024037b9cae",
+      "name": "Review recount",
+      "type": "interaction",
+      "box": [
+        1120,
+        809,
+        248,
+        44
+      ],
+      "trigger": "click",
+      "action": "navigate-to",
+      "to": "50f0cc48-74c8-8067-8009-3023e270df1e",
+      "destination": "Assembly receiving · 13 · Review a recount / Desktop"
+    }
+  ]
+}

@@ -1,0 +1,86 @@
+{
+  "file": "666b13f0-626b-8097-8009-2f21f95117b8",
+  "page": "50f0cc48-74c8-8067-8009-3023dfcfa0ed",
+  "board": "50f0cc48-74c8-8067-8009-3023e28a489a",
+  "title": "Assembly receiving · 08 · Inspection accepted / Desktop",
+  "captured": "2027-01-02T02:24:38.909Z",
+  "total": 5,
+  "next": null,
+  "rows": [
+    {
+      "id": "50f0cc48-74c8-8067-8009-3023e28a489a",
+      "type": "board",
+      "name": "Assembly receiving · 08 · Inspection accepted / Desktop",
+      "box": [
+        0,
+        0,
+        1400,
+        920
+      ]
+    },
+    {
+      "id": "50f0cc48-74c8-8067-8009-3023f648660b#0",
+      "parent": "50f0cc48-74c8-8067-8009-3023f648660b",
+      "name": "Menu · Inbound order",
+      "type": "interaction",
+      "box": [
+        14,
+        135,
+        208,
+        42
+      ],
+      "trigger": "click",
+      "action": "navigate-to",
+      "to": "50f0cc48-74c8-8067-8009-3023e29bab76",
+      "destination": "Assembly receiving · 01 · Receive a shipment / Desktop"
+    },
+    {
+      "id": "50f0cc48-74c8-8067-8009-3023f64b6205#0",
+      "parent": "50f0cc48-74c8-8067-8009-3023f64b6205",
+      "name": "Menu · Quality review",
+      "type": "interaction",
+      "box": [
+        14,
+        183,
+        208,
+        42
+      ],
+      "trigger": "click",
+      "action": "navigate-to",
+      "to": "50f0cc48-74c8-8067-8009-3023e28ce840",
+      "destination": "Assembly receiving · 07 · Incoming inspection / Desktop"
+    },
+    {
+      "id": "50f0cc48-74c8-8067-8009-3023f64e87cd#0",
+      "parent": "50f0cc48-74c8-8067-8009-3023f64e87cd",
+      "name": "Menu · Receipt history",
+      "type": "interaction",
+      "box": [
+        14,
+        231,
+        208,
+        42
+      ],
+      "trigger": "click",
+      "action": "navigate-to",
+      "to": "50f0cc48-74c8-8067-8009-3023e27bb4ed",
+      "destination": "Assembly receiving · 10 · Receipt posted / Desktop"
+    },
+    {
+      "id": "50f0cc48-74c8-8067-8009-3023f651c1e3#0",
+      "parent": "50f0cc48-74c8-8067-8009-3023f651c1e3",
+      "name": "Review for posting",
+      "type": "interaction",
+      "box": [
+        1120,
+        809,
+        248,
+        44
+      ],
+      "trigger": "click",
+      "action": "navigate-to",
+      "to": "50f0cc48-74c8-8067-8009-3023e28472af",
+      "destination": "Assembly receiving · 09 · Review the receipt / Desktop"
+    }
+  ]
+}
