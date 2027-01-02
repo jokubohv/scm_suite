@@ -20,6 +20,7 @@ from pydantic_core import PydanticUndefined
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.security_metadata import dependency_scopes
 from app.core.config import Settings, get_settings
 from app.core.repositories.api_keys import derive_api_key_pepper
 from app.core.security.errors import SecurityError, TokenInvalid
@@ -337,13 +338,17 @@ async def get_current_principal(
     )
 
 
-def require_scope(scope: str):
-    """Dependency factory: require one capability scope (deny-by-default)."""
+def require_scope(scope: str, *, related: tuple[str, ...] = ()):
+    """Require the route capability and every grant needed for linked records."""
 
     async def _dependency(
         principal: Annotated[Principal, Depends(get_current_principal)],
     ) -> Principal:
-        scope_registry().require_scope(principal.permissions(), scope)
+        registry = scope_registry()
+        permissions = principal.permissions()
+        registry.require_scope(permissions, scope)
+        for grant in related:
+            registry.require_scope(permissions, grant)
         return principal
 
     return _dependency
@@ -453,20 +458,7 @@ def _required_capability_scopes(route: Any) -> frozenset[str]:
             and getattr(call, "__name__", "") == "_dependency"
             and "require_scope" in getattr(call, "__qualname__", "")
         ):
-            code = getattr(call, "__code__", None)
-            for name, cell in zip(
-                getattr(code, "co_freevars", ()),
-                getattr(call, "__closure__", None) or (),
-                strict=False,
-            ):
-                if name != "scope":
-                    continue
-                try:
-                    required = cell.cell_contents
-                except ValueError:
-                    continue
-                if isinstance(required, str):
-                    scopes.add(required)
+            scopes.update(dependency_scopes(call))
         stack.extend(getattr(dependency, "dependencies", ()) or ())
     return frozenset(scopes)
 

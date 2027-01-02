@@ -8,6 +8,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from app.modules.item_master.tracking import ASSEMBLY_TYPES, TrackingMode, effective_mode
+
 Handle = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")]
 Code = Annotated[str, Field(pattern=r"^C[0-9]{1,16}$")]
 
@@ -87,7 +89,14 @@ class SupplierBalances(BaseModel):
     next_page: int | None
 
 
+CreationType = Literal["INVENTORY", "SERIALIZED", "ASSEMBLY", "OUTSOURCED"]
+
+
 class SupplierMatch(SupplierProbe):
+    choice: Literal["LINK", "CREATE"] | None = None
+    item_type_code: CreationType | None = None
+    item_category_id: UUID | None = None
+    tracking_mode: TrackingMode | None = None
     item_id: UUID | None = None
     new_item_number: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.-]{1,64}$")
 
@@ -95,6 +104,21 @@ class SupplierMatch(SupplierProbe):
     def choose_one(self) -> SupplierMatch:
         if (self.item_id is None) == (self.new_item_number is None):
             raise ValueError("Choose one item or a new item number")
+        if self.item_id:
+            if self.choice == "CREATE" or self.item_type_code or self.item_category_id or self.tracking_mode:
+                raise ValueError("Linking cannot change an item's type, category or tracking")
+            self.choice = "LINK"
+        else:
+            if self.choice == "LINK":
+                raise ValueError("Linking requires an existing item")
+            self.choice = "CREATE"
+            self.item_type_code = self.item_type_code or "INVENTORY"
+            if self.item_type_code not in ASSEMBLY_TYPES and self.tracking_mode not in (
+                None,
+                effective_mode(self.item_type_code),
+            ):
+                raise ValueError("Tracking does not match the item type")
+            self.tracking_mode = self.tracking_mode or effective_mode(self.item_type_code)
         return self
 
 
@@ -120,7 +144,23 @@ class SupplierOffers(BaseModel):
     next_cursor: UUID | None = None
 
 
+class SupplierItem(BaseModel):
+    code: str
+    item_id: UUID | None
+    item_type_code: str
+    tracking_mode: TrackingMode
+    assembly_item_id: UUID | None = None
+    missing_setup: list[str]
+
+
+class SupplierImported(SupplierOffers):
+    items: list[SupplierItem]
+
+
 class SupplierPreview(BaseModel):
+    allowed_choices: list[Literal["LINK", "INVENTORY", "SERIALIZED", "ASSEMBLY", "OUTSOURCED"]]
+    fulfillment: Literal["SUPPLIER_HELD_ONLY"] = "SUPPLIER_HELD_ONLY"
+    items: list[SupplierItem]
     preview: str
     parts: list[SupplierPart]
 

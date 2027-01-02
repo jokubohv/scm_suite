@@ -40,7 +40,7 @@ from app.tests.utils.phase2_fixtures import (
 REPO_ROOT = Path(__file__).resolve().parents[3]
 MIGRATION_PATH = REPO_ROOT / "app" / "migrations" / "versions" / "0043_partition_defaults.py"
 HEAD_REVISION = "0043_partition_defaults"
-FINAL_HEAD = "0050_carrier_tracking"
+FINAL_HEAD = "0051_receiving_requirements"
 PRIOR_REVISION = "0042_source_document_registry"
 ORACLE_SNAPSHOT = REPO_ROOT / "inventory-data-model" / "phase2" / "expected-head-catalog.json"
 PHASE3_CHECKS = REPO_ROOT / "tools" / "phase3_checks.py"
@@ -253,8 +253,8 @@ def test_0043_is_registered_in_chain_and_manifested() -> None:
 
     result = chain_guard.run_guard(chain_guard.DEFAULT_VERSIONS_DIR, chain_guard.DEFAULT_MANIFEST)
     assert result.ok, result.errors
-    assert len(result.revisions) == 50
-    assert result.revisions[-9:] == [PRIOR_REVISION, HEAD_REVISION, "0044_reporting_completeness", "0045_defaults_approval_rounds", "0046_outbox_relay", "0047_vendor_credit_location", "0048_attribute_libraries", "0049_supplier_integrations", FINAL_HEAD]
+    assert len(result.revisions) == 51
+    assert result.revisions[-10:] == [PRIOR_REVISION, HEAD_REVISION, "0044_reporting_completeness", "0045_defaults_approval_rounds", "0046_outbox_relay", "0047_vendor_credit_location", "0048_attribute_libraries", "0049_supplier_integrations", "0050_carrier_tracking", FINAL_HEAD]
 
     manifest = json.loads((REPO_ROOT / "design" / "feature-sets.json").read_text(encoding="utf-8"))
     registered = [entry for fs in manifest["feature_sets"] for entry in fs.get("migrations", [])]

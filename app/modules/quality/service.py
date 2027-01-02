@@ -807,9 +807,14 @@ class QualityService:
 
     # ------------------------------------------------------------------ inspections ---------
     async def create_inspection_on_demand(
-        self, *, tenant_id: UUID | str, values: Mapping[str, Any], actor_id: UUID | str | None = None
+        self, *, tenant_id: UUID | str, values: Mapping[str, Any], actor_id: UUID | str | None = None,
+        controlled_receipt: bool = False,
     ) -> dict[str, Any]:
         await self.require_enabled(tenant_id)
+        if controlled_receipt:
+            values = {**values, "source_entity_type": "CONTROLLED_RECEIPT"}
+        elif str(values.get("source_entity_type")).upper() == "CONTROLLED_RECEIPT":
+            raise ValidationError("controlled inspections originate at receipt count")
         plan = None
         if values.get("inspection_plan_id"):
             plan = await self.get_plan(tenant_id, values["inspection_plan_id"])
@@ -925,6 +930,10 @@ class QualityService:
         )
         if existing is not None:
             return {"created": False, "inspection": existing, "deduplicated": True}
+        if source_type == "ITEM_RECEIPT" and trigger.get("inspection_plan_id"):
+            incoming = await self.repository.receipt_inspection(tenant_id, source_id, trigger["inspection_plan_id"])
+            if incoming is not None:
+                return {"created": False, "inspection": incoming, "deduplicated": True}
         fires, next_counter = evaluate_trigger_frequency(trigger)
         await self.repository.bump_trigger_counter(tenant_id, trigger_id)
         if not fires:
@@ -949,8 +958,10 @@ class QualityService:
         )
         return {"created": True, "inspection": inspection}
 
-    async def get_inspection(self, tenant_id: UUID | str, inspection_id: UUID | str) -> dict[str, Any]:
-        inspection = await self.repository.get_inspection(tenant_id, inspection_id)
+    async def get_inspection(
+        self, tenant_id: UUID | str, inspection_id: UUID | str, *, lock: bool = False,
+    ) -> dict[str, Any]:
+        inspection = await self.repository.get_inspection(tenant_id, inspection_id, lock=lock)
         if inspection is None:
             raise InspectionNotFound("inspection not found", details={"inspection_id": str(inspection_id)})
         inspection["results"] = await self.repository.list_results(tenant_id, inspection_id)
@@ -973,7 +984,7 @@ class QualityService:
         actor_id: UUID | str | None = None,
     ) -> dict[str, Any]:
         await self.require_enabled(tenant_id)
-        inspection = await self.repository.get_inspection(tenant_id, inspection_id)
+        inspection = await self.repository.get_inspection(tenant_id, inspection_id, lock=True)
         if inspection is None:
             raise InspectionNotFound("inspection not found")
         if inspection["status"] != "PENDING":
@@ -1000,7 +1011,7 @@ class QualityService:
         recorded_by: UUID | str | None = None,
     ) -> dict[str, Any]:
         await self.require_enabled(tenant_id)
-        inspection = await self.repository.get_inspection(tenant_id, inspection_id)
+        inspection = await self.repository.get_inspection(tenant_id, inspection_id, lock=True)
         if inspection is None:
             raise InspectionNotFound("inspection not found")
         if inspection["status"] not in {"PENDING", "IN_PROGRESS"}:
@@ -1045,7 +1056,7 @@ class QualityService:
         actor_id: UUID | str | None = None,
     ) -> dict[str, Any]:
         await self.require_enabled(tenant_id)
-        inspection = await self.get_inspection(tenant_id, inspection_id)
+        inspection = await self.get_inspection(tenant_id, inspection_id, lock=True)
         if inspection["status"] not in {"PENDING", "IN_PROGRESS"}:
             raise InvalidStateTransition("only open inspections can be completed")
         results = inspection["results"]
@@ -1108,7 +1119,7 @@ class QualityService:
         # legacy free-text external ``approval_ref`` mode via ``quality.waiver_external_ref_enabled``
         # (missing row -> compat-on; new tenants are provisioned ``false`` = strict).
         await self.require_enabled(tenant_id)
-        inspection = await self.get_inspection(tenant_id, inspection_id)
+        inspection = await self.get_inspection(tenant_id, inspection_id, lock=True)
         if inspection["status"] != "FAILED":
             raise InvalidStateTransition("only FAILED inspections can be waived")
         ref = str(approval_ref).strip() if approval_ref is not None else ""
@@ -1175,7 +1186,7 @@ class QualityService:
         self, *, tenant_id: UUID | str, inspection_id: UUID | str, reason: str, actor_id: UUID | str | None = None
     ) -> dict[str, Any]:
         await self.require_enabled(tenant_id)
-        inspection = await self.repository.get_inspection(tenant_id, inspection_id)
+        inspection = await self.repository.get_inspection(tenant_id, inspection_id, lock=True)
         if inspection is None:
             raise InspectionNotFound("inspection not found")
         if inspection["status"] not in {"PENDING", "IN_PROGRESS"}:

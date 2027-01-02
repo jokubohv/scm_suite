@@ -29,6 +29,7 @@ from app.core.document_links import (
 )
 from app.core.outbox import emit
 from app.core.pagination import PaginationError, clamp_limit, decode_offset_cursor, encode_offset_cursor
+from app.modules.inventory_ledger.assembly_tracking import validate_tracked_assemblies
 from app.modules.inventory_ledger.errors import (
     IdempotencyConflict,
     InsufficientStock,
@@ -795,6 +796,8 @@ class LedgerService:
                 self.tenant_id,
                 (movement["item_id"] for movement in validated["movements"]),
             )
+        if not value_only:
+            await validate_tracked_assemblies(self.session, self.tenant_id, validated)
         # Ordered row locks; BLOCK policy rejects a resulting negative ON_HAND position.
         for position in sorted(deltas, key=lambda item: tuple(str(part) for part in item)):
             item_id, location_id, status_id, ownership, qty_class, lot_id, serial_id = position

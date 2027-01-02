@@ -329,3 +329,104 @@ async def test_replenishment_excludes_supplier_custody(api, client, world, db_se
     )
     await _submit_and_approve(client, world, physical["purchase_order_id"])
     assert Decimal((await facade.get_open_po_supply(item))["total_open_qty"]) == 7
+
+
+def _creation_headers(world, *extra):
+    from app.api.deps import token_service
+
+    token, _ = token_service().issue_access_token(
+        identity_id=str(world["identity_id"]),
+        app_user_id=str(world["app_user_id"]),
+        tenant_id=str(world["tenant_id"]),
+        token_version=0,
+        scopes=[*world["scopes"], "items.create", *extra],
+    )
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.mark.parametrize(
+    ("kind", "tracking", "assembly_type"),
+    [
+        ("INVENTORY", "NONE", None),
+        ("SERIALIZED", "SERIAL", None),
+        ("ASSEMBLY", "BOTH", "STANDARD"),
+        ("OUTSOURCED", "LOT", "OUTSOURCED"),
+    ],
+)
+async def test_supplier_creation_choices(api, world, supplier, db_session, kind, tracking, assembly_type):
+    from app.modules.item_master.service import ItemMasterService
+
+    path = await connect(api, world)
+    for flag in ("manufacturing.enabled", "inventory.numbered.enabled"):
+        await db_session.execute(
+            text(
+                "INSERT INTO platform.feature_flag(id,tenant_id,flag_key,is_enabled,source) "
+                "VALUES(:id,:tenant,:flag,true,'TEST')"
+            ),
+            {"id": uuid4(), "tenant": world["tenant_id"], "flag": flag},
+        )
+    items = ItemMasterService(db_session, world["tenant_id"])
+    category = await items.create_category({"code": "RACK"})
+    line = {
+        "choice": "CREATE",
+        "code": "C8734",
+        "new_item_number": "SERVER",
+        "item_type_code": kind,
+        "item_category_id": category["id"],
+        "tracking_mode": tracking,
+    }
+    headers = _creation_headers(world, "manufacturing.write")
+    preview = await api("POST", path + "/imports/preview", {"lines": [line]}, headers=headers)
+    assert preview["allowed_choices"] == ["LINK", "INVENTORY", "SERIALIZED", "ASSEMBLY", "OUTSOURCED"]
+    assert preview["fulfillment"] == "SUPPLIER_HELD_ONLY"
+    applied = {"lines": [line], "preview": preview["preview"]}
+    if assembly_type:
+        await api("POST", path + "/imports/apply", applied, 403, headers=_creation_headers(world))
+        wrong = {**applied, "lines": [{**line, "tracking_mode": "SERIAL"}]}
+        await api("POST", path + "/imports/apply", wrong, 409, headers=headers)
+    result = await api("POST", path + "/imports/apply", applied, headers=headers, key="adopt")
+    await api("POST", path + "/imports/apply", applied, 403, key="adopt")
+    item_id = result["items"][0]["item_id"]
+    item = await items.get_item(item_id)
+    assert item["item_type_code"] == kind and str(item["item_category_id"]) == category["id"]
+    assert result["items"][0]["tracking_mode"] == tracking
+    assembly = (
+        (
+            await db_session.execute(
+                text("SELECT * FROM manufacturing.assembly_item WHERE tenant_id=:tenant AND item_id=:item"),
+                {"tenant": world["tenant_id"], "item": item_id},
+            )
+        )
+        .mappings()
+        .one_or_none()
+    )
+    if assembly_type:
+        assert assembly["assembly_type"] == assembly_type
+        assert assembly["is_outsourced"] == (assembly_type == "OUTSOURCED")
+        assert str(assembly["id"]) == result["items"][0]["assembly_item_id"]
+    else:
+        assert assembly is None
+    link = {"lines": [{"choice": "LINK", "code": "C8734", "item_id": item_id}]}
+    view = await api("POST", path + "/imports/preview", link)
+    linked = await api("POST", path + "/imports/apply", {**link, "preview": view["preview"]})
+    assert linked["items"][0]["tracking_mode"] == tracking
+    assert (await items.get_item(item_id))["version"] == item["version"]
+    for table in ("procurement.purchase_order", "inventory_ledger.inventory_balance"):
+        assert not await db_session.scalar(
+            text(f"SELECT count(*) FROM {table} WHERE tenant_id=:tenant"), {"tenant": world["tenant_id"]}
+        )
+
+
+async def test_disabled_assembly_import_rolls_back_master_and_link(api, world, supplier, db_session):
+    path = await connect(api, world)
+    line = {"choice": "CREATE", "code": "C8734", "new_item_number": "NO-FACTORY", "item_type_code": "ASSEMBLY"}
+    headers = _creation_headers(world, "manufacturing.write")
+    view = await api("POST", path + "/imports/preview", {"lines": [line]}, headers=headers)
+    assert "ASSEMBLY" not in view["allowed_choices"]
+    assert "MANUFACTURING_DISABLED" in view["items"][0]["missing_setup"]
+    await api("POST", path + "/imports/apply", {"lines": [line], "preview": view["preview"]}, 409, headers=headers)
+    for table, condition in (("item_master.item", "AND item_number='NO-FACTORY'"), ("procurement.item_vendor", "")):
+        assert not await db_session.scalar(
+            text(f"SELECT count(*) FROM {table} WHERE tenant_id=:tenant {condition}"),
+            {"tenant": world["tenant_id"]},
+        )

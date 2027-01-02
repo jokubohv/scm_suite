@@ -113,6 +113,7 @@ class ReceiptDetailIn(APIModel):
 
 
 class ReceiptCreateLine(APIModel):
+    uom_id: UUID | None = None
     purchase_order_line_id: UUID | None = None
     item_id: UUID
     qty_received: Decimal

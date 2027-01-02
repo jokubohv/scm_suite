@@ -30,8 +30,8 @@ from app.core.security.scopes import (
 from app.tests.unit.platform_security.helpers import CATALOGUE, REGISTRY
 
 # Design v1.5.0 counts (asserted against the JSON `counts` block + computed values).
-EXPECTED_SCOPES = 255
-EXPECTED_ASSIGNABLE = 241
+EXPECTED_SCOPES = 256
+EXPECTED_ASSIGNABLE = 242
 EXPECTED_SERVICE_ONLY = 13
 EXPECTED_PLATFORM_ONLY = 1
 EXPECTED_ROLES = 7

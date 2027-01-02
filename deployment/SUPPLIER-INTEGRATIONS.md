@@ -4,13 +4,15 @@ This is an opt-in SCM REST integration for JLCPCB component orders. It does not 
 
 ## Configure a read-only account first
 
-1. Apply Alembic through `0050_carrier_tracking` before routing traffic, including when tracking is disabled. Keep procurement enabled. Prepare an active vendor in the correct company and currency. Use the same SCM database, signing configuration and credential profile for the API and its worker.
+1. Apply Alembic through `0051_receiving_requirements` before routing traffic, including when tracking is disabled. Keep procurement enabled. Prepare an active vendor in the correct company and currency. Use the same SCM database, signing configuration and credential profile for the API and its worker.
 2. Inject `SCM_JLCPCB_CREDENTIALS` from the deployment secret manager as one JSON object. The outer key is the company UUID. The next key is an opaque credential reference such as `lab-v1`. Its value contains `account_ref`, `app_id`, `access_key` and `secret_key`. Each account reference must identify one supplier account. Never reuse it for a different account. The only host is `open.jlcpcb.com`. Omit purchasing flags for reads. Never put credentials in API requests, logs, tickets or source control.
 3. Use an authenticated user session and a unique `Idempotency-Key` per POST or PATCH. Reuse a key for a repeat of that exact request only. API keys are denied. All paths below use `/api/v1/supplier-integrations`. Connection management and imports require `procurement.vendor.write`. Catalog and sync reads require `procurement.vendor.read`.
 4. POST `/connections` with `vendor_id`, `account_ref` and `credential_ref`. The new record is inactive. POST `/connections/{id}/test` with a known component such as `{"code":"C8734"}`. This checks lookup only. Confirm the returned part and account holdings directly with an authorized buyer. PATCH `/connections/{id}` with the latest `version` and `"status":"ENABLED"`. Omit `allow_orders`. Use GET `/connections` for versions.
 5. GET `/connections/{id}/parts/{code}` and `/connections/{id}/balances?page=1&page_size=100`. Follow `next_page`. An absent observation or permission error cannot establish zero stock. Keep private holdings, purchase availability and on-hand stock distinct.
 
 ## Select items and synchronize
+
+See [receiving purchased items](ASSEMBLY-RECEIVING.md) for the five mapping choices, industry specifications, frozen PO revisions and physical receipt controls.
 
 POST `/connections/{id}/imports/preview` with up to 100 unique codes in `lines`. Each line takes a `code` and either an existing `item_id` or a `new_item_number`. Review the part identity, package and pricing. POST the same selection plus the returned `preview` to `/connections/{id}/imports/apply`. Creating an inventory item requires `items.create`. Reviewed observations are separate from approved prices. GET `/connections/{id}/offers` with the returned cursor for subsequent pages.
 

@@ -770,6 +770,11 @@
       "table": "inventory_ledger.transfer_order_stage_link"
     },
     {
+      "definition": "CHECK ((mode = ANY (ARRAY['SERIAL'::text, 'LOT'::text, 'BOTH'::text])))",
+      "name": "ck_assembly_tracking_assembly_tracking_mode",
+      "table": "item_master.assembly_tracking"
+    },
+    {
       "definition": "CHECK ((created_from = ANY (ARRAY['MANUAL'::text, 'IMPORT'::text, 'MATRIX'::text, 'BOM'::text])))",
       "name": "ck_item_item_created_from",
       "table": "item_master.item"
@@ -1983,6 +1988,16 @@
       "definition": "CHECK ((qty > (0)::numeric))",
       "name": "ck_purchase_requisition_line_ck_requisition_line_qty",
       "table": "procurement.purchase_requisition_line"
+    },
+    {
+      "definition": "CHECK (((child_serial IS NULL) OR ((parent_serial_id IS NOT NULL) AND (vendor_id IS NOT NULL) AND (component_item_id IS NOT NULL))))",
+      "name": "ck_receipt_check_child_identity",
+      "table": "procurement.receipt_check"
+    },
+    {
+      "definition": "CHECK (((revision > 0) AND (jsonb_typeof(policy) = 'object'::text)))",
+      "name": "ck_receiving_requirement_revision_policy_content",
+      "table": "procurement.receiving_requirement_revision"
     },
     {
       "definition": "CHECK (((bid_close_date IS NULL) OR (bid_open_date IS NULL) OR (bid_close_date >= bid_open_date)))",
@@ -6490,6 +6505,32 @@
       ]
     },
     {
+      "child": "item_master.assembly_tracking",
+      "columns": [
+        "tenant_id",
+        "item_id"
+      ],
+      "name": "fk_assembly_tracking_item",
+      "on_delete": "NO ACTION",
+      "target": "item_master.item",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ]
+    },
+    {
+      "child": "item_master.assembly_tracking",
+      "columns": [
+        "tenant_id"
+      ],
+      "name": "fk_assembly_tracking_tenant",
+      "on_delete": "NO ACTION",
+      "target": "platform.tenant",
+      "target_columns": [
+        "id"
+      ]
+    },
+    {
       "child": "item_master.item",
       "columns": [
         "tenant_id",
@@ -8368,6 +8409,46 @@
       "name": "fk_work_center_work_center_id",
       "on_delete": "NO ACTION",
       "target": "manufacturing.work_center",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ]
+    },
+    {
+      "child": "manufacturing.operation_charge_line",
+      "columns": [
+        "tenant_id"
+      ],
+      "name": "fk_operation_charge_line_tenant",
+      "on_delete": "NO ACTION",
+      "target": "platform.tenant",
+      "target_columns": [
+        "id"
+      ]
+    },
+    {
+      "child": "manufacturing.operation_charge_line",
+      "columns": [
+        "tenant_id",
+        "operation_id"
+      ],
+      "name": "fk_outsourced_operation_operation_id",
+      "on_delete": "NO ACTION",
+      "target": "manufacturing.outsourced_operation",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ]
+    },
+    {
+      "child": "manufacturing.operation_charge_line",
+      "columns": [
+        "tenant_id",
+        "purchase_order_line_id"
+      ],
+      "name": "fk_purchase_order_line_purchase_order_line_id",
+      "on_delete": "NO ACTION",
+      "target": "procurement.purchase_order_line",
       "target_columns": [
         "tenant_id",
         "id"
@@ -10672,6 +10753,46 @@
       ]
     },
     {
+      "child": "procurement.po_line_receiving_snapshot",
+      "columns": [
+        "tenant_id"
+      ],
+      "name": "fk_po_line_receiving_snapshot_tenant",
+      "on_delete": "NO ACTION",
+      "target": "platform.tenant",
+      "target_columns": [
+        "id"
+      ]
+    },
+    {
+      "child": "procurement.po_line_receiving_snapshot",
+      "columns": [
+        "tenant_id",
+        "purchase_order_line_id"
+      ],
+      "name": "fk_purchase_order_line_purchase_order_line_id",
+      "on_delete": "NO ACTION",
+      "target": "procurement.purchase_order_line",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ]
+    },
+    {
+      "child": "procurement.po_line_receiving_snapshot",
+      "columns": [
+        "tenant_id",
+        "requirement_id"
+      ],
+      "name": "fk_receiving_requirement_revision_requirement_id",
+      "on_delete": "NO ACTION",
+      "target": "procurement.receiving_requirement_revision",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ]
+    },
+    {
       "child": "procurement.purchase_order",
       "columns": [
         "tenant_id",
@@ -10976,6 +11097,128 @@
       "target": "procurement.vendor",
       "target_columns": [
         "tenant_id",
+        "id"
+      ]
+    },
+    {
+      "child": "procurement.receipt_check",
+      "columns": [
+        "tenant_id",
+        "component_item_id"
+      ],
+      "name": "fk_item_component_item_id",
+      "on_delete": "NO ACTION",
+      "target": "item_master.item",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ]
+    },
+    {
+      "child": "procurement.receipt_check",
+      "columns": [
+        "tenant_id",
+        "item_receipt_detail_id"
+      ],
+      "name": "fk_item_receipt_detail_item_receipt_detail_id",
+      "on_delete": "NO ACTION",
+      "target": "procurement.item_receipt_detail",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ]
+    },
+    {
+      "child": "procurement.receipt_check",
+      "columns": [
+        "tenant_id",
+        "item_receipt_id"
+      ],
+      "name": "fk_item_receipt_item_receipt_id",
+      "on_delete": "NO ACTION",
+      "target": "procurement.item_receipt",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ]
+    },
+    {
+      "child": "procurement.receipt_check",
+      "columns": [
+        "tenant_id",
+        "item_receipt_line_id"
+      ],
+      "name": "fk_item_receipt_line_item_receipt_line_id",
+      "on_delete": "NO ACTION",
+      "target": "procurement.item_receipt_line",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ]
+    },
+    {
+      "child": "procurement.receipt_check",
+      "columns": [
+        "tenant_id"
+      ],
+      "name": "fk_receipt_check_tenant",
+      "on_delete": "NO ACTION",
+      "target": "platform.tenant",
+      "target_columns": [
+        "id"
+      ]
+    },
+    {
+      "child": "procurement.receipt_check",
+      "columns": [
+        "tenant_id",
+        "parent_serial_id"
+      ],
+      "name": "fk_serial_number_parent_serial_id",
+      "on_delete": "NO ACTION",
+      "target": "traceability.serial_number",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ]
+    },
+    {
+      "child": "procurement.receipt_check",
+      "columns": [
+        "tenant_id",
+        "vendor_id"
+      ],
+      "name": "fk_vendor_vendor_id",
+      "on_delete": "NO ACTION",
+      "target": "procurement.vendor",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ]
+    },
+    {
+      "child": "procurement.receiving_requirement_revision",
+      "columns": [
+        "tenant_id",
+        "item_id"
+      ],
+      "name": "fk_item_item_id",
+      "on_delete": "NO ACTION",
+      "target": "item_master.item",
+      "target_columns": [
+        "tenant_id",
+        "id"
+      ]
+    },
+    {
+      "child": "procurement.receiving_requirement_revision",
+      "columns": [
+        "tenant_id"
+      ],
+      "name": "fk_receiving_requirement_revision_tenant",
+      "on_delete": "NO ACTION",
+      "target": "platform.tenant",
+      "target_columns": [
         "id"
       ]
     },
@@ -15102,7 +15345,7 @@
       ]
     }
   ],
-  "head": "0050_carrier_tracking",
+  "head": "0051_receiving_requirements",
   "indexes": [
     {
       "constraint_name": null,
@@ -17949,6 +18192,33 @@
       "table": "inventory_ledger.transfer_order_stage_link"
     },
     {
+      "constraint_name": "pk_assembly_tracking",
+      "definition": "CREATE UNIQUE INDEX pk_assembly_tracking ON item_master.assembly_tracking USING btree (id)",
+      "is_primary": true,
+      "is_unique": true,
+      "name": "pk_assembly_tracking",
+      "predicate": null,
+      "table": "item_master.assembly_tracking"
+    },
+    {
+      "constraint_name": "uq_assembly_tracking_item",
+      "definition": "CREATE UNIQUE INDEX uq_assembly_tracking_item ON item_master.assembly_tracking USING btree (tenant_id, item_id)",
+      "is_primary": false,
+      "is_unique": true,
+      "name": "uq_assembly_tracking_item",
+      "predicate": null,
+      "table": "item_master.assembly_tracking"
+    },
+    {
+      "constraint_name": "uq_assembly_tracking_tenant_id_id",
+      "definition": "CREATE UNIQUE INDEX uq_assembly_tracking_tenant_id_id ON item_master.assembly_tracking USING btree (tenant_id, id)",
+      "is_primary": false,
+      "is_unique": true,
+      "name": "uq_assembly_tracking_tenant_id_id",
+      "predicate": null,
+      "table": "item_master.assembly_tracking"
+    },
+    {
       "constraint_name": null,
       "definition": "CREATE INDEX ix_item_type_active ON item_master.item USING btree (tenant_id, item_type_id, is_active)",
       "is_primary": false,
@@ -19603,6 +19873,42 @@
       "name": "uq_manufacturing_cost_template_line_tenant_id_id",
       "predicate": null,
       "table": "manufacturing.manufacturing_cost_template_line"
+    },
+    {
+      "constraint_name": "pk_operation_charge_line",
+      "definition": "CREATE UNIQUE INDEX pk_operation_charge_line ON manufacturing.operation_charge_line USING btree (id)",
+      "is_primary": true,
+      "is_unique": true,
+      "name": "pk_operation_charge_line",
+      "predicate": null,
+      "table": "manufacturing.operation_charge_line"
+    },
+    {
+      "constraint_name": "uq_operation_charge_line_operation",
+      "definition": "CREATE UNIQUE INDEX uq_operation_charge_line_operation ON manufacturing.operation_charge_line USING btree (tenant_id, operation_id)",
+      "is_primary": false,
+      "is_unique": true,
+      "name": "uq_operation_charge_line_operation",
+      "predicate": null,
+      "table": "manufacturing.operation_charge_line"
+    },
+    {
+      "constraint_name": "uq_operation_charge_line_po_line",
+      "definition": "CREATE UNIQUE INDEX uq_operation_charge_line_po_line ON manufacturing.operation_charge_line USING btree (tenant_id, purchase_order_line_id)",
+      "is_primary": false,
+      "is_unique": true,
+      "name": "uq_operation_charge_line_po_line",
+      "predicate": null,
+      "table": "manufacturing.operation_charge_line"
+    },
+    {
+      "constraint_name": "uq_operation_charge_line_tenant_id_id",
+      "definition": "CREATE UNIQUE INDEX uq_operation_charge_line_tenant_id_id ON manufacturing.operation_charge_line USING btree (tenant_id, id)",
+      "is_primary": false,
+      "is_unique": true,
+      "name": "uq_operation_charge_line_tenant_id_id",
+      "predicate": null,
+      "table": "manufacturing.operation_charge_line"
     },
     {
       "constraint_name": null,
@@ -22215,6 +22521,33 @@
       "table": "procurement.item_vendor_price"
     },
     {
+      "constraint_name": "pk_po_line_receiving_snapshot",
+      "definition": "CREATE UNIQUE INDEX pk_po_line_receiving_snapshot ON procurement.po_line_receiving_snapshot USING btree (id)",
+      "is_primary": true,
+      "is_unique": true,
+      "name": "pk_po_line_receiving_snapshot",
+      "predicate": null,
+      "table": "procurement.po_line_receiving_snapshot"
+    },
+    {
+      "constraint_name": "uq_line_receiving_snapshot",
+      "definition": "CREATE UNIQUE INDEX uq_line_receiving_snapshot ON procurement.po_line_receiving_snapshot USING btree (tenant_id, purchase_order_line_id)",
+      "is_primary": false,
+      "is_unique": true,
+      "name": "uq_line_receiving_snapshot",
+      "predicate": null,
+      "table": "procurement.po_line_receiving_snapshot"
+    },
+    {
+      "constraint_name": "uq_po_line_receiving_snapshot_tenant_id_id",
+      "definition": "CREATE UNIQUE INDEX uq_po_line_receiving_snapshot_tenant_id_id ON procurement.po_line_receiving_snapshot USING btree (tenant_id, id)",
+      "is_primary": false,
+      "is_unique": true,
+      "name": "uq_po_line_receiving_snapshot_tenant_id_id",
+      "predicate": null,
+      "table": "procurement.po_line_receiving_snapshot"
+    },
+    {
       "constraint_name": null,
       "definition": "CREATE INDEX ix_purchase_order_status_date ON procurement.purchase_order USING btree (tenant_id, status, expected_receipt_date)",
       "is_primary": false,
@@ -22492,6 +22825,87 @@
       "name": "uq_requisition_line",
       "predicate": null,
       "table": "procurement.purchase_requisition_line"
+    },
+    {
+      "constraint_name": null,
+      "definition": "CREATE INDEX ix_receipt_check_receipt ON procurement.receipt_check USING btree (tenant_id, item_receipt_id)",
+      "is_primary": false,
+      "is_unique": false,
+      "name": "ix_receipt_check_receipt",
+      "predicate": null,
+      "table": "procurement.receipt_check"
+    },
+    {
+      "constraint_name": "pk_receipt_check",
+      "definition": "CREATE UNIQUE INDEX pk_receipt_check ON procurement.receipt_check USING btree (id)",
+      "is_primary": true,
+      "is_unique": true,
+      "name": "pk_receipt_check",
+      "predicate": null,
+      "table": "procurement.receipt_check"
+    },
+    {
+      "constraint_name": null,
+      "definition": "CREATE UNIQUE INDEX uq_receipt_check_active ON procurement.receipt_check USING btree (tenant_id, item_receipt_line_id, item_receipt_detail_id, check_key) NULLS NOT DISTINCT WHERE (ended_at IS NULL)",
+      "is_primary": false,
+      "is_unique": true,
+      "name": "uq_receipt_check_active",
+      "predicate": "(ended_at IS NULL)",
+      "table": "procurement.receipt_check"
+    },
+    {
+      "constraint_name": "uq_receipt_check_tenant_id_id",
+      "definition": "CREATE UNIQUE INDEX uq_receipt_check_tenant_id_id ON procurement.receipt_check USING btree (tenant_id, id)",
+      "is_primary": false,
+      "is_unique": true,
+      "name": "uq_receipt_check_tenant_id_id",
+      "predicate": null,
+      "table": "procurement.receipt_check"
+    },
+    {
+      "constraint_name": null,
+      "definition": "CREATE UNIQUE INDEX uq_receipt_component_active ON procurement.receipt_check USING btree (tenant_id, vendor_id, component_item_id, child_serial) WHERE ((child_serial IS NOT NULL) AND (ended_at IS NULL))",
+      "is_primary": false,
+      "is_unique": true,
+      "name": "uq_receipt_component_active",
+      "predicate": "((child_serial IS NOT NULL) AND (ended_at IS NULL))",
+      "table": "procurement.receipt_check"
+    },
+    {
+      "constraint_name": null,
+      "definition": "CREATE UNIQUE INDEX uq_receipt_slot_active ON procurement.receipt_check USING btree (tenant_id, parent_serial_id, check_key) WHERE ((parent_serial_id IS NOT NULL) AND (ended_at IS NULL))",
+      "is_primary": false,
+      "is_unique": true,
+      "name": "uq_receipt_slot_active",
+      "predicate": "((parent_serial_id IS NOT NULL) AND (ended_at IS NULL))",
+      "table": "procurement.receipt_check"
+    },
+    {
+      "constraint_name": "pk_receiving_requirement_revision",
+      "definition": "CREATE UNIQUE INDEX pk_receiving_requirement_revision ON procurement.receiving_requirement_revision USING btree (id)",
+      "is_primary": true,
+      "is_unique": true,
+      "name": "pk_receiving_requirement_revision",
+      "predicate": null,
+      "table": "procurement.receiving_requirement_revision"
+    },
+    {
+      "constraint_name": "uq_receiving_policy_revision",
+      "definition": "CREATE UNIQUE INDEX uq_receiving_policy_revision ON procurement.receiving_requirement_revision USING btree (tenant_id, item_id, revision)",
+      "is_primary": false,
+      "is_unique": true,
+      "name": "uq_receiving_policy_revision",
+      "predicate": null,
+      "table": "procurement.receiving_requirement_revision"
+    },
+    {
+      "constraint_name": "uq_receiving_requirement_revision_tenant_id_id",
+      "definition": "CREATE UNIQUE INDEX uq_receiving_requirement_revision_tenant_id_id ON procurement.receiving_requirement_revision USING btree (tenant_id, id)",
+      "is_primary": false,
+      "is_unique": true,
+      "name": "uq_receiving_requirement_revision_tenant_id_id",
+      "predicate": null,
+      "table": "procurement.receiving_requirement_revision"
     },
     {
       "constraint_name": null,
@@ -28170,6 +28584,20 @@
       "columns": [
         "id",
         "tenant_id",
+        "item_id",
+        "mode",
+        "created_at",
+        "updated_at",
+        "created_by",
+        "updated_by",
+        "version"
+      ],
+      "name": "item_master.assembly_tracking"
+    },
+    {
+      "columns": [
+        "id",
+        "tenant_id",
         "item_number",
         "display_name",
         "description",
@@ -29085,6 +29513,20 @@
         "version"
       ],
       "name": "manufacturing.manufacturing_cost_template_line"
+    },
+    {
+      "columns": [
+        "id",
+        "tenant_id",
+        "operation_id",
+        "purchase_order_line_id",
+        "created_at",
+        "updated_at",
+        "created_by",
+        "updated_by",
+        "version"
+      ],
+      "name": "manufacturing.operation_charge_line"
     },
     {
       "columns": [
@@ -30630,6 +31072,20 @@
       "columns": [
         "id",
         "tenant_id",
+        "purchase_order_line_id",
+        "requirement_id",
+        "created_at",
+        "updated_at",
+        "created_by",
+        "updated_by",
+        "version"
+      ],
+      "name": "procurement.po_line_receiving_snapshot"
+    },
+    {
+      "columns": [
+        "id",
+        "tenant_id",
         "document_number",
         "transaction_date",
         "vendor_id",
@@ -30784,6 +31240,44 @@
         "version"
       ],
       "name": "procurement.purchase_requisition_line"
+    },
+    {
+      "columns": [
+        "id",
+        "tenant_id",
+        "item_receipt_id",
+        "item_receipt_line_id",
+        "item_receipt_detail_id",
+        "check_key",
+        "observed",
+        "actor_id",
+        "ended_at",
+        "parent_serial_id",
+        "component_item_id",
+        "child_serial",
+        "vendor_id",
+        "created_at",
+        "updated_at",
+        "created_by",
+        "updated_by",
+        "version"
+      ],
+      "name": "procurement.receipt_check"
+    },
+    {
+      "columns": [
+        "id",
+        "tenant_id",
+        "item_id",
+        "revision",
+        "policy",
+        "created_at",
+        "updated_at",
+        "created_by",
+        "updated_by",
+        "version"
+      ],
+      "name": "procurement.receiving_requirement_revision"
     },
     {
       "columns": [
@@ -32543,7 +33037,8 @@
         "updated_at",
         "created_by",
         "updated_by",
-        "version"
+        "version",
+        "putaway_after_post"
       ],
       "name": "wms.receiving_order"
     },
@@ -34781,6 +35276,35 @@
         "id"
       ],
       "deferrable": false,
+      "name": "pk_assembly_tracking",
+      "table": "item_master.assembly_tracking",
+      "type": "p"
+    },
+    {
+      "columns": [
+        "tenant_id",
+        "item_id"
+      ],
+      "deferrable": false,
+      "name": "uq_assembly_tracking_item",
+      "table": "item_master.assembly_tracking",
+      "type": "u"
+    },
+    {
+      "columns": [
+        "tenant_id",
+        "id"
+      ],
+      "deferrable": false,
+      "name": "uq_assembly_tracking_tenant_id_id",
+      "table": "item_master.assembly_tracking",
+      "type": "u"
+    },
+    {
+      "columns": [
+        "id"
+      ],
+      "deferrable": false,
       "name": "pk_item",
       "table": "item_master.item",
       "type": "p"
@@ -35955,6 +36479,45 @@
       "deferrable": false,
       "name": "uq_manufacturing_cost_template_line_tenant_id_id",
       "table": "manufacturing.manufacturing_cost_template_line",
+      "type": "u"
+    },
+    {
+      "columns": [
+        "id"
+      ],
+      "deferrable": false,
+      "name": "pk_operation_charge_line",
+      "table": "manufacturing.operation_charge_line",
+      "type": "p"
+    },
+    {
+      "columns": [
+        "tenant_id",
+        "operation_id"
+      ],
+      "deferrable": false,
+      "name": "uq_operation_charge_line_operation",
+      "table": "manufacturing.operation_charge_line",
+      "type": "u"
+    },
+    {
+      "columns": [
+        "tenant_id",
+        "purchase_order_line_id"
+      ],
+      "deferrable": false,
+      "name": "uq_operation_charge_line_po_line",
+      "table": "manufacturing.operation_charge_line",
+      "type": "u"
+    },
+    {
+      "columns": [
+        "tenant_id",
+        "id"
+      ],
+      "deferrable": false,
+      "name": "uq_operation_charge_line_tenant_id_id",
+      "table": "manufacturing.operation_charge_line",
       "type": "u"
     },
     {
@@ -38126,6 +38689,35 @@
         "id"
       ],
       "deferrable": false,
+      "name": "pk_po_line_receiving_snapshot",
+      "table": "procurement.po_line_receiving_snapshot",
+      "type": "p"
+    },
+    {
+      "columns": [
+        "tenant_id",
+        "purchase_order_line_id"
+      ],
+      "deferrable": false,
+      "name": "uq_line_receiving_snapshot",
+      "table": "procurement.po_line_receiving_snapshot",
+      "type": "u"
+    },
+    {
+      "columns": [
+        "tenant_id",
+        "id"
+      ],
+      "deferrable": false,
+      "name": "uq_po_line_receiving_snapshot_tenant_id_id",
+      "table": "procurement.po_line_receiving_snapshot",
+      "type": "u"
+    },
+    {
+      "columns": [
+        "id"
+      ],
+      "deferrable": false,
       "name": "pk_purchase_order",
       "table": "procurement.purchase_order",
       "type": "p"
@@ -38326,6 +38918,55 @@
       "deferrable": false,
       "name": "uq_requisition_line",
       "table": "procurement.purchase_requisition_line",
+      "type": "u"
+    },
+    {
+      "columns": [
+        "id"
+      ],
+      "deferrable": false,
+      "name": "pk_receipt_check",
+      "table": "procurement.receipt_check",
+      "type": "p"
+    },
+    {
+      "columns": [
+        "tenant_id",
+        "id"
+      ],
+      "deferrable": false,
+      "name": "uq_receipt_check_tenant_id_id",
+      "table": "procurement.receipt_check",
+      "type": "u"
+    },
+    {
+      "columns": [
+        "id"
+      ],
+      "deferrable": false,
+      "name": "pk_receiving_requirement_revision",
+      "table": "procurement.receiving_requirement_revision",
+      "type": "p"
+    },
+    {
+      "columns": [
+        "tenant_id",
+        "item_id",
+        "revision"
+      ],
+      "deferrable": false,
+      "name": "uq_receiving_policy_revision",
+      "table": "procurement.receiving_requirement_revision",
+      "type": "u"
+    },
+    {
+      "columns": [
+        "tenant_id",
+        "id"
+      ],
+      "deferrable": false,
+      "name": "uq_receiving_requirement_revision_tenant_id_id",
+      "table": "procurement.receiving_requirement_revision",
       "type": "u"
     },
     {

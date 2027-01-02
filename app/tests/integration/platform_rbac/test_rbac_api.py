@@ -16,14 +16,14 @@ async def test_permissions_catalogue_counts(app_client) -> None:
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["counts"] == {
-        "scopes": 255, "assignable": 241, "service_only": 13, "platform_only": 1,
+        "scopes": 256, "assignable": 242, "service_only": 13, "platform_only": 1,
         "role_templates": 7, "sod_pairs": 14,
     }
     assert body["version"] == "1.5.0"
     assert body["aliases"]["platform.user.manage"] == "platform.users.manage"
-    assert len(body["items"]) == 255
+    assert len(body["items"]) == 256
     assignable = await app_client.get("/api/v1/admin/permissions", params={"assignable": "true"})
-    assert len(assignable.json()["items"]) == 241
+    assert len(assignable.json()["items"]) == 242
 
 
 async def test_role_crud_lifecycle(app_client) -> None:

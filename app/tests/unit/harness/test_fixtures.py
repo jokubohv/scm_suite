@@ -29,8 +29,8 @@ def test_permissions_fixture_is_byte_identical_to_design() -> None:
 
 def test_permissions_fixture_counts() -> None:
     catalogue = _load("permissions.json")
-    assert len(catalogue["catalogue"]) == 255
-    assert sum(1 for row in catalogue["catalogue"] if row["assignable"]) == 241
+    assert len(catalogue["catalogue"]) == 256
+    assert sum(1 for row in catalogue["catalogue"] if row["assignable"]) == 242
     assert len(catalogue["role_templates"]) == 7
     assert len(catalogue["sod_pairs"]) == 14
     assert catalogue["plan_version"]

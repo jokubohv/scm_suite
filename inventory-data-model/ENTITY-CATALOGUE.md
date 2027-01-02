@@ -1,6 +1,6 @@
 # Inventory entity catalogue
 
-_Generated from `inventory-data-model.json` by `build_model.py`. 52 logical entities, 86 physical core tables._
+_Generated from `inventory-data-model.json` by `build_model.py`. 52 logical entities, 87 physical core tables._
 
 A logical entity may own a header table plus child tables (for example `InventoryAdjustment` owns header + lines). `Source tables` is the as-built physical map; fields mirror the as-built schema unless the note marks them target-only/target addition. Global conventions (tenant column, surrogate id, audit fields, version, RLS) are in `INVENTORY-DATA-MODEL.md` §4.
 
@@ -29,7 +29,7 @@ Stockable/non-stockable product identity; aggregates the 1:1 item settings and s
 
 **Natural keys:** `(tenant_id, item_number)`; `partial unique (tenant_id, upc_code) where set`
 
-**Source tables:** `item_master.item`, `item_master.item_accounting`, `item_master.item_alias`, `item_master.item_barcode`, `item_master.item_matrix_member`, `item_master.item_matrix_option`, `item_master.item_matrix_option_value`, `item_master.item_purchasing`, `item_master.item_related`, `item_master.item_sales`, `item_master.kit_group_member`
+**Source tables:** `item_master.item`, `item_master.assembly_tracking`, `item_master.item_accounting`, `item_master.item_alias`, `item_master.item_barcode`, `item_master.item_matrix_member`, `item_master.item_matrix_option`, `item_master.item_matrix_option_value`, `item_master.item_purchasing`, `item_master.item_related`, `item_master.item_sales`, `item_master.kit_group_member`
 
 **API surface:** `/api/v1/items`, `/api/v1/items/{item_id}`, `/api/v1/items/{item_id}/*`
 

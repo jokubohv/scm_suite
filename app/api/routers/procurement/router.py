@@ -21,6 +21,7 @@ from fastapi import APIRouter, Body, Depends, Header, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import DbDep, PrincipalDep, require_scope
+from app.api.routers.procurement.requirements import register as register_requirements
 from app.api.routers.procurement.suppliers import register as register_suppliers
 from app.api.routing import uuid_validated_route_class
 from app.api.schemas import procurement as procurement_dto
@@ -1764,3 +1765,4 @@ def _register_canonical_aliases() -> None:
 _register_canonical_aliases()
 
 register_suppliers(router, ROUTE_SCOPES)
+register_requirements(router, ROUTE_SCOPES)

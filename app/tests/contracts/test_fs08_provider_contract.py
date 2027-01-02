@@ -39,6 +39,7 @@ def test_contract_metadata_versions_and_migrations() -> None:
         "alembic:0047_vendor_credit_location",
         "alembic:0049_supplier_integrations",
         "alembic:0050_carrier_tracking",
+        "alembic:0051_receiving_requirements",
     ]
     assert len(EVENT_TYPES) == 15
     assert len(JOB_NAMES) == 4
@@ -69,6 +70,10 @@ def test_openapi_fragment_is_implementation_backed_and_scope_complete() -> None:
             assert operation.get("x-contract") == ["procurement.p2p"]
             scopes = operation.get("x-required-scopes") or []
             extra = {
+                **{
+                    "/api/v1/items/{item_id}/receiving-requirements" + suffix: ["manufacturing.compat.manage"]
+                    for suffix in ("", "/preview", "/publish")
+                },
                 "/api/v1/supplier-integrations/purchase-orders/{po_id}/packages": ["procurement.po.read"],
                 "/api/v1/supplier-integrations/purchase-orders/{po_id}/fulfillment": ["procurement.receipt.read"],
             }
@@ -142,11 +147,11 @@ def test_in_process_facade_surface() -> None:
 def test_migrations_metadata_and_deferred_fks() -> None:
     from app.modules.procurement import tables as t
 
-    assert len(t.ALL_TABLES) == 34
+    assert len(t.ALL_TABLES) == 37
     assert (len(t.REVISION_0015_TABLES), len(t.REVISION_0016_TABLES), len(t.REVISION_0017_TABLES)) == (6, 11, 12)
     assert len(t.REVISION_0049_TABLES) == 4
     assert t.REVISION_0050_TABLES == (t.carrier_tracking,)
-    assert len(t.metadata.tables) == 34
+    assert len(t.metadata.tables) == 37
     versions = REPO_ROOT / "app" / "migrations" / "versions"
     migration_0015 = (versions / "0015_procurement_vendors.py").read_text(encoding="utf-8")
     migration_0016 = (versions / "0016_procurement_ordering.py").read_text(encoding="utf-8")

@@ -18,6 +18,7 @@ from uuid import UUID, uuid4
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.modules.item_master.tracking import ASSEMBLY_TYPES
 from app.modules.traceability_numbered import tables as t
 from app.modules.traceability_numbered.errors import (
     DomainDisabled,
@@ -147,7 +148,9 @@ class NumberedService:
         item = await self.repository.item_numbering(tenant_id, item_id)
         if item is None:
             raise ItemNotNumbered("item not found", details={"item_id": str(item_id)})
-        if not item.get("requires_numbering"):
+        if not item.get("requires_numbering") or (
+            item["item_type_code"] in ASSEMBLY_TYPES and item["mode"] not in ("BOTH", "SERIAL" if serial else "LOT")
+        ):
             raise ItemNotNumbered(
                 "item type is not numbered (lot/serial)", details={"item_type_code": item.get("item_type_code")}
             )
@@ -400,8 +403,8 @@ class NumberedService:
             "item_id": str(item_id),
             "item_type_code": code,
             "requires_numbering": bool(item.get("requires_numbering")),
-            "requires_lot": code == "LOT_NUMBERED",
-            "requires_serial": code == "SERIALIZED",
+            "requires_lot": item["mode"] in ("LOT", "BOTH"),
+            "requires_serial": item["mode"] in ("SERIAL", "BOTH"),
             "allow_expired": False,
             "enabled": await self.repository.domain_enabled(tenant_id),
         }
@@ -431,13 +434,15 @@ class NumberedService:
             violations.append(
                 {"path": "line.details", "code": "LOT_REQUIRED", "message": "lot-numbered items require lot details"}
             )
-        if len(serials) > 1:
+        if len(serials) > 1 and policy["item_type_code"] not in ASSEMBLY_TYPES:
             violations.append(
                 {"path": "line.details", "code": "MULTIPLE_SERIALS", "message": "one serial per detail line is allowed"}
             )
         seen: set[str] = set()
         for index, detail in enumerate(details):
             if policy["requires_serial"]:
+                if policy["item_type_code"] in ASSEMBLY_TYPES and not detail.get("serial_id"):
+                    violations.append({"path": f"line.details[{index}]", "code": "SERIAL_REQUIRED", "message": "registered serial required"})
                 key = str(detail.get("serial_number") or detail.get("serial_id"))
                 if key in seen:
                     violations.append(
@@ -456,12 +461,14 @@ class NumberedService:
                             "message": "serialized detail qty must be +/-1",
                         }
                     )
-            if policy["requires_lot"] and not policy["requires_serial"]:
+            if policy["requires_lot"]:
                 lot_id = detail.get("lot_id")
                 lot_number = detail.get("lot_number")
                 if lot_id:
                     lot = await self.repository.get_lot(tenant_id, lot_id)
-                    if lot is None:
+                    if lot is None or (policy["item_type_code"] in ASSEMBLY_TYPES and (
+                        not lot["is_active"] or str(lot["item_id"]) != str(item_id)
+                    )):
                         violations.append(
                             {
                                 "path": f"line.details[{index}].lot_id",
@@ -479,7 +486,7 @@ class NumberedService:
                                     "message": "expired lots cannot be issued",
                                 }
                             )
-                elif not lot_number:
+                elif not lot_number or policy["item_type_code"] in ASSEMBLY_TYPES:
                     violations.append(
                         {"path": f"line.details[{index}]", "code": "LOT_REQUIRED", "message": "lot reference required"}
                     )

@@ -22,7 +22,7 @@ Deterministic-shaped JSON (sorted keys, sorted lists, stable key names) written 
 ``--output`` with: database identity/version, Alembic revision, table inventory and
 row counts, installed core-schema constraints/indexes/triggers/partitions/RLS/grants,
 an expected-vs-installed diff against ``inventory-data-model/inventory-data-model.json``
-(86 core tables + 57 minimum core partitions [48 fixed costing months + 6 serial months + 3 default] + 43 migration-only FKs / 300 installed FKs; head 0043 adds P4-4a defaults/maintenance for the three non-core partitioned parents; head 0044 adds the reporting revenue source/views outside the core baseline; core baseline is unchanged),
+(87 core tables + 57 minimum core partitions [48 fixed costing months + 6 serial months + 3 default] + 43 migration-only FKs / 302 installed FKs; head 0043 adds P4-4a defaults/maintenance for the three non-core partitioned parents; head 0044 adds the reporting revenue source/views outside the core baseline; core baseline is unchanged),
 and the probe results.
 
 Usage
@@ -64,7 +64,7 @@ DEFAULT_VERSIONS_DIR = ROOT / "app" / "migrations" / "versions"
 REPORT_SCHEMA = "inventory-phase0-baseline/1"
 TOOL_VERSION = "1.0.0"
 
-#: The six schemas covered by the 86-table core inventory data model (head 0041; 0042 adds only a platform table).
+#: The six schemas covered by the 87-table core inventory data model (head 0041; 0042 adds only a platform table).
 CORE_SCHEMAS: tuple[str, ...] = (
     "consigned",
     "costing",
@@ -95,11 +95,11 @@ CORE_SCHEMAS: tuple[str, ...] = (
 #: replenishment.demand_history); no core table/FK/partition change (86 / 57 / 43 / 257 / 300).
 #: Core partition diff accepts contiguous maintenance extensions (minimum 57 on a clean rebuild).
 TARGETS: dict[str, int] = {
-    "core_tables": 86,
+    "core_tables": 87,
     "core_partitions": 57,
     "migration_only_fks": 43,
-    "metadata_fks": 257,
-    "installed_fks": 300,
+    "metadata_fks": 259,
+    "installed_fks": 302,
 }
 
 #: Core minimum partitions are the fixed months for costing parents, at least 6 contiguous months for
@@ -144,7 +144,7 @@ LIMITATIONS: tuple[str, ...] = (
     "Catalog detail (constraints, indexes, triggers, policies, grants) is captured for "
     "the six core inventory-model schemas; relations in other schemas are inventoried "
     "with row counts and summarized by schema only, not diffed against the core model.",
-    "The expected model (86 core tables, 43 migration-only FKs, 257 metadata FKs, 300 "
+    "The expected model (87 core tables, 43 migration-only FKs, 259 metadata FKs, 302 "
     "installed FKs) comes from inventory-data-model/inventory-data-model.json plus "
     "migration constants for 57 core partitions (54 month + 3 default). Metadata FK names are not compared "
     "individually; the installed local-FK total checks their count.",
@@ -281,13 +281,13 @@ class ExpectedModel:
                 "Expected core tables and migration-only FKs are read from the model "
                 "artifact; 57 core partitions (54 month + 3 default) and metadata-FK counts are constants from "
                 "migration DDL / artifact meta. Non-core schemas are not part of the "
-                "expected 86-table model."
+                "expected 87-table model."
             ),
         }
 
 
 def load_expected_model(path: Path) -> ExpectedModel:
-    """Load the expected 86-table model and 43 migration-only FK definitions."""
+    """Load the expected 87-table model and 43 migration-only FK definitions."""
     source = str(path)
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
@@ -577,7 +577,7 @@ def diff_core_tables(
     expected_core_tables: Sequence[str],
     core_schemas: Sequence[str] = CORE_SCHEMAS,
 ) -> dict[str, Any]:
-    """Diff installed non-partition relations in the six core schemas against the 86-table model."""
+    """Diff installed non-partition relations in the six core schemas against the 87-table model."""
     core_schema_set = set(core_schemas)
     expected = set(expected_core_tables)
     core_relations = [row for row in tables if row["schema"] in core_schema_set]
@@ -623,7 +623,7 @@ def diff_core_tables(
             "by_schema": dict(sorted(outside_by_schema.items())),
             "note": (
                 "Installed tables outside the six core inventory-model schemas are inventoried "
-                "and counted, but are not part of the expected 86-table model and are not a diff failure."
+                "and counted, but are not part of the expected 87-table model and are not a diff failure."
             ),
         },
     }
@@ -682,7 +682,7 @@ def diff_migration_only_fks(
         "other_installed_fks": len(other_installed),
         "note": (
             "other_installed_fks are installed local FKs not listed as migration-only "
-            "(expected 257 metadata FKs); fk_totals checks the 300 total."
+            "(expected 259 metadata FKs); fk_totals checks the 302 total."
         ),
     }
 
@@ -691,7 +691,7 @@ def diff_fk_totals(
     expected: ExpectedModel,
     constraints: Sequence[Mapping[str, Any]],
 ) -> dict[str, Any]:
-    """Compare installed local core FKs (conparentid=0) to the expected 300 total."""
+    """Compare installed local core FKs (conparentid=0) to the expected 302 total."""
     local_fks = [row for row in constraints if row["type"] == "f" and not row["inherited"]]
     installed = len(local_fks)
     expected_total = TARGETS["installed_fks"]

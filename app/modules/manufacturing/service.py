@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.outbox import emit as emit_outbox
 from app.core.tenant_settings import coerce_setting_value, get_tenant_setting
+from app.modules.item_master.tracking import tracking_mode
 from app.modules.manufacturing import compat as compat_engine
 from app.modules.manufacturing import tables as t
 from app.modules.manufacturing.errors import (
@@ -40,6 +41,7 @@ from app.modules.manufacturing.errors import (
     WoOverBuild,
 )
 from app.modules.manufacturing.library_items import LibraryItems, lock_libraries
+from app.modules.manufacturing.receiving import operation_order
 from app.modules.manufacturing.state_machines import (
     is_same_state,
     require_reopen_allowed,
@@ -2907,8 +2909,21 @@ class ManufacturingService:
             )
         output_index = len(movements) + 1
         build_item_id = await self._assembly_item_id(build["assembly_item_id"])
+        mode = await tracking_mode(self.session, self.tenant_id, build_item_id)
+        output: dict[str, Any] = {}
+        if mode != "NONE":
+            serials = build.get("serial_ids") or []
+            lot = build.get("lot_id")
+            if bool(lot) != (mode in ("LOT", "BOTH")) or bool(serials) != (mode in ("SERIAL", "BOTH")):
+                raise ValidationFailed("Provide the assembly's required lot and serial dimensions")
+            if serials and (len(set(serials)) != len(serials) or len(serials) != dec(build["qty_built"])):
+                raise ValidationFailed("Provide one distinct serial per built unit")
+            output["lot_id"] = lot
+            if serials:
+                output["details"] = [{"qty": "1", "serial_id": serial, "lot_id": lot} for serial in serials]
         movements.append(
             {
+                **output,
                 "item_id": str(build_item_id),
                 "location_id": build["location_id"],
                 "inventory_status_id": str(await self._default_status()),
@@ -3300,12 +3315,35 @@ class ManufacturingService:
         return serialize(await self._fetch("assembly_unbuild", unbuild_id)) or {}
 
     # ==================================================================== outsourced ==========
+    async def _operation_requires_charge(self, assembly_id: Any) -> bool:
+        """Serialize new routing decisions with first publication on the output item."""
+        from app.modules.procurement.receiving_policy import has_policy
+
+        row = await self._one(
+            """SELECT i.id, a.mode FROM manufacturing.assembly_item m
+               JOIN item_master.item i ON i.tenant_id=m.tenant_id AND i.id=m.item_id
+               LEFT JOIN item_master.assembly_tracking a ON a.tenant_id=i.tenant_id AND a.item_id=i.id
+               WHERE m.tenant_id=:tenant_id AND m.id=:assembly FOR SHARE OF i""",
+            assembly=_uuid(assembly_id),
+        )
+        if not row:
+            raise NotFoundError("assembly item not found")
+        return bool(row["mode"]) or await has_policy(self.session, self.tenant_id, row["id"])
+
     async def create_outsourced_operation(self, payload: Mapping[str, Any]) -> dict[str, Any]:
         await self._require_enabled()
         assembly = await self._assembly(payload.get("assembly_item_id"))
         if not assembly.get("is_outsourced"):
             raise PolicyViolation("assembly item is not configured as outsourced")
         values = dict(payload)
+        if await self._operation_requires_charge(assembly["id"]):
+            if payload.get("purchase_order_id") or payload.get("status", "PLANNED") != "PLANNED" or payload.get("qty_received"):
+                raise ValidationFailed("Create a planned operation and order its service through create-po")
+            values = {key: payload[key] for key in ("operation_code", "work_order_id", "qty_ordered") if key in payload}
+        elif payload.get("purchase_order_id") and await operation_order(
+            self.session, self.tenant_id, _uuid(payload["purchase_order_id"])
+        ):
+            raise PolicyViolation("A service PO already belongs to its linked operations")
         values["assembly_item_id"] = assembly["id"]
         values["vendor_id"] = _uuid(payload.get("vendor_id"), field="vendor_id")
         values["component_location_id"] = _uuid(payload.get("component_location_id") or await self._default_location())
@@ -3314,99 +3352,171 @@ class ManufacturingService:
     async def list_outsourced_operations(self, *, status: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
         return [serialize(row) for row in await self._list("outsourced_operation", status=status, limit=limit)]
 
-    async def create_outsourced_po(self, operation_id: Any, payload: Mapping[str, Any]) -> dict[str, Any]:
-        operation = await self._fetch("outsourced_operation", operation_id)
-        if operation is None:
+    async def _locked_operation(self, operation_id: Any) -> dict[str, Any]:
+        operation = await self._one(
+            "SELECT * FROM manufacturing.outsourced_operation WHERE tenant_id=:tenant_id AND id=:id FOR UPDATE",
+            id=_uuid(operation_id),
+        )
+        if not operation:
             raise NotFoundError("outsourced operation not found")
-        require_transition("outsourced_operation", operation["status"], "ORDERED") if operation[
-            "status"
-        ] != "ORDERED" else None
-        po = await self.procurement.create_draft_po(
-            lines=[
-                {
-                    "item_id": payload.get("charge_item_id") or operation["assembly_item_id"],
-                    "description": f"Outsourced operation {operation['operation_code']}",
-                    "qty_ordered": str(dec(operation["qty_ordered"])),
-                    "unit_price": str(dec(payload.get("unit_price") or 0)),
-                    "uom_id": payload.get("uom_id"),
-                }
-            ],
-            vendor=operation["vendor_id"],
-            opts={"po_type": "STANDARD", "memo": payload.get("memo") or f"outsourced:{operation['id']}"},
-        )
-        await self._update(
-            "outsourced_operation",
-            operation_id,
-            {"status": "ORDERED", "purchase_order_id": _uuid(po["purchase_order_id"])},
-        )
+        return operation
+
+    async def _service_charge(self, charge_item_id: Any) -> uuid.UUID:
+        charge = await self._item(_uuid(charge_item_id, field="charge_item_id"))
+        if not charge["is_active"] or charge["item_type_code"] not in {"SERVICE", "OTHER_CHARGE"}:
+            raise ValidationFailed("Select an active service or other charge item", details={"field": "charge_item_id"})
+        return charge["id"]
+
+    async def _order_operations(
+        self, operations: list[dict[str, Any]], payload: Mapping[str, Any], *, consolidated: bool = False
+    ) -> dict[str, Any]:
+        modes = {
+            await self._operation_requires_charge(assembly_id)
+            for assembly_id in sorted({op["assembly_item_id"] for op in operations})
+        }
+        if len(modes) != 1:
+            raise PolicyViolation("Order legacy and controlled operations separately")
+        protected = modes.pop()
+        charge_id = payload.get("charge_item_id")
+        if protected:
+            await self._require_enabled()
+            charge_id = await self._service_charge(charge_id)
+        lines = []
+        for operation in operations:
+            if protected or operation["status"] != "ORDERED":
+                require_transition("outsourced_operation", operation["status"], "ORDERED")
+            prefix = "Consolidated outsourced" if consolidated else "Outsourced operation"
+            lines.append({
+                # Retain the original default only for unconfigured operations.
+                "item_id": charge_id or operation["assembly_item_id"],
+                "description": f"{prefix} {operation['operation_code']}",
+                "qty_ordered": str(dec(operation["qty_ordered"])),
+                "unit_price": str(dec(payload.get("unit_price") or 0)),
+                "uom_id": payload.get("uom_id") if protected or not consolidated else None,
+            })
+        memo = "outsourced consolidation" if consolidated else f"outsourced:{operations[0]['id']}"
+        opts = {"memo": payload.get("memo") or memo}
+        if protected:
+            opts["actor_id"] = self.actor_id
+        po = await self.procurement.create_draft_po(lines=lines, vendor=operations[0]["vendor_id"], opts=opts)
+        order_id = _uuid(po["purchase_order_id"])
+        if protected:
+            # This append-only link pins the receipt owner. Never infer ownership of an
+            # existing PO from a policy published after the order was placed.
+            order = await self.procurement.get_po(order_id)
+            for operation, line in zip(operations, order["lines"], strict=True):
+                await self._create("operation_charge_line", {
+                    "operation_id": operation["id"], "purchase_order_line_id": _uuid(line["id"]),
+                })
+        for operation in operations:
+            await self._update("outsourced_operation", operation["id"], {
+                "status": "ORDERED", "purchase_order_id": order_id,
+            })
+        return po
+
+    async def create_outsourced_po(self, operation_id: Any, payload: Mapping[str, Any]) -> dict[str, Any]:
+        operation = await self._locked_operation(operation_id)
+        po = await self._order_operations([operation], payload)
         return {"outsourced_operation_id": str(operation["id"]), "purchase_order": po}
 
+    async def consolidate_outsourced_operations(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        operations = await self._all(
+            "SELECT * FROM manufacturing.outsourced_operation WHERE tenant_id=:tenant_id AND vendor_id=:vendor_id "
+            "AND status IN ('PLANNED','ORDERED') AND purchase_order_id IS NULL ORDER BY created_at,id FOR UPDATE",
+            vendor_id=_uuid(payload.get("vendor_id"), field="vendor_id"),
+        )
+        if not operations:
+            raise ValidationFailed("no eligible outsourced operations to consolidate")
+        po = await self._order_operations(operations, payload, consolidated=True)
+        return {"purchase_order": po, "consolidated_operations": len(operations)}
+
+    async def _validate_ordered_service(
+        self, operation: Mapping[str, Any], line_id: Any, payload: Mapping[str, Any]
+    ) -> None:
+        from app.modules.procurement.receiving_policy import has_policy
+
+        await self._require_enabled()
+        if operation["status"] not in {"ORDERED", "IN_PROCESS"}:
+            raise InvalidStateTransition("An open service order is required")
+        line = await self.procurement.operation_charge(
+            operation["purchase_order_id"], line_id, operation["vendor_id"]
+        )
+        if not line or dec(line["qty_ordered"]) != dec(operation["qty_ordered"]):
+            raise PolicyViolation("An approved, matching service order line is required")
+        charge_id = await self._service_charge(line["item_id"])
+        assembly = await self._assembly(operation["assembly_item_id"])
+        await self._exec(
+            "SELECT id FROM item_master.item WHERE tenant_id=:tenant_id AND id=:item FOR SHARE", item=assembly["item_id"],
+        )
+        if not assembly["is_outsourced"] or await has_policy(self.session, self.tenant_id, assembly["item_id"]):
+            raise PolicyViolation("Controlled or unconfigured outsourced work cannot be received through this operation")
+        if payload.get("location_id") and _uuid(payload["location_id"]) != operation["component_location_id"]:
+            raise PolicyViolation("Build from the operation's component custody location")
+        charges = payload.get("charges") or []
+        if len(charges) > 1 or any(_uuid(c.get("charge_item_id"), field="charge_item_id") != charge_id for c in charges):
+            raise ValidationFailed("Use the service charge on this operation's purchase order")
+        if operation["status"] == "ORDERED":
+            require_transition("outsourced_operation", "ORDERED", "IN_PROCESS")
+            await self._update("outsourced_operation", operation["id"], {"status": "IN_PROCESS"})
+
+    async def _require_owned_components(self, build_id: Any) -> None:
+        # The posting owns these row locks. Even a tenant allowing negative stock must
+        # have had actual owned components to issue against this operation.
+        short = await self._one(
+            """SELECT 1 FROM manufacturing.assembly_build_component c
+               LEFT JOIN inventory_ledger.inventory_balance b ON b.tenant_id=c.tenant_id
+                 AND b.item_id=c.component_item_id AND b.location_id=c.location_id
+                 AND b.inventory_status_id=c.inventory_status_id AND b.ownership='OWNED'
+                 AND b.qty_class='ON_HAND' AND b.lot_id IS NULL AND b.serial_id IS NULL
+               WHERE c.tenant_id=:tenant_id AND c.assembly_build_id=:build
+                 AND (b.id IS NULL OR b.qty_on_hand<0) LIMIT 1""",
+            build=_uuid(build_id),
+        )
+        if short:
+            raise PolicyViolation("Owned components are missing at the operation location")
+
     async def receive_outsourced_operation(self, operation_id: Any, payload: Mapping[str, Any]) -> dict[str, Any]:
-        operation = await self._fetch("outsourced_operation", operation_id)
-        if operation is None:
-            raise NotFoundError("outsourced operation not found")
+        operation = await self._locked_operation(operation_id)
         quantity = qty(payload.get("qty_received"))
         remaining = dec(operation["qty_ordered"]) - dec(operation["qty_received"])
         if quantity <= 0 or quantity > remaining:
             raise ValidationFailed("invalid received quantity", details={"remaining": str(remaining)})
-        require_transition("outsourced_operation", operation["status"], "RECEIVED")
-        build = await self.create_build(
-            {
-                "assembly_item_id": operation["assembly_item_id"],
-                "qty_built": quantity,
-                "location_id": payload.get("location_id") or operation["component_location_id"],
-                "compatibility_override": payload.get("compat_override"),
-                "compat_context_refs": payload.get("compat_context_refs"),
-            }
+        link = await self._one(
+            "SELECT purchase_order_line_id FROM manufacturing.operation_charge_line "
+            "WHERE tenant_id=:tenant_id AND operation_id=:id", id=operation["id"],
         )
-        posted = await self.post_build(build["id"], payload)
+        if link:
+            await self._validate_ordered_service(operation, link["purchase_order_line_id"], payload)
+        else:
+            # 0050 allowed an IN_PROCESS operation without a service-line binding.
+            require_transition("outsourced_operation", operation["status"], "RECEIVED")
+        build = await self.create_build({
+            "assembly_item_id": operation["assembly_item_id"], "qty_built": quantity,
+            "location_id": payload.get("location_id") or operation["component_location_id"],
+            "lot_id": payload.get("lot_id") if link else None,
+            "serial_ids": payload.get("serial_ids") if link else None,
+            "compatibility_override": payload.get("compat_override"),
+            "compat_context_refs": payload.get("compat_context_refs"),
+        })
+        if link and not build["components"]:
+            raise PolicyViolation("Outsourced work requires a BOM with owned components")
+        posted = await self.post_build(build["id"], {} if link else payload)
+        if link:
+            await self._require_owned_components(build["id"])
         for charge in payload.get("charges") or []:
-            await self._create(
-                "outsourced_charge",
-                {
-                    "outsourced_operation_id": operation["id"],
-                    "charge_item_id": charge.get("charge_item_id"),
-                    "cost_category_id": _uuid(charge.get("cost_category_id"), field="cost_category_id"),
-                    "amount": dec(charge.get("amount") or 0),
-                    "currency_code": charge.get("currency_code") or "USD",
-                    "status": "ACTUAL",
-                },
-            )
-        await self._update(
-            "outsourced_operation",
-            operation_id,
-            {"qty_received": dec(operation["qty_received"]) + quantity, "status": "RECEIVED"},
-        )
+            await self._create("outsourced_charge", {
+                "outsourced_operation_id": operation["id"], "charge_item_id": charge.get("charge_item_id"),
+                "cost_category_id": _uuid(charge.get("cost_category_id"), field="cost_category_id"),
+                "amount": dec(charge.get("amount") or 0), "currency_code": charge.get("currency_code") or "USD",
+                "status": "ACTUAL",
+            })
+        status = "IN_PROCESS" if link and quantity < remaining else "RECEIVED"
+        if link and status == "RECEIVED":
+            require_transition("outsourced_operation", "IN_PROCESS", "RECEIVED")
+        await self._update("outsourced_operation", operation_id, {
+            "qty_received": dec(operation["qty_received"]) + quantity, "status": status,
+        })
         return {"outsourced_operation_id": str(operation["id"]), "build": posted}
-
-    async def consolidate_outsourced_operations(self, payload: Mapping[str, Any]) -> dict[str, Any]:
-        vendor_id = _uuid(payload.get("vendor_id"), field="vendor_id")
-        operations = await self._all(
-            "SELECT * FROM manufacturing.outsourced_operation WHERE tenant_id = :tenant_id AND vendor_id = :vendor_id "
-            "AND status IN ('PLANNED','ORDERED') AND purchase_order_id IS NULL ORDER BY created_at",
-            vendor_id=vendor_id,
-        )
-        if not operations:
-            raise ValidationFailed("no eligible outsourced operations to consolidate")
-        lines = [
-            {
-                "item_id": payload.get("charge_item_id") or operation["assembly_item_id"],
-                "description": f"Consolidated outsourced {operation['operation_code']}",
-                "qty_ordered": str(dec(operation["qty_ordered"])),
-                "unit_price": str(dec(payload.get("unit_price") or 0)),
-            }
-            for operation in operations
-        ]
-        po = await self.procurement.create_draft_po(
-            lines=lines, vendor=vendor_id, opts={"memo": payload.get("memo") or "outsourced consolidation"}
-        )
-        for operation in operations:
-            await self._update(
-                "outsourced_operation",
-                operation["id"],
-                {"status": "ORDERED", "purchase_order_id": _uuid(po["purchase_order_id"])},
-            )
-        return {"purchase_order": po, "consolidated_operations": len(operations)}
 
     async def close_outsourced_operation(self, operation_id: Any) -> dict[str, Any]:
         operation = await self._fetch("outsourced_operation", operation_id)

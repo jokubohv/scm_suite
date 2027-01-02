@@ -26,7 +26,7 @@ MIGRATION_PATH = REPO_ROOT / "app" / "migrations" / "versions" / "0045_defaults_
 HEAD = "0045_defaults_approval_rounds"
 PRIOR = "0044_reporting_completeness"
 NEXT = "0046_outbox_relay"
-CURRENT_HEAD = "0050_carrier_tracking"
+CURRENT_HEAD = "0051_receiving_requirements"
 SYSTEM = str(SYSTEM_TENANT_ID)
 
 
@@ -39,11 +39,11 @@ def test_0045_static_registration_chain_manifests_and_heads() -> None:
     result = chain_guard.run_guard(chain_guard.DEFAULT_VERSIONS_DIR, chain_guard.DEFAULT_MANIFEST)
     assert result.ok, result.errors
     assert result.revisions[-1] == CURRENT_HEAD
-    assert len(result.revisions) == 50
+    assert len(result.revisions) == 51
     position = result.revisions.index(HEAD)
     assert result.revisions[position - 1] == PRIOR
     assert result.revisions[position + 1] == NEXT
-    assert result.revisions[-6:] == [HEAD, NEXT, "0047_vendor_credit_location", "0048_attribute_libraries", "0049_supplier_integrations", CURRENT_HEAD]
+    assert result.revisions[-7:] == [HEAD, NEXT, "0047_vendor_credit_location", "0048_attribute_libraries", "0049_supplier_integrations", "0050_carrier_tracking", CURRENT_HEAD]
 
     feature_sets = json.loads((REPO_ROOT / "design" / "feature-sets.json").read_text(encoding="utf-8"))
     fs00 = next(fs for fs in feature_sets["feature_sets"] if fs.get("id") == "FS-00" or fs.get("code") == "FS-00")

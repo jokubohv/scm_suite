@@ -2,11 +2,11 @@
   "meta": {
     "generated_by": "tools/refresh_fk_appendix.py (task-66 R-31 metadata FK name alignment)",
     "repo_baseline": "main @ 8058075",
-    "verified_snapshot": "2026-12-28 task-66 R-31 metadata FK name alignment (head 0050_carrier_tracking); metadata FK names pinned to installed 0044 DDL names; full 0035/0037/0038 metadata FK refresh from installed oracle + SQLAlchemy metadata",
-    "oracle_head": "0050_carrier_tracking",
+    "verified_snapshot": "2026-12-28 task-66 R-31 metadata FK name alignment (head 0051_receiving_requirements); metadata FK names pinned to installed 0044 DDL names; full 0035/0037/0038 metadata FK refresh from installed oracle + SQLAlchemy metadata",
+    "oracle_head": "0051_receiving_requirements",
     "definitions": {
-      "migration_only_fks": "FK constraints added by migration DDL on the 86 core tables whose constraint name is not declared in SQLAlchemy metadata. 43 total = 1 (0005) + 3 (0006) + 6 (0007) + 8 (0008) + 21 (0013) + 1 (0015) + 3 (0017). Includes 4 target tables outside the core (pricing.*, procurement.*).",
-      "cross_entity_edges": "Installed FK edges whose child and target tables both belong to the 86 core tables and whose child and parent map to different logical entities (52 entity ids), including both metadata and migration-only constraints. Deduplicated by (child_entity, parent_entity, child_table, child_columns, target_table, target_columns).",
+      "migration_only_fks": "FK constraints added by migration DDL on the 87 core tables whose constraint name is not declared in SQLAlchemy metadata. 43 total = 1 (0005) + 3 (0006) + 6 (0007) + 8 (0008) + 21 (0013) + 1 (0015) + 3 (0017). Includes 4 target tables outside the core (pricing.*, procurement.*).",
+      "cross_entity_edges": "Installed FK edges whose child and target tables both belong to the 87 core tables and whose child and parent map to different logical entities (52 entity ids), including both metadata and migration-only constraints. Deduplicated by (child_entity, parent_entity, child_table, child_columns, target_table, target_columns).",
       "entity_pairs": "Distinct (child_entity, parent_entity) pairs among cross_entity_edges: 135.",
       "name_drifted_metadata_fks": "Installed FKs whose DDL name differs from the SQLAlchemy metadata name. R-31 aligned the 4 I-05 rows to the installed 0044 names (inventory_balance/inventory_balance_bin/inventory_balance_lot tenant FKs pinned as *_tenant_id_fkey; consignment transfer-line FK pinned as the 63-char truncated fk_consignment_ownership_transfer_consignment_ownership_transfe), so this list is empty (0 rows). Counted as metadata declarations; the 43 migration-only rows stay distinct.",
       "source": "metadata = declared in app/modules/<module>/tables.py; migration = added by migration DDL under app/migrations/versions/; installed truth = phase2/expected-head-catalog.json."
@@ -18,11 +18,11 @@
       "cross_entity_migration_edges": 35,
       "distinct_entity_pairs": 135
     },
-    "metadata_fk_total_all_targets": 257,
+    "metadata_fk_total_all_targets": 259,
     "migration_only_fk_total": 43,
-    "installed_fk_total_expected": 300,
+    "installed_fk_total_expected": 302,
     "entity_count": 52,
-    "core_table_count": 86,
+    "core_table_count": 87,
     "name_drifted_metadata_fk_count": 0
   },
   "migration_only_fks": [

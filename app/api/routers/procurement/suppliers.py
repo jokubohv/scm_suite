@@ -7,13 +7,16 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request
 
-from app.api.deps import AuthContext, DbDep, PrincipalDep, get_request_auth, require_scope
-from app.core.security.errors import ForbiddenScope
+from app.api.deps import DbDep, PrincipalDep, require_scope
+from app.api.routers.procurement.access import require_session
+from app.modules.item_master.service import ItemMasterService
+from app.modules.item_master.tracking import ASSEMBLY_TYPES
+from app.modules.manufacturing.service import ManufacturingService
 from app.modules.procurement import supplier_catalog as catalog
 from app.modules.procurement import supplier_models as m
 from app.modules.procurement import supplier_orders as orders
 from app.modules.procurement import supplier_receiving as receiving
-from app.modules.procurement.supplier_store import SupplierStore, connection, order, sync
+from app.modules.procurement.supplier_store import Row, SupplierStore, connection, order, sync
 
 PREFIX = "/supplier-integrations"
 VENDOR_READ = "procurement.vendor.read"
@@ -23,13 +26,40 @@ PO_WRITE = "procurement.po.write"
 PO_APPROVE = "procurement.po.approve"
 
 
-async def _session(auth: Annotated[AuthContext | None, Depends(get_request_auth)]) -> None:
-    if auth and auth.kind != "bearer":
-        raise ForbiddenScope("Supplier operations require a user session")
-
-
 def _store(db: DbDep, principal: PrincipalDep) -> SupplierStore:
     return SupplierStore(db, principal.tenant_id, principal.app_user_id)
+
+
+async def _authorized_import(body: m.SupplierApply, principal: PrincipalDep) -> m.SupplierApply:
+    # A dependency runs before the route-level idempotency wrapper, including on replay.
+    if any(line.new_item_number for line in body.lines):
+        await require_scope("items.create")(principal)
+    if any(line.item_type_code in ASSEMBLY_TYPES for line in body.lines):
+        await require_scope("manufacturing.write")(principal)
+    return body
+
+
+async def _create_item(store: SupplierStore, line: m.SupplierMatch, part: Row) -> tuple[UUID, UUID | None]:
+    assembly = line.item_type_code in ASSEMBLY_TYPES
+    created = await ItemMasterService(store.db, store.tenant, app_user_id=store.actor).create_item(
+        {
+            "item_number": line.new_item_number,
+            "display_name": (part["name"] or part["code"])[:150],
+            "item_type_code": line.item_type_code,
+            "item_category_id": line.item_category_id,
+            "actor_id": store.actor,
+            "inventory": {"assembly_tracking_mode": line.tracking_mode} if assembly else {},
+            "purchasing": {},
+        }
+    )
+    item_id = UUID(str(created["id"]))
+    if not assembly:
+        return item_id, None
+    outsourced = line.item_type_code == "OUTSOURCED"
+    definition = await ManufacturingService(store.db, store.tenant, actor_id=store.actor).create_assembly_item(
+        {"item_id": item_id, "assembly_type": "OUTSOURCED" if outsourced else "STANDARD", "is_outsourced": outsourced}
+    )
+    return item_id, UUID(str(definition["id"]))
 
 
 def register(router: APIRouter, scopes: dict[tuple[str, str], str]) -> None:
@@ -41,8 +71,10 @@ def register(router: APIRouter, scopes: dict[tuple[str, str], str]) -> None:
             status_code=status,
             response_model=model,
             openapi_extra={"x-required-scopes": [scope, additional]} if additional else None,
-            dependencies=[Depends(_session), Depends(require_scope(scope))]
-            + ([Depends(require_scope(additional))] if additional else []),
+            dependencies=[
+                Depends(require_session),
+                Depends(require_scope(scope, related=(additional,) if additional else ())),
+            ],
         )
 
     @endpoint("POST", "/connections", m.SupplierConnection, VENDOR_WRITE, 201)
@@ -82,13 +114,22 @@ def register(router: APIRouter, scopes: dict[tuple[str, str], str]) -> None:
 
     @endpoint("POST", "/connections/{connection_id}/imports/preview", m.SupplierPreview, VENDOR_WRITE)
     async def preview_supplier_import(db: DbDep, principal: PrincipalDep, connection_id: UUID, body: m.SupplierImports):
-        return await catalog.match(_store(db, principal), connection_id, body)
+        view = await catalog.match(_store(db, principal), connection_id, body)
+        if not principal.permissions().has("items.create"):
+            view["allowed_choices"] = ["LINK"]
+        elif not principal.permissions().has("manufacturing.write"):
+            view["allowed_choices"] = [choice for choice in view["allowed_choices"] if choice not in ASSEMBLY_TYPES]
+        return view
 
-    @endpoint("POST", "/connections/{connection_id}/imports/apply", m.SupplierOffers, VENDOR_WRITE)
-    async def apply_supplier_import(db: DbDep, principal: PrincipalDep, connection_id: UUID, body: m.SupplierApply):
-        if any(line.new_item_number for line in body.lines):
-            await require_scope("items.create")(principal)
-        return await catalog.match(_store(db, principal), connection_id, body, apply=True)
+    @endpoint("POST", "/connections/{connection_id}/imports/apply", m.SupplierImported, VENDOR_WRITE)
+    async def apply_supplier_import(
+        db: DbDep,
+        principal: PrincipalDep,
+        connection_id: UUID,
+        body: Annotated[m.SupplierApply, Depends(_authorized_import)],
+    ):
+        async with db.begin_nested():
+            return await catalog.match(_store(db, principal), connection_id, body, create_item=_create_item)
 
     @endpoint("GET", "/connections/{connection_id}/offers", m.SupplierOffers, VENDOR_READ)
     async def supplier_offers(

@@ -3,11 +3,11 @@
 **Draft for review · Revision 2 · 2026-12-23 · baseline `main` @ `8058075` (clean after `git fetch`; matches `origin/master`)**
 **User choices:** SCM Suite core inventory model · design doc + ERD + machine-readable model · no migrations or application code changes.
 
-> This pack reconciles the **runtime inventory APIs** (995 paths / 1,282 operations; 1,263 scoped), the **as-built schema**
-> (86 core tables; 32 Alembic revisions/head `0032_currency_global_writes` at baseline, now 44/head `0044_reporting_completeness` after Phase 4 P4-1..P4-5 and tranche 2 reporting completeness), the **design intent**
+> This pack reconciles the **runtime inventory APIs** (1,023 paths / 1,312 operations; 1,293 scoped), the **as-built schema**
+> (87 core tables; 32 Alembic revisions/head `0032_currency_global_writes` at baseline, now 51/head `0051_receiving_requirements` including opt-in assembly tracking), the **design intent**
 > (`design/DATA-MODEL.md`, `design/ARCHITECTURE.md`) and the **Oracle NetSuite SCM reference**
 > (`set_N1734902`). It creates **52 logical entities** across 10 domains, **69 named relationships**,
-> **26 invariants** and **16 state machines**, mapping all **86 physical** core tables exactly once.
+> **26 invariants** and **16 state machines**, mapping all **87 physical** core tables exactly once.
 > The model is a design baseline, not a migration; the follow-on plan covers missing data, integrity fixes and
 > selective reorganisation.
 
@@ -20,7 +20,7 @@
 | **[INVENTORY-DATA-MODEL.md](INVENTORY-DATA-MODEL.md)** | The design: scope, conventions, domains, ledger spine, invariants, API/NetSuite differences, decisions. |
 | **[DATA-FLOWS.md](DATA-FLOWS.md)** | End-to-end data flows: actors, command → posting pipeline, **F-01..F-22** flow catalogue, 8 Mermaid diagrams, read/event/reversal flows, flow-to-API map, as-built gaps. |
 | **[inventory-erd.mmd](inventory-erd.mmd)** · **[inventory-erd.svg](inventory-erd.svg)** · **[ENTITY-CATALOGUE.md](ENTITY-CATALOGUE.md)** | ERD (Mermaid source + rendered vector preview; 39 entity boxes) and every entity's fields, identity, natural keys, source tables, API surface and lifecycle. |
-| **[inventory-data-model.json](inventory-data-model.json)** | Machine-readable model (52 entities, 69 principal relationships + 151-edge FK appendix over 135 entity pairs, 26 invariants, 16 state machines, enums, 86-table coverage, 15 decisions). |
+| **[inventory-data-model.json](inventory-data-model.json)** | Machine-readable model (52 entities, 69 principal relationships + 151-edge FK appendix over 135 entity pairs, 26 invariants, 16 state machines, enums, 87-table coverage, 15 decisions). |
 | **[API-REVIEW.md](API-REVIEW.md)** | Curated review of the APIs the model must serve; full evidence in [research/api-review.md](research/api-review.md). |
 | **[GAP-REMEDIATION-PLAN.md](GAP-REMEDIATION-PLAN.md)** | **After the model:** what is missing, what to fix, what to reorganise, in what order, with gates and acceptance. |
 | **[VALIDATION.md](VALIDATION.md)** / [validate_model.py](validate_model.py) | Reproducible checks and captured result. |
@@ -66,7 +66,7 @@ flowchart LR
 
 _Domain-level view; the entity-level ERD is [inventory-erd.mmd](inventory-erd.mmd) (39 entity boxes, 55 drawn relations; 69 in the JSON)._
 
-## What the API review says (baseline review, pre-Phase 0 highlights; current after tranche 2: 995 paths / 1,282 ops, 276 deprecated aliases, 0 skeletons, 765 writes = 745 required / 0 optional / 20 documented exemptions Idempotency-Key, If-Match 141 optional / 0 required over 107 paths with 0 gap paths (232 versioned GETs / 172 paths; 97 versioned-GET paths without If-Match; 32 If-Match paths without a versioned GET), DTO T0 1,265 responses / 836 addl-true and 651 requests / 319 addl-true / 0 loose)
+## What the API review says (baseline review, pre-Phase 0 highlights; after tranche 2: 995 paths / 1,282 ops, 276 deprecated aliases, 0 skeletons, 765 writes = 745 required / 0 optional / 20 documented exemptions Idempotency-Key, If-Match 141 optional / 0 required over 107 paths with 0 gap paths (232 versioned GETs / 172 paths; 97 versioned-GET paths without If-Match; 32 If-Match paths without a versioned GET), DTO T0 1,265 responses / 836 addl-true and 651 requests / 319 addl-true / 0 loose)
 
 _Historical baseline note: the bullets below are the pre-Phase 0 review at head 0032 (`8058075`); they are superseded by later phases and the backlog tranche. Current-state residuals are in [RESIDUAL-REGISTER.md](RESIDUAL-REGISTER.md), [BACKLOG-STATUS.md](BACKLOG-STATUS.md) and [BACKLOG-API-AUDIT.md](BACKLOG-API-AUDIT.md)._
 
@@ -182,7 +182,7 @@ python3 inventory-data-model/build_model.py       # regenerates JSON, ERD, entit
 python3 inventory-data-model/validate_model.py    # validates model, coverage, API surface, ERD and deliverables
 ```
 
-Result is captured in [VALIDATION.md](VALIDATION.md): **52/52 checks pass**, 86/86 tables mapped exactly once,
+Result is captured in [VALIDATION.md](VALIDATION.md): **52/52 checks pass**, 87/87 tables mapped exactly once,
 all 69 principal relationships resolve, the 151-edge FK appendix matches 135 entity pairs and the 43 migration-only constraints (35 cross-entity),
 all entity API surface families resolve to runtime paths, count state machines match the as-built engine transition
 dictionaries, and the ERD equals the generated model. This is **structural validation only** — no database was

@@ -31,7 +31,7 @@ from app.tests.utils.phase2_fixtures import (
 REPO_ROOT = Path(__file__).resolve().parents[3]
 MIGRATION_PATH = REPO_ROOT / "app" / "migrations" / "versions" / "0047_vendor_credit_location.py"
 HEAD = "0047_vendor_credit_location"
-FINAL_HEAD = "0050_carrier_tracking"
+FINAL_HEAD = "0051_receiving_requirements"
 PRIOR = "0046_outbox_relay"
 PRIOR_0045 = "0045_defaults_approval_rounds"
 FK_NAME = "fk_location_location_id"

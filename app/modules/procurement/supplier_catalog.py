@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Awaitable, Callable
 from datetime import timedelta
 from uuid import UUID
 
 from sqlalchemy.exc import IntegrityError
 
 from app.modules.item_master import tables as items
-from app.modules.item_master.service import ItemMasterService
+from app.modules.item_master.tracking import ASSEMBLY_TYPES, tracking_mode
 from app.modules.procurement import supplier_models as dto
 from app.modules.procurement import tables as t
 from app.modules.procurement.errors import DuplicateDocument, InvalidStateTransition, ValidationFailed
@@ -83,28 +84,42 @@ async def configure(store: SupplierStore, ident: UUID, data: dto.SupplierPatch) 
     return changed
 
 
-async def each_item(store: SupplierStore, item_id: UUID) -> Row:
-    item = await store.require(items.item, item_id)
+async def each_item(store: SupplierStore, item_id: UUID, *, lock: bool = False) -> Row:
+    item = await store.require(items.item, item_id, lock=lock)
     if not item["is_active"]:
         raise ValidationFailed("Inactive catalog item")
     if item["base_uom_id"]:
-        unit = await store.require(items.uom, item["base_uom_id"])
+        unit = await store.require(items.uom, item["base_uom_id"], lock=lock)
         if not unit["is_active"] or unit["code"].upper() not in {"EA", "EACH", "PCS", "PC"}:
             raise ValidationFailed("Supplier imports require individual pieces")
     return item
 
 
-async def match(store: SupplierStore, ident: UUID, data: dto.SupplierImports, *, apply: bool = False) -> Row:
+CreateItem = Callable[[SupplierStore, dto.SupplierMatch, Row], Awaitable[tuple[UUID, UUID | None]]]
+
+
+async def match(
+    store: SupplierStore, ident: UUID, data: dto.SupplierImports, *, create_item: CreateItem | None = None
+) -> Row:
+    apply = create_item is not None
     account = await store.enabled(ident)
     snapshots = await parts(account, [line.code for line in data.lines])
     if apply:
         await store.check_version(account)
+    manufacturing = await store.procurement._flag("manufacturing.enabled")
+    numbered = await store.procurement._flag("inventory.numbered.enabled")
     matches = []
+    proposals = []
+    numbers = [line.new_item_number for line in data.lines if line.new_item_number]
+    if len(numbers) != len(set(numbers)):
+        raise DuplicateDocument("Choose distinct new item numbers")
     for line in data.lines:
-        prior = await store.lookup(offer, connection_id=ident, code=line.code)
+        prior = await store.lookup(offer, connection_id=ident, code=line.code, lock=apply)
         if line.item_id:
-            item = await each_item(store, line.item_id)
-            link = await store.lookup(t.item_vendor, vendor_id=account["vendor_id"], item_id=line.item_id)
+            item = await each_item(store, line.item_id, lock=apply)
+            kind = (await store.require(items.item_type_definition, item["item_type_id"]))["code"]
+            mode = await tracking_mode(store.db, store.tenant, line.item_id)
+            link = await store.lookup(t.item_vendor, vendor_id=account["vendor_id"], item_id=line.item_id, lock=apply)
             if prior and (not link or prior["item_vendor_id"] != link["id"]):
                 raise InvalidStateTransition("A different item owns this listing")
             if link and link["is_inactive"]:
@@ -113,26 +128,61 @@ async def match(store: SupplierStore, ident: UUID, data: dto.SupplierImports, *,
         else:
             if prior or await store.lookup(items.item, item_number=line.new_item_number):
                 raise DuplicateDocument("Part or item number already linked")
-            matches.append((None, None, None))
-    token = digest(store.tenant, store.actor, ident, account["version"], data.lines, snapshots, matches)
+            category_version = None
+            if line.item_category_id:
+                category = await store.require(items.item_category, line.item_category_id, lock=apply)
+                if not category["is_active"]:
+                    raise ValidationFailed("Select an active primary category")
+                category_version = category["version"]
+            matches.append((category_version, None, None))
+            kind, mode = line.item_type_code, line.tracking_mode or "NONE"
+        missing = []
+        if not line.item_id and mode != "NONE" and not numbered:
+            missing.append("NUMBERING_DISABLED")
+        if not line.item_id and kind in ASSEMBLY_TYPES:
+            if not manufacturing:
+                missing.append("MANUFACTURING_DISABLED")
+            missing.append("BOM_FOR_BUILD")
+            if kind == "OUTSOURCED":
+                missing.append("OPERATION_AND_SERVICE_CHARGE")
+        proposals.append(
+            {
+                "code": line.code,
+                "item_id": line.item_id,
+                "item_type_code": kind,
+                "tracking_mode": mode,
+                "missing_setup": missing,
+            }
+        )
+    token = digest(
+        store.tenant,
+        store.actor,
+        ident,
+        account["version"],
+        data.model_dump(mode="json")["lines"],
+        snapshots,
+        matches,
+        proposals,
+    )
     if not apply:
-        return {"preview": token, "parts": snapshots}
+        choices = ["LINK", "INVENTORY"]
+        if numbered:
+            choices.append("SERIALIZED")
+        if manufacturing:
+            choices.extend(["ASSEMBLY", "OUTSOURCED"])
+        return {"preview": token, "parts": snapshots, "items": proposals, "allowed_choices": choices}
     if not isinstance(data, dto.SupplierApply) or token != data.preview:
         raise InvalidStateTransition("Preview changed. Review the current mapping.", code="STALE_PREVIEW")
     saved = []
-    for line, part, (_, link, prior) in zip(data.lines, snapshots, matches, strict=True):
+    for line, part, (_, link, prior), proposal in zip(data.lines, snapshots, matches, proposals, strict=True):
         item_id = line.item_id
         if not item_id:
-            created = await ItemMasterService(store.db, store.tenant, app_user_id=store.actor).create_item(
-                {
-                    "item_number": line.new_item_number,
-                    "display_name": (part["name"] or part["code"])[:150],
-                    "item_type_code": "INVENTORY",
-                    "inventory": {},
-                    "purchasing": {},
-                }
-            )
-            item_id = UUID(str(created["id"]))
+            assert create_item is not None
+            if "NUMBERING_DISABLED" in proposal["missing_setup"]:
+                raise InvalidStateTransition("Enable numbered inventory before import", code="NUMBERING_DISABLED")
+            item_id, assembly_id = await create_item(store, line, part)
+            await each_item(store, item_id)
+            proposal.update(item_id=item_id, assembly_item_id=assembly_id)
         if not link:
             link = await store.lookup(t.item_vendor, vendor_id=account["vendor_id"], item_id=item_id)
         if not link:
@@ -158,7 +208,7 @@ async def match(store: SupplierStore, ident: UUID, data: dto.SupplierImports, *,
             )
         await store.audit("linked", offer, row)
         saved.append(row)
-    return {"offers": saved}
+    return {"offers": saved, "items": proposals}
 
 
 async def offers(store: SupplierStore, ident: UUID, cursor: UUID | None, limit: int) -> Row:

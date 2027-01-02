@@ -327,6 +327,9 @@ async def get_transaction_details(id: str, principal: ReadDep, db: DbDep, line_i
 async def reverse_transaction(
     id: str, principal: TxReverseDep, db: DbDep, key: IdemDep = None, body: ReasonRequest | None = None
 ) -> dict[str, Any]:
+    from app.modules.procurement.receiving_policy import guard_raw_reversal
+
+    await guard_raw_reversal(db, principal.tenant_id, id)
     return await _ledger(db, principal).reverse(
         id, reason=(body.reason if body and body.reason else "reversal"), idempotency_key=key or ""
     )
@@ -336,7 +339,10 @@ async def reverse_transaction(
 async def generic_posting(
     body: PostingCommandIn, principal: TxPostDep, db: DbDep, key: IdemDep = None
 ) -> dict[str, Any]:
+    from app.modules.procurement.receiving_policy import guard_raw_receipt
+
     payload = body.model_dump(exclude_unset=True, mode="json")
+    await guard_raw_receipt(db, principal.tenant_id, payload)
     return await _ledger(db, principal).post(payload | {"idempotency_key": key})
 
     # --------------------------------------------------------------------------- adjustments ------

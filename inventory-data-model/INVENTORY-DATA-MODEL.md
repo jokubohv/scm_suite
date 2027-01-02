@@ -2,14 +2,14 @@
 
 **Status:** Draft for review — v1.0.0-draft, 2026-12-22
 **Baseline:** `/Users/jokubo/Documents/hive/scm_suite`, `main` @ `8058075` (matches `origin/master` after `git fetch`)
-**Scope:** core inventory — 86 physical tables in six PostgreSQL schemas
+**Scope:** core inventory — 87 physical tables in six PostgreSQL schemas
 **Machine-readable companion:** [`inventory-data-model.json`](inventory-data-model.json) · **ERD:** [`inventory-erd.mmd`](inventory-erd.mmd) ([rendered SVG](inventory-erd.svg)) · **Fields per entity:** [`ENTITY-CATALOGUE.md`](ENTITY-CATALOGUE.md)
 
 > This is a **design-level logical model grounded in the as-built system**, not a new migration.
 > It keeps the proven spines — tenant-first keys, append-only ledger, derived balances, numbered inventory,
 > snapshot counts, cost sub-ledger, ownership as a dimension — and makes their rules explicit.
 > It was originally reconciled to the runtime API at `8058075` and the 32-revision Alembic head
-> `0032_currency_global_writes`; **current as-built is head `0050_carrier_tracking` (50 revisions including supplier accounts, purchase intents, syncs and carrier observations)** — see
+> `0032_currency_global_writes`; **current as-built is head `0051_receiving_requirements` (51 revisions including supplier accounts, purchase intents, syncs and carrier observations)** — see
 > [STATUS.md](STATUS.md), [README.md](README.md) and [phase4/PHASE4-STATUS.md](phase4/PHASE4-STATUS.md) for the
 > current counts and closure state. Where the product still needs a decision, the decision is in
 > [`GAP-REMEDIATION-PLAN.md`](GAP-REMEDIATION-PLAN.md), not hidden in a table.
@@ -18,14 +18,14 @@
 
 ## 1. Executive summary
 
-The inventory core is **52 logical entities across 10 domains** covering **86 physical tables** and
+The inventory core is **52 logical entities across 10 domains** covering **87 physical tables** and
 **69 named relationships**, with **26 invariants** and **16 state machines** captured in the JSON model.
 Every physical core table is mapped exactly once in [`physical-coverage.md`](physical-coverage.md); the two
 additional entities, `DocumentLink` and `SourceDocumentType`, name the existing `platform.document_link` and
 the 0042 `platform.source_document_type` registry — the typed provenance mechanism that replaces the free-text
 provenance seams (ledger slice 0042 + boundary/backfill/gate completion in P4-3b; see [phase4/provenance.md](phase4/provenance.md)).
 
-Four planes replace the current ad-hoc collection of 86 tables:
+Four planes replace the current ad-hoc collection of 87 tables:
 
 | Plane | Entities | Rule |
 |---|---|---|
@@ -72,7 +72,7 @@ is internal accounting for an earlier snapshot, not evidence of live completenes
 
 ## 2. Scope and boundaries
 
-**In scope:** `item_master` (21 tables), `traceability` registry + numbered inventory (7 physical tables in one
+**In scope:** `item_master` (22 tables), `traceability` registry + numbered inventory (7 physical tables in one
 schema), `inventory_ledger` (22), `costing` (25), `counts` (6), `consigned` (5). These are the six modules
 whose rows define what stock exists, where it is, who owns it, what it costs and what happened to it.
 
@@ -137,7 +137,7 @@ existing tables, names or writable paths must change before the model can be cal
 
 | Domain | Entities (n) | Physical tables | What it owns |
 |---|---:|---:|---|
-| Item & unit context | 7 | 21 | Item record + type/settings/UoM/matrix/kit/category identity |
+| Item & unit context | 7 | 22 | Item record + type/settings/UoM/matrix/kit/category identity |
 | Storage & inventory status | 4 | 4 | Location hierarchy, zone, bin, status flags |
 | Lot & serial traceability | 3 | 3 | Lot identity, serial projection, append-only serial history |
 | Inventory ledger facts | 3 | 3 | Transaction header → line → detail |
@@ -149,8 +149,8 @@ existing tables, names or writable paths must change before the model can be cal
 | Cross-cutting links & read models | 2 (+views) | 2* (`platform.document_link`, `platform.source_document_type`) | Typed provenance + source-document registry; reporting views are separate projections |
 
 *`platform.document_link` and `platform.source_document_type` are existing platform tables outside the six-schema,
-86-table core coverage; they are the 51st and 52nd entities. The left-hand counts above the line total **86 core tables
-for 50 core entities**; adding both takes the model to 88 rows / 52 entities and is not part of the 86/86 coverage
+87-table core coverage; they are the 51st and 52nd entities. The left-hand counts above the line total **87 core tables
+for 50 core entities**; adding both takes the model to 89 rows / 52 entities and is not part of the 87/87 coverage
 claim. (Phase 4 P4-1 / `0041_group_average_consolidation` removed the repo-only `GroupAverageBalance` mirror
 entity/table: the group-average cost object is the canonical `(item, location_costing_group)` `ItemCost` row and the
 `/api/v1/group-average-balances` read derives from it. Phase 4 P4-3 / `0042_source_document_registry` added
@@ -163,7 +163,7 @@ The core ERD in [`inventory-erd.mmd`](inventory-erd.mmd) shows 39 principal enti
 relationships (those whose supporting endpoints are omitted). The JSON's `relationships` list is **selective** and
 carries enforcement labels (`fk`, `fk_migration`, `logical`, `derived`); the **complete as-built cross-entity FK
 edge set** is in `foreign_key_appendix` — **151 edges over 135 entity pairs** (116 metadata + 35 migration), plus **43 migration-only constraints**
-(35 of the 43 are cross-entity; 257 metadata + 43 = 300 installed core FKs at head 0050. The supplier and carrier tables add twelve non-core FKs to the installed oracle, raising its total from 874 to 886. R-31 aligned metadata FK names to the installed 0044 DDL names, so `name_drifted_metadata_fks` is now empty — metadata-only alignment, no rename migration). The appendix is generated
+(35 of the 43 are cross-entity; 259 metadata + 43 = 302 installed core FKs at head 0051. The supplier and carrier tables add twelve non-core FKs to the installed oracle, raising its total from 874 to 886. R-31 aligned metadata FK names to the installed 0044 DDL names, so `name_drifted_metadata_fks` is now empty — metadata-only alignment, no rename migration). The appendix is generated
 from [`verification/fk_edges.json`](verification/fk_edges.json) and checked by the validator.
 
 ### 5.1 Item & unit context
@@ -712,7 +712,7 @@ earlier snapshot; the model remains grounded in verified pages and does not clai
 | [`ENTITY-CATALOGUE.md`](ENTITY-CATALOGUE.md) | Every entity, attributes, source tables, API surface, lifecycle |
 | [`inventory-data-model.json`](inventory-data-model.json) | Machine-readable model: 52 entities, 69 relationships, 26 invariants, 16 state machines, enums, coverage, decisions |
 | [`inventory-erd.mmd`](inventory-erd.mmd) · [`inventory-erd.svg`](inventory-erd.svg) | Mermaid ERD source (39 entity boxes, 55 drawn relations; 69 in the JSON) + rendered vector preview |
-| [`physical-coverage.md`](physical-coverage.md) | One-to-one map from all 86 core tables to logical entities |
+| [`physical-coverage.md`](physical-coverage.md) | One-to-one map from all 87 core tables to logical entities |
 | [`API-REVIEW.md`](API-REVIEW.md) | Curated API review; full detail in [`research/api-review.md`](research/api-review.md) |
 | [`GAP-REMEDIATION-PLAN.md`](GAP-REMEDIATION-PLAN.md) | Missing-data / reorganisation plan, sequenced: gates, phases, owner decisions, acceptance |
 | [`research/model-audit.md`](research/model-audit.md) · [`research/netsuite-reference.md`](research/netsuite-reference.md) | Raw evidence behind the model |
@@ -722,7 +722,7 @@ earlier snapshot; the model remains grounded in verified pages and does not clai
 **Validation (run from repo root):** `python3 inventory-data-model/build_model.py && python3 inventory-data-model/validate_model.py`.
 The validator checks entity/relationship/state-machine references, exact match of the count state machines to the
 as-built engine transition dictionaries, JSON<->ERD consistency (including the expected relation count), complete
-86-table coverage against SQLAlchemy metadata, unique core-table mapping, API-path family presence, platform
+87-table coverage against SQLAlchemy metadata, unique core-table mapping, API-path family presence, platform
 `document_link` metadata and deliverable presence. It is a **structural** check: it does not query a database or
 call HTTP endpoints, and does not prove behavioural equivalence. Worktree status is checked separately with git.
 See [`VALIDATION.md`](VALIDATION.md).

@@ -1,4 +1,4 @@
-"""SQLAlchemy Core metadata for the 21 `item_master` tables (FS-01, DATA-MODEL §4).
+"""SQLAlchemy Core metadata for the 22 `item_master` tables (FS-01, DATA-MODEL §4).
 
 Migrations 0004/0005 compile this metadata into explicit PostgreSQL DDL; module repositories
 (`app.modules.item_master.repository`) query these tables with async SQLAlchemy Core. No ORM imports.
@@ -11,6 +11,7 @@ from sqlalchemy import (
     CheckConstraint,
     Column,
     DateTime,
+    DefaultClause,
     ForeignKeyConstraint,
     Index,
     Integer,
@@ -560,6 +561,17 @@ REVISION_0004_TABLES: tuple[Table, ...] = (
 
 REVISION_0005_TABLES: tuple[Table, ...] = (uom_conversion, item_uom)
 
-ALL_TABLES: tuple[Table, ...] = REVISION_0004_TABLES + REVISION_0005_TABLES
+assembly_tracking = mk(
+    "assembly_tracking",
+    [Column("item_id", UUID_T, nullable=False), Column("mode", Text, nullable=False)],
+    extra=[
+        UniqueConstraint("tenant_id", "item_id", name="uq_assembly_tracking_item"),
+        ForeignKeyConstraint(["tenant_id", "item_id"], ["item_master.item.tenant_id", "item_master.item.id"],
+                             name="fk_assembly_tracking_item"),
+        CheckConstraint("mode IN ('SERIAL','LOT','BOTH')", name="assembly_tracking_mode"),
+    ],
+)
+assembly_tracking.c.id.server_default = DefaultClause(text("gen_random_uuid()"))
+ALL_TABLES: tuple[Table, ...] = REVISION_0004_TABLES + REVISION_0005_TABLES + (assembly_tracking,)
 
-assert len(ALL_TABLES) == 21
+assert len(ALL_TABLES) == 22

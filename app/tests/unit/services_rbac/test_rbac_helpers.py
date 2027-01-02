@@ -13,8 +13,8 @@ from app.core.security.scopes import EffectivePermissions, ScopeRegistry
 
 def test_catalogue_counts_and_templates() -> None:
     registry = ScopeRegistry()
-    assert len(registry.catalogue.scopes) == 255
-    assert len(registry.catalogue.assignable_scopes()) == 241
+    assert len(registry.catalogue.scopes) == 256
+    assert len(registry.catalogue.assignable_scopes()) == 242
     assert len(registry.catalogue.role_templates) == 7
     assert len(registry.catalogue.sod_pairs) == 14
     assert registry.describe()["platform_only"] == 1

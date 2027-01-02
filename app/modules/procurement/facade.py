@@ -79,6 +79,20 @@ class ProcurementFacade:
     async def get_po(self, po_id: str | uuid.UUID) -> dict[str, Any]:
         return await self.service.get_purchase_order(po_id)
 
+    async def operation_charge(self, po_id: Any, line_id: Any, vendor_id: Any) -> dict[str, Any] | None:
+        """Lock the approved service line for manufacturing, excluding supplier custody."""
+        return await self.service._one(
+            """SELECT l.item_id, l.qty_ordered FROM procurement.purchase_order p
+               JOIN procurement.purchase_order_line l ON l.tenant_id=p.tenant_id AND l.purchase_order_id=p.id
+               WHERE p.tenant_id=:tenant_id AND p.id=:po AND p.vendor_id=:vendor AND l.id=:line
+                 AND p.status='APPROVED' AND p.po_type='STANDARD' AND NOT l.is_closed
+                 AND l.qty_cancelled=0 AND l.qty_received=0
+                 AND NOT EXISTS (SELECT 1 FROM procurement.supplier_order s
+                                 WHERE s.tenant_id=p.tenant_id AND s.purchase_order_id=p.id)
+               FOR UPDATE OF p,l""",
+            po=po_id, line=line_id, vendor=vendor_id,
+        )
+
     async def create_draft_po(
         self,
         lines: Sequence[Mapping[str, Any]],

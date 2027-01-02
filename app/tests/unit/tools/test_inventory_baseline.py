@@ -187,27 +187,27 @@ def test_load_expected_model_matches_phase0_targets() -> None:
     model = ib.load_expected_model(ib.DEFAULT_MODEL)
     assert model.loaded is True
     assert model.error is None
-    assert len(model.core_tables) == 86
-    assert len(set(model.core_tables)) == 86
+    assert len(model.core_tables) == 87
+    assert len(set(model.core_tables)) == 87
     assert all("." in table for table in model.core_tables)
     assert len(model.migration_only_fks) == 43
     assert model.artifact_counts == {
-        "core_tables": 86,
+        "core_tables": 87,
         "migration_only_fks": 43,
-        "metadata_fks": 257,
-        "installed_fks": 300,
+        "metadata_fks": 259,
+        "installed_fks": 302,
     }
     assert model.consistent_with_targets is True
     assert model.targets == {
-        "core_tables": 86,
+        "core_tables": 87,
         "core_partitions": 57,
         "migration_only_fks": 43,
-        "metadata_fks": 257,
-        "installed_fks": 300,
+        "metadata_fks": 259,
+        "installed_fks": 302,
     }
     report = model.to_report()
     assert report["loaded"] is True
-    assert report["expected_core_tables"] == 86
+    assert report["expected_core_tables"] == 87
     assert report["expected_migration_only_fks"] == 43
 
 
@@ -274,8 +274,8 @@ def test_diff_core_tables_match_with_outside_model_tables() -> None:
     )
     diff = ib.diff_core_tables(rows, model.core_tables)
     assert diff["status"] == "match"
-    assert diff["expected"] == 86
-    assert diff["installed_core_tables"] == 86
+    assert diff["expected"] == 87
+    assert diff["installed_core_tables"] == 87
     assert diff["installed_core_partitions"] == 1
     assert diff["missing"] == []
     assert diff["extra"] == []
@@ -302,7 +302,7 @@ def test_diff_core_tables_reports_missing_and_extra() -> None:
     assert diff["status"] == "mismatch"
     assert diff["missing"] == [missing_name]
     assert diff["extra"] == ["costing.unexpected_costing_table"]
-    assert diff["installed_core_tables"] == 86
+    assert diff["installed_core_tables"] == 87
 
 
 def test_diff_core_tables_unavailable_without_model() -> None:
@@ -499,22 +499,22 @@ def test_diff_migration_only_fks_unavailable_without_model() -> None:
 
 def test_diff_fk_totals_counts_local_only() -> None:
     model = ib.load_expected_model(ib.DEFAULT_MODEL)
-    assert ib.diff_fk_totals(model, _fk_totals_constraints(300, inherited=12)) == {
+    assert ib.diff_fk_totals(model, _fk_totals_constraints(302, inherited=12)) == {
         "status": "match",
-        "expected": 300,
-        "installed": 300,
+        "expected": 302,
+        "installed": 302,
         "delta": 0,
-        "expected_breakdown": {"metadata_fks": 257, "migration_only_fks": 43},
+        "expected_breakdown": {"metadata_fks": 259, "migration_only_fks": 43},
         "scope": (
             "Local FK constraints (pg_constraint.contype='f', conparentid=0) on relations "
             "in the six core schemas; inherited partition copies are excluded."
         ),
     }
-    short = ib.diff_fk_totals(model, _fk_totals_constraints(299))
+    short = ib.diff_fk_totals(model, _fk_totals_constraints(301))
     assert short["status"] == "mismatch"
-    assert short["installed"] == 299
+    assert short["installed"] == 301
     assert short["delta"] == -1
-    too_many = ib.diff_fk_totals(model, _fk_totals_constraints(301))
+    too_many = ib.diff_fk_totals(model, _fk_totals_constraints(303))
     assert too_many["status"] == "mismatch"
     assert too_many["delta"] == 1
 
@@ -769,7 +769,7 @@ def test_build_summary_uses_expected_and_diff_counts() -> None:
     summary = ib.build_summary(
         expected=model,
         alembic_section={"status": "match", "installed": ["0032_x"], "repo_head": "0032_x"},
-        table_diff={"status": "match", "expected": 86, "installed_core_tables": 86, "missing": [], "extra": []},
+        table_diff={"status": "match", "expected": 87, "installed_core_tables": 87, "missing": [], "extra": []},
         partition_diff={
             "status": "match",
             "expected_total": 57,
@@ -786,18 +786,18 @@ def test_build_summary_uses_expected_and_diff_counts() -> None:
             "missing": [],
             "definition_mismatches": [],
         },
-        fk_totals={"status": "match", "expected": 300, "installed": 300, "delta": 0},
+        fk_totals={"status": "match", "expected": 302, "installed": 302, "delta": 0},
         probes=ib.probe_summary([{"id": "X", "status": "ok", "count": 0}]),
     )
     assert summary["observational_only"] is True
     assert summary["expected_model_loaded"] is True
     assert summary["expected"] == {
-        "core_tables": 86,
+        "core_tables": 87,
         "core_partitions": 57,
         "migration_only_fks": 43,
-        "installed_fks": 300,
+        "installed_fks": 302,
     }
-    assert summary["core_tables"] == {"status": "match", "installed": 86, "missing": 0, "extra": 0}
+    assert summary["core_tables"] == {"status": "match", "installed": 87, "missing": 0, "extra": 0}
     assert summary["core_partitions"]["installed"] == 57
     assert summary["migration_only_fks"]["matched"] == 43
     assert summary["installed_fks"]["delta"] == 0
@@ -995,7 +995,7 @@ def test_aggregate_grants_collapses_privileges_per_table_and_grantee() -> None:
 def test_discover_repo_alembic_head_real_and_synthetic(tmp_path: Path) -> None:
     real_head = ib.discover_repo_alembic_head(ib.DEFAULT_VERSIONS_DIR)
     assert real_head is not None
-    assert real_head.startswith("0050_")
+    assert real_head.startswith("0051_")
     (tmp_path / "0001_a.py").write_text('revision = "0001_a"\ndown_revision = None\n', encoding="utf-8")
     (tmp_path / "0002_b.py").write_text('revision = "0002_b"\ndown_revision = "0001_a"\n', encoding="utf-8")
     assert ib.discover_repo_alembic_head(tmp_path) == "0002_b"

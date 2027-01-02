@@ -30,8 +30,8 @@ TENANT_SCOPE_SYSTEM = "SYSTEM"
 
 #: RBAC policy expected by ``design/permissions.json`` v1.x (validated, never silently relaxed).
 EXPECTED_CATALOGUE_COUNTS: dict[str, int] = {
-    "scopes": 255,
-    "assignable_scopes": 241,
+    "scopes": 256,
+    "assignable_scopes": 242,
     "platform_only": 1,
     "service_only": 13,
     "aliases": 1,
@@ -43,7 +43,7 @@ EXPECTED_CATALOGUE_COUNTS: dict[str, int] = {
 #: Documented role-template sizes (design/permissions.json + DATA-MODEL §21.2). Used as a warning
 #: if the authoritative catalogue drifts; hard validation uses the catalogue's own ``counts`` block.
 DOCUMENTED_ROLE_SIZES: dict[str, int] = {
-    "admin": 241,
+    "admin": 242,
     "planner": 50,
     "buyer": 71,
     # BUG-021/m8: dead traceability.numbered.manage removed from the template (80 scopes).

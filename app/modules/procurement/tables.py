@@ -1,4 +1,4 @@
-"""SQLAlchemy Core metadata for the 34 ``procurement`` tables (FS-08, DATA-MODEL §10).
+"""SQLAlchemy Core metadata for the 37 ``procurement`` tables (FS-08, DATA-MODEL §10).
 
 Migrations ``0015_procurement_vendors`` / ``0016_procurement_ordering`` / ``0017_procurement_billing`` /
 ``0049_supplier_integrations`` / ``0050_carrier_tracking``
@@ -38,6 +38,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 
 from app.migrations.base import NAMING_CONVENTION
+from app.modules.procurement.receiving_tables import register_receiving_tables
 from app.modules.procurement.supplier_tables import register_supplier_tables
 
 metadata = MetaData(schema="procurement", naming_convention=NAMING_CONVENTION)
@@ -997,8 +998,9 @@ carrier_tracking = mk(
     indexes=[("due", "next_poll_at")],
 )
 REVISION_0050_TABLES = (carrier_tracking,)
+REVISION_0051_TABLES = register_receiving_tables(mk, _fk)
 ALL_TABLES: tuple[Table, ...] = (
-    REVISION_0015_TABLES + REVISION_0016_TABLES + REVISION_0017_TABLES + REVISION_0049_TABLES + REVISION_0050_TABLES
+    REVISION_0015_TABLES + REVISION_0016_TABLES + REVISION_0017_TABLES + REVISION_0049_TABLES + REVISION_0050_TABLES + REVISION_0051_TABLES
 )
 
 #: Procurement documents are append-only at the *service* level (posted corrections use credits/

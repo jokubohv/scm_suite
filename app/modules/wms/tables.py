@@ -460,6 +460,11 @@ receiving_order = mk(
     indexes=[("status", "status"), ("location", "location_id"), ("receipt", "item_receipt_id")],
 )
 
+# 0024 compiles this definition at migration time. Freeze its original columns so
+# a fresh install and a 0050 upgrade both add the new flag at the end in 0051.
+_receiving_order_0024 = receiving_order.to_metadata(MetaData())
+receiving_order.append_column(Column("putaway_after_post", Boolean, nullable=False, server_default=text("false")))
+
 receiving_order_line = mk(
     "receiving_order_line",
     [
@@ -986,7 +991,7 @@ REVISION_0023_TABLES: tuple[Table, ...] = (
 REVISION_0024_TABLES: tuple[Table, ...] = (
     inbound_shipment,
     inbound_shipment_line,
-    receiving_order,
+    _receiving_order_0024,
     receiving_order_line,
     putaway_task,
     putaway_task_line,
@@ -1010,7 +1015,9 @@ REVISION_0025_TABLES: tuple[Table, ...] = (
     warehouse_cart,
     device_session,
 )
-ALL_TABLES: tuple[Table, ...] = REVISION_0023_TABLES + REVISION_0024_TABLES + REVISION_0025_TABLES
+ALL_TABLES: tuple[Table, ...] = REVISION_0023_TABLES + tuple(
+    receiving_order if t is _receiving_order_0024 else t for t in REVISION_0024_TABLES
+) + REVISION_0025_TABLES
 
 #: System-rule catalogue seeded by ``0023_wms_setup`` (per tenant).
 SYSTEM_RULE_SEEDS: tuple[tuple[str, str, str, bool, str], ...] = (

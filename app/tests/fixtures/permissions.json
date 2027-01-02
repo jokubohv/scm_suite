@@ -1854,6 +1854,16 @@
       "owner_feature_set": "FS-08"
     },
     {
+      "scope": "procurement.receiving.manage",
+      "domain": "procurement",
+      "action": "manage",
+      "requires_approval": false,
+      "platform_only": false,
+      "service_only": false,
+      "assignable": true,
+      "owner_feature_set": "FS-08"
+    },
+    {
       "scope": "procurement.requisition.approve",
       "domain": "procurement",
       "action": "approve",
@@ -2738,6 +2748,7 @@
         "procurement.receipt.read",
         "procurement.receipt.reverse",
         "procurement.receipt.write",
+        "procurement.receiving.manage",
         "procurement.request.approve",
         "procurement.request.read",
         "procurement.request.write",
@@ -3337,8 +3348,8 @@
   ],
   "route_guard_test": "app/tests/security/test_route_scope_coverage.py",
   "counts": {
-    "scopes": 255,
-    "assignable_scopes": 241,
+    "scopes": 256,
+    "assignable_scopes": 242,
     "platform_only": 1,
     "service_only": 13,
     "aliases": 1,
@@ -3366,7 +3377,7 @@
       "planning": 6,
       "platform": 23,
       "pricing": 10,
-      "procurement": 46,
+      "procurement": 47,
       "quality": 11,
       "reorder_reminders": 1,
       "replenishment": 6,

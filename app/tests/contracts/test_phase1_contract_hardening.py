@@ -178,11 +178,11 @@ def test_write_idempotency_headers_match_runtime_and_have_no_duplicates(
             continue
         declared = headers(operation)
         states["absent" if not declared else ("required" if declared[0][1] else "optional")] += 1
-    # 777 write operations: every mutating write requires Idempotency-Key (756); the 21 writes
+    # 781 write operations: every mutating write requires Idempotency-Key (760); the 21 writes
     # without a header are the documented exemptions (read-only POST commands, auth/session, MCP,
     # single-use invitation acceptance, pre-tenant bootstrap). No optional headers remain.
     # The contract mirrors runtime exactly.
-    assert dict(states) == {"required": 756, "absent": 21}
+    assert dict(states) == {"required": 760, "absent": 21}
 
 
 def test_target_scopes_are_single_and_catalogued(aggregate_ops: dict, runtime_ops: dict) -> None:
@@ -243,7 +243,7 @@ def test_runtime_scope_metadata_matches_contract_for_mounted_operations(
         if scopes:
             assert operation.get("x-required-scopes") == scopes, key
             checked += 1
-    assert checked == 1286, "all scoped runtime ops must publish x-required-scopes matching the contract"
+    assert checked == 1293, "all scoped runtime ops must publish x-required-scopes matching the contract"
 
 
 def test_runtime_allowlist_metadata_matches_contract_for_mounted_operations(

@@ -69,12 +69,12 @@ def test_baseline_cli_against_migrated_database(tmp_path: Path) -> None:
     assert report["model_expected"]["loaded"] is True
     diffs = report["expected_vs_installed"]
     assert diffs["core_tables"]["status"] == "match"
-    assert diffs["core_tables"]["installed_core_tables"] == 86
+    assert diffs["core_tables"]["installed_core_tables"] == 87
     assert diffs["core_partitions"]["expected_total"] == 57
     assert diffs["migration_only_fks"]["status"] == "match"
     assert diffs["migration_only_fks"]["installed_matched"] == 43
     assert diffs["fk_totals"]["status"] == "match"
-    assert diffs["fk_totals"]["installed"] == 300
+    assert diffs["fk_totals"]["installed"] == 302
 
     probes = report["probes"]
     assert probes["summary"]["total"] == len(report["probes"]["items"])
@@ -96,6 +96,6 @@ def test_baseline_cli_against_migrated_database(tmp_path: Path) -> None:
     assert report["installed"]["summary"]["row_counts_enabled"] is False
     assert all(row["row_count"] is None for row in report["installed"]["tables"])
     assert all(row["row_count_status"] == "skipped" for row in report["installed"]["tables"])
-    assert report["installed"]["summary"]["core_tables"] == 86
-    assert report["installed"]["constraints"]["summary"]["local_foreign_keys"] == 300
+    assert report["installed"]["summary"]["core_tables"] == 87
+    assert report["installed"]["constraints"]["summary"]["local_foreign_keys"] == 302
     assert report["installed"]["rls"]["summary"]["core_parents_without_rls"] == 0

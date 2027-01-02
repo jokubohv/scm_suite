@@ -163,6 +163,10 @@ a known current deviation, not part of the target.
 
 ### 3.1 Receipt → stock → bill/landed cost (F-02/F-03)
 
+**0051 implementation update.** Supplier import changes the catalogue. No balance changes at import, carrier delivery or supplier confirmation. For an opted-in item, purchase approval pins an immutable receiving revision on each applicable line. The receipt references the PO line, which resolves the policy for every partial delivery. Existing counts and earlier approvals retain their original treatment. Blanket orders use the released order. Drop-shipped lines cannot generate a local controlled receipt.
+
+The warehouse and procurement count paths converge before T-01. A controlled count reserves open quantity in PENDING_POSTING. Evidence belongs to a receipt line or inventory detail. A correction ends the previous check. Installed identities consume no component stock. Quality supplies inspection decisions. Acceptance permits the normal posting transaction to update the PO and inventory and create requested putaway tasks. Void releases the count, while reversal unwinds putaway and T-01 with T-02 and closes active evidence. Manufacturing owns linked operation output through a build. The [operating guide](../deployment/ASSEMBLY-RECEIVING.md) describes the exact limits and authorities.
+
 ```mermaid
 sequenceDiagram
     participant PO as Purchase order (procurement)
