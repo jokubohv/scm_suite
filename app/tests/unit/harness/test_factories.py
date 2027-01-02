@@ -150,7 +150,7 @@ def test_role_factory_matches_authoritative_templates() -> None:
     admin = make_role("admin")
     assert admin.system is True and admin.editable is False and admin.cloneable is True
     assert admin.scopes == scopes_for_role("admin")
-    assert len(admin.scopes) == 241
+    assert len(admin.scopes) == 242
     readonly = make_role("readonly")
     assert readonly.code == "readonly"
     assert "items.read" in readonly.scopes

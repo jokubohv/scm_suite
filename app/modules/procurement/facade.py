@@ -79,6 +79,20 @@ class ProcurementFacade:
     async def get_po(self, po_id: str | uuid.UUID) -> dict[str, Any]:
         return await self.service.get_purchase_order(po_id)
 
+    async def operation_charge(self, po_id: Any, line_id: Any, vendor_id: Any) -> dict[str, Any] | None:
+        """Lock the approved service line for manufacturing, excluding supplier custody."""
+        return await self.service._one(
+            """SELECT l.item_id, l.qty_ordered FROM procurement.purchase_order p
+               JOIN procurement.purchase_order_line l ON l.tenant_id=p.tenant_id AND l.purchase_order_id=p.id
+               WHERE p.tenant_id=:tenant_id AND p.id=:po AND p.vendor_id=:vendor AND l.id=:line
+                 AND p.status='APPROVED' AND p.po_type='STANDARD' AND NOT l.is_closed
+                 AND l.qty_cancelled=0 AND l.qty_received=0
+                 AND NOT EXISTS (SELECT 1 FROM procurement.supplier_order s
+                                 WHERE s.tenant_id=p.tenant_id AND s.purchase_order_id=p.id)
+               FOR UPDATE OF p,l""",
+            po=po_id, line=line_id, vendor=vendor_id,
+        )
+
     async def create_draft_po(
         self,
         lines: Sequence[Mapping[str, Any]],
@@ -109,7 +123,14 @@ class ProcurementFacade:
     async def get_open_po_supply(
         self, item_id: str, location_id: str | None = None, date_from: str | None = None, date_to: str | None = None
     ) -> dict[str, Any]:
-        clauses = ["po.tenant_id = :tenant_id", "pol.item_id = :item", f"po.status IN {OPEN_PO_STATUSES!r}"]
+        clauses = [
+            "po.tenant_id = :tenant_id",
+            "pol.item_id = :item",
+            f"po.status IN {OPEN_PO_STATUSES!r}",
+            # Supplier-held components cannot satisfy any local warehouse's demand.
+            "NOT EXISTS (SELECT 1 FROM procurement.supplier_order so "
+            "WHERE so.tenant_id = po.tenant_id AND so.purchase_order_id = po.id)",
+        ]
         params: dict[str, Any] = {"item": uuid.UUID(str(item_id))}
         if location_id:
             clauses.append(

@@ -609,7 +609,7 @@ All provided contracts are semver'd; changes are additive within a major version
 - Only installed fields add category and type checks on technical saves and mandatory component
   checks in configuration validation, work order creation or release and direct build creation.
   See [the rollout and compatibility notes](../design/ATTRIBUTE-LIBRARIES.md).
-- The aggregate now covers 1,000 paths and 1,287 operations, with 746 keyed operations and 21 exemptions.
+- The aggregate now covers 1,017 paths and 1,305 operations, with 756 keyed operations and 21 exemptions.
 
 ## Post-E2E follow-ups — 2026-12-30 (F6 vendor-credit explicit location; migration 0047)
 

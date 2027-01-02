@@ -30,11 +30,11 @@ def test_fk_appendix_is_current_and_covers_post_phase2_metadata_fks() -> None:
     committed = json.loads(FK_EDGES.read_text(encoding="utf-8"))
     assert committed == expected, "fk_edges.json is stale; run tools/refresh_fk_appendix.py"
     meta = committed["meta"]
-    assert meta["oracle_head"] == "0048_attribute_libraries"
+    assert meta["oracle_head"] == "0051_receiving_requirements"
     assert meta["migration_only_fk_total"] == 43
-    assert meta["metadata_fk_total_all_targets"] == 257
-    assert meta["installed_fk_total_expected"] == 300
-    assert meta["core_table_count"] == 86
+    assert meta["metadata_fk_total_all_targets"] == 259
+    assert meta["installed_fk_total_expected"] == 302
+    assert meta["core_table_count"] == 87
     assert meta["name_drifted_metadata_fk_count"] == 0
     counts = meta["counts"]
     assert counts == {
@@ -80,7 +80,7 @@ def test_fk_appendix_edges_are_well_formed() -> None:
 
 
 def test_metadata_fk_names_match_installed_ddl_and_pin_r31_alignment() -> None:
-    """R-31: all 257 metadata FK names match the installed 0043 DDL names (no rename migration)."""
+    """R-31: all 259 metadata FK names match the installed 0051 DDL names (no rename migration)."""
     meta_fks = tool._metadata_fks()
     core = tool._load_model_helpers().load_core_tables()
     oracle = json.loads(tool.ORACLE.read_text(encoding="utf-8"))

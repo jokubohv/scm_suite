@@ -2,7 +2,7 @@
 
 The 62 operations historically declared with the canonical ``{id}`` placeholder are mounted as
 behaviour-preserving aliases of the existing handlers (concrete URLs unchanged). This suite proves the
-runtime surface matches the implementation-backed contract for all 151 FS-08 operations, and exercises
+runtime surface matches the implementation-backed contract for all 176 FS-08 operations, and exercises
 representative canonical routes for auth, tenant isolation and validation.
 """
 
@@ -50,7 +50,7 @@ def test_every_declared_fs08_operation_is_mounted() -> None:
     mounted = _mounted_operations()
     missing = sorted(set(declared) - set(mounted))
     assert missing == [], f"declared but unmounted FS-08 operations: {missing}"
-    assert len(declared) == len(mounted) == len(ROUTE_SCOPES) == 151
+    assert len(declared) == len(mounted) == len(ROUTE_SCOPES) == 176
     for operation, spec in declared.items():
         assert spec.get("x-implemented") is True, operation
         assert spec.get("x-skeleton") is not True, operation

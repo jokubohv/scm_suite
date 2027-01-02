@@ -1,4 +1,4 @@
-"""SQLAlchemy Core metadata for the 44 ``manufacturing`` tables (FS-09 + Δ-CFG/Δ-REUSE).
+"""SQLAlchemy Core metadata for the ``manufacturing`` tables (FS-09 + Δ-CFG/Δ-REUSE).
 
 Migrations ``0018_manufacturing_master`` / ``0019_manufacturing_routing`` / ``0020_manufacturing_execution`` / ``0048_attribute_libraries``
 compile this metadata into explicit PostgreSQL DDL. Module services query it with async SQL Core; the
@@ -1426,4 +1426,17 @@ EXECUTION_TABLES = (
 
 LIBRARY_TABLES = (attribute_library, attribute_binding)
 
-ALL_TABLES = MASTER_TABLES + ROUTING_TABLES + EXECUTION_TABLES + LIBRARY_TABLES
+# Separate from EXECUTION_TABLES, which is compiled by historical migration 0020.
+operation_charge_line = mk(
+    "operation_charge_line",
+    [Column("operation_id", UUID_T, nullable=False), Column("purchase_order_line_id", UUID_T, nullable=False)],
+    extra=[
+        UniqueConstraint("tenant_id", "operation_id", name="uq_operation_charge_line_operation"),
+        UniqueConstraint("tenant_id", "purchase_order_line_id", name="uq_operation_charge_line_po_line"),
+        _fk("operation_id", "manufacturing", "outsourced_operation"),
+        _fk("purchase_order_line_id", "procurement", "purchase_order_line"),
+    ],
+)
+OPERATION_CHARGE_TABLES = (operation_charge_line,)
+
+ALL_TABLES = MASTER_TABLES + ROUTING_TABLES + EXECUTION_TABLES + LIBRARY_TABLES + OPERATION_CHARGE_TABLES

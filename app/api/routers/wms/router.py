@@ -822,7 +822,19 @@ async def complete_receiving_order(
         _raise(exc)
 
 
-@router.post("/receiving-orders/{id}/reverse-receipt", response_model=ReceivingReverseOut, dependencies=[Depends(require_scope(WMS_RECEIVE))])
+async def _require_receipt_reversal(id: str, db: DbDep, principal: PrincipalDep) -> None:
+    # Dependencies precede the route's durable replay guard, including after a grant is revoked.
+    try:
+        if await _service(db, principal).controlled_order(id):
+            await require_scope("procurement.receipt.reverse")(principal)
+    except WmsError as exc:
+        _raise(exc)
+
+
+@router.post(
+    "/receiving-orders/{id}/reverse-receipt", response_model=ReceivingReverseOut,
+    dependencies=[Depends(require_scope(WMS_RECEIVE)), Depends(_require_receipt_reversal)],
+)
 async def reverse_receiving_order(
     id: str, db: DbDep, principal: PrincipalDep, body: CancelTaskIn | None = Body(default=None),
     idempotency_key: IdempotencyHeader = None,

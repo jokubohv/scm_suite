@@ -1,0 +1,353 @@
+{
+  "title": "Assembly receiving",
+  "basis": "SCM receiving API · Synthetic data · Penpot readback 2027-01-02T02:24:38.740Z · [API and rollout](../../../deployment/ASSEMBLY-RECEIVING.md) · [Design and flows](../../ASSEMBLY-RECEIVING.md)",
+  "screens": {
+    "dock": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-3023dfcfa0ed&frame-id=50f0cc48-74c8-8067-8009-3023e29bab76&zoom=fit",
+      "purpose": "Separate carrier delivery from the three units still open on the PO."
+    },
+    "count": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-3023dfcfa0ed&frame-id=50f0cc48-74c8-8067-8009-3023e299522b&zoom=fit",
+      "purpose": "Confirm two distinct chassis serials at IN-02. Keep one unit open after posting."
+    },
+    "checks": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-3023dfcfa0ed&frame-id=50f0cc48-74c8-8067-8009-3023e297677b&zoom=fit",
+      "purpose": "Locate the socket mismatch and missing certificate for this receipt line."
+    },
+    "mismatch": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-3023dfcfa0ed&frame-id=50f0cc48-74c8-8067-8009-3023e294e9d1&zoom=fit",
+      "purpose": "Identify the SP3 label against the required SP5 socket for SR-202."
+    },
+    "correct": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-3023dfcfa0ed&frame-id=50f0cc48-74c8-8067-8009-3023e29258c9&zoom=fit",
+      "purpose": "Verify CPU-772 matches SP5. Saving preserves the earlier reading."
+    },
+    "cert": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-3023dfcfa0ed&frame-id=50f0cc48-74c8-8067-8009-3023e28fe63f&zoom=fit",
+      "purpose": "Quality verifies the external copy of COC-808, its digest, expiry and coverage of both chassis."
+    },
+    "quality": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-3023dfcfa0ed&frame-id=50f0cc48-74c8-8067-8009-3023e28ce840&zoom=fit",
+      "purpose": "Compare both observed power readings with Q7 before deciding."
+    },
+    "passed": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-3023dfcfa0ed&frame-id=50f0cc48-74c8-8067-8009-3023e28a489a&zoom=fit",
+      "purpose": "Confirm the inspection result while the receipt remains unposted."
+    },
+    "post": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-3023dfcfa0ed&frame-id=50f0cc48-74c8-8067-8009-3023e28472af&zoom=fit",
+      "purpose": "Review the two units, destination and remaining balance before posting."
+    },
+    "receipt": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-3023dfcfa0ed&frame-id=50f0cc48-74c8-8067-8009-3023e27bb4ed&zoom=fit",
+      "purpose": "Confirm two servers posted, one open and zero additional components."
+    },
+    "history": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-3023dfcfa0ed&frame-id=50f0cc48-74c8-8067-8009-3023e276f0fe&zoom=fit",
+      "purpose": "Trace the processor, drives and memory lot installed in SR-202."
+    },
+    "failed": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-3023dfcfa0ed&frame-id=50f0cc48-74c8-8067-8009-3023e273d433&zoom=fit",
+      "purpose": "Keep SR-202 separate after its power test exceeds the maximum by 21 W."
+    },
+    "recount": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-3023dfcfa0ed&frame-id=50f0cc48-74c8-8067-8009-3023e270df1e&zoom=fit",
+      "purpose": "Review the effect of voiding the entire pending count."
+    },
+    "void": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-3023dfcfa0ed&frame-id=50f0cc48-74c8-8067-8009-3023e26d85a3&zoom=fit",
+      "purpose": "Confirm released reservations, retained evidence and zero movement."
+    },
+    "denied": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-3023dfcfa0ed&frame-id=50f0cc48-74c8-8067-8009-3023e26b6d0b&zoom=fit",
+      "purpose": "Review the saved decision without posting."
+    },
+    "phoneDock": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-3023dfcfa0ed&frame-id=50f0cc48-74c8-8067-8009-3023e268c19e&zoom=fit",
+      "purpose": "Retain SR-201 and prompt for a second scan."
+    },
+    "phoneCount": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-3023dfcfa0ed&frame-id=50f0cc48-74c8-8067-8009-3023e265a21c&zoom=fit",
+      "purpose": "Check both serials and the open PO balance before sending."
+    },
+    "phoneLost": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-3023dfcfa0ed&frame-id=50f0cc48-74c8-8067-8009-3023e262eab3&zoom=fit",
+      "purpose": "Keep both scans during an uncertain response."
+    },
+    "phoneCheck": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-3023dfcfa0ed&frame-id=50f0cc48-74c8-8067-8009-3023e25f1a3c&zoom=fit",
+      "purpose": "Identify the earlier accepted count before attempting another submission."
+    },
+    "phoneSaved": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-3023dfcfa0ed&frame-id=50f0cc48-74c8-8067-8009-3023e257d8aa&zoom=fit",
+      "purpose": "Confirm IR-2071 has two pending units and zero posted units."
+    }
+  },
+  "journeys": [
+    {
+      "name": "Record a partial delivery and check both units",
+      "context": "Receiver · Desktop · Preserve PO-1842, package 08, chassis SR-201 and SR-202. Exercise cancel and discard. Correct a misread label, verify COC-808 and hand off to Quality.",
+      "start": "dock",
+      "end": "quality",
+      "steps": [
+        {
+          "control": "Count this package",
+          "via": "50f0cc48-74c8-8067-8009-3023e56f0341#0",
+          "to": "count",
+          "expect": "Confirm two distinct chassis serials at IN-02. Keep one unit open after posting."
+        },
+        {
+          "control": "Cancel",
+          "via": "50f0cc48-74c8-8067-8009-3023e6e298e4#0",
+          "to": "dock",
+          "expect": "Separate carrier delivery from the three units still open on the PO."
+        },
+        {
+          "control": "Count this package",
+          "via": "50f0cc48-74c8-8067-8009-3023e56f0341#0",
+          "to": "count",
+          "expect": "Confirm two distinct chassis serials at IN-02. Keep one unit open after posting."
+        },
+        {
+          "control": "Save count and check",
+          "via": "50f0cc48-74c8-8067-8009-3023e6e52d45#0",
+          "to": "checks",
+          "expect": "Locate the socket mismatch and missing certificate for this receipt line."
+        },
+        {
+          "control": "Resolve CPU mismatch",
+          "via": "50f0cc48-74c8-8067-8009-3023e8882ac1#0",
+          "to": "mismatch",
+          "expect": "Identify the SP3 label against the required SP5 socket for SR-202."
+        },
+        {
+          "control": "Back to checks",
+          "via": "50f0cc48-74c8-8067-8009-3023ea539889#0",
+          "to": "checks",
+          "expect": "Locate the socket mismatch and missing certificate for this receipt line."
+        },
+        {
+          "control": "Resolve CPU mismatch",
+          "via": "50f0cc48-74c8-8067-8009-3023e8882ac1#0",
+          "to": "mismatch",
+          "expect": "Identify the SP3 label against the required SP5 socket for SR-202."
+        },
+        {
+          "control": "Rescan CPU label",
+          "via": "50f0cc48-74c8-8067-8009-3023ea56cd0e#0",
+          "to": "correct",
+          "expect": "Verify CPU-772 matches SP5. Saving preserves the earlier reading."
+        },
+        {
+          "control": "Discard scan",
+          "via": "50f0cc48-74c8-8067-8009-3023f1b96f85#0",
+          "to": "mismatch",
+          "expect": "Identify the SP3 label against the required SP5 socket for SR-202."
+        },
+        {
+          "control": "Rescan CPU label",
+          "via": "50f0cc48-74c8-8067-8009-3023ea56cd0e#0",
+          "to": "correct",
+          "expect": "Verify CPU-772 matches SP5. Saving preserves the earlier reading."
+        },
+        {
+          "control": "Save corrected scan",
+          "via": "50f0cc48-74c8-8067-8009-3023f1bc2ecd#0",
+          "to": "cert",
+          "expect": "Quality verifies the external copy of COC-808, its digest, expiry and coverage of both chassis."
+        },
+        {
+          "control": "Confirm and inspect",
+          "via": "50f0cc48-74c8-8067-8009-3023f330fce2#0",
+          "to": "quality",
+          "expect": "Compare both observed power readings with Q7 before deciding."
+        }
+      ],
+      "play": "Observed the listed destinations in the same Penpot viewer. Sample records only."
+    },
+    {
+      "name": "Stop after a failed power test",
+      "context": "Inspector and receiver · Desktop · Review 546 W on SR-202. Cancel once, then void the pending count. No stock change. Return to the independent inbound example.",
+      "start": "quality",
+      "end": "dock",
+      "steps": [
+        {
+          "control": "View failed example",
+          "via": "50f0cc48-74c8-8067-8009-3023f4b880bc#0",
+          "to": "failed",
+          "expect": "Keep SR-202 separate after its power test exceeds the maximum by 21 W."
+        },
+        {
+          "control": "Review recount",
+          "via": "50f0cc48-74c8-8067-8009-3024037b9cae#0",
+          "to": "recount",
+          "expect": "Review the effect of voiding the entire pending count."
+        },
+        {
+          "control": "Cancel",
+          "via": "50f0cc48-74c8-8067-8009-30240b953b5f#0",
+          "to": "failed",
+          "expect": "Keep SR-202 separate after its power test exceeds the maximum by 21 W."
+        },
+        {
+          "control": "Review recount",
+          "via": "50f0cc48-74c8-8067-8009-3024037b9cae#0",
+          "to": "recount",
+          "expect": "Review the effect of voiding the entire pending count."
+        },
+        {
+          "control": "Void pending count",
+          "via": "50f0cc48-74c8-8067-8009-30240b99ec85#0",
+          "to": "void",
+          "expect": "Confirm released reservations, retained evidence and zero movement."
+        },
+        {
+          "control": "Return to inbound",
+          "via": "50f0cc48-74c8-8067-8009-30240db52be8#0",
+          "to": "dock",
+          "expect": "Separate carrier delivery from the three units still open on the PO."
+        }
+      ],
+      "play": "Observed the listed destinations in the same Penpot viewer. Sample records only."
+    },
+    {
+      "name": "Accept and post two finished servers",
+      "context": "Quality and authorized poster · Desktop · Use the Quality review menu to start from a corrected inspection. Return once before posting. Verify 2 posted, 1 open, 0 child stock and CPU-772 under SR-202.",
+      "start": "dock",
+      "end": "dock",
+      "steps": [
+        {
+          "control": "Menu · Quality review",
+          "via": "50f0cc48-74c8-8067-8009-3023e569e443#0",
+          "to": "quality",
+          "expect": "Compare both observed power readings with Q7 before deciding."
+        },
+        {
+          "control": "Accept inspection",
+          "via": "50f0cc48-74c8-8067-8009-3023f4bc3688#0",
+          "to": "passed",
+          "expect": "Confirm the inspection result while the receipt remains unposted."
+        },
+        {
+          "control": "Review for posting",
+          "via": "50f0cc48-74c8-8067-8009-3023f651c1e3#0",
+          "to": "post",
+          "expect": "Review the two units, destination and remaining balance before posting."
+        },
+        {
+          "control": "Back to inspection",
+          "via": "50f0cc48-74c8-8067-8009-3023fde1b4e6#0",
+          "to": "passed",
+          "expect": "Confirm the inspection result while the receipt remains unposted."
+        },
+        {
+          "control": "Review for posting",
+          "via": "50f0cc48-74c8-8067-8009-3023f651c1e3#0",
+          "to": "post",
+          "expect": "Review the two units, destination and remaining balance before posting."
+        },
+        {
+          "control": "Post 2 servers",
+          "via": "50f0cc48-74c8-8067-8009-3023fde4943e#0",
+          "to": "receipt",
+          "expect": "Confirm two servers posted, one open and zero additional components."
+        },
+        {
+          "control": "Inspect SR-202",
+          "via": "50f0cc48-74c8-8067-8009-3023ffbb0a7f#0",
+          "to": "history",
+          "expect": "Trace the processor, drives and memory lot installed in SR-202."
+        },
+        {
+          "control": "Return to receipt",
+          "via": "50f0cc48-74c8-8067-8009-302401869f45#0",
+          "to": "receipt",
+          "expect": "Confirm two servers posted, one open and zero additional components."
+        },
+        {
+          "control": "Restart demo",
+          "via": "50f0cc48-74c8-8067-8009-3023ffb7ea7d#0",
+          "to": "dock",
+          "expect": "Separate carrier delivery from the three units still open on the PO."
+        }
+      ],
+      "play": "Observed the listed destinations in the same Penpot viewer. Sample records only."
+    },
+    {
+      "name": "Review without posting",
+      "context": "Receiver · Desktop · View the saved inspection. The next role in the demo is an authorized poster. A real client must recheck the active operator.",
+      "start": "denied",
+      "end": "passed",
+      "steps": [
+        {
+          "control": "View inspection",
+          "via": "50f0cc48-74c8-8067-8009-3024100c975a#0",
+          "to": "passed",
+          "expect": "Confirm the inspection result while the receipt remains unposted."
+        }
+      ],
+      "play": "Observed the listed destinations in the same Penpot viewer. Sample records only."
+    },
+    {
+      "name": "Capture serials",
+      "context": "Receiver · 390 × 844 · Scan SR-202, review and repeat the sample, send both serials and confirm pending receipt IR-2071.",
+      "start": "phoneDock",
+      "end": "phoneDock",
+      "steps": [
+        {
+          "control": "Scan SR-202",
+          "via": "50f0cc48-74c8-8067-8009-302410b026b2#0",
+          "to": "phoneCount",
+          "expect": "Check both serials and the open PO balance before sending."
+        },
+        {
+          "control": "Review scans",
+          "via": "50f0cc48-74c8-8067-8009-3024170b1017#0",
+          "to": "phoneDock",
+          "expect": "Retain SR-201 and prompt for a second scan."
+        },
+        {
+          "control": "Scan SR-202",
+          "via": "50f0cc48-74c8-8067-8009-302410b026b2#0",
+          "to": "phoneCount",
+          "expect": "Check both serials and the open PO balance before sending."
+        },
+        {
+          "control": "Send count",
+          "via": "50f0cc48-74c8-8067-8009-3024170f56c6#0",
+          "to": "phoneSaved",
+          "expect": "Confirm IR-2071 has two pending units and zero posted units."
+        },
+        {
+          "control": "Restart demo",
+          "via": "50f0cc48-74c8-8067-8009-3024193cff16#0",
+          "to": "phoneDock",
+          "expect": "Retain SR-201 and prompt for a second scan."
+        }
+      ],
+      "play": "Observed the listed destinations in the same Penpot viewer. Sample records only."
+    },
+    {
+      "name": "Recover an uncertain submission",
+      "context": "Receiver · 390 × 844 · Look up the existing receipt and open it without another submission.",
+      "start": "phoneLost",
+      "end": "phoneSaved",
+      "steps": [
+        {
+          "control": "Reconnect and check",
+          "via": "50f0cc48-74c8-8067-8009-302417bd1629#0",
+          "to": "phoneCheck",
+          "expect": "Identify the earlier accepted count before attempting another submission."
+        },
+        {
+          "control": "Open saved count",
+          "via": "50f0cc48-74c8-8067-8009-3024186dd9bf#0",
+          "to": "phoneSaved",
+          "expect": "Confirm IR-2071 has two pending units and zero posted units."
+        }
+      ],
+      "play": "Observed the listed destinations in the same Penpot viewer. Sample records only."
+    }
+  ],
+  "notes": "Each sidebar destination starts a separate example at the displayed role and record. Buttons use fixed sample input. These links do not persist data or exercise authorization. Use the screen index to resume. Additional menu and alternate paths below were checked against their intended target and bounds, without separate Play coverage. Use penpot-parity with these IDs for a future implemented client."
+}

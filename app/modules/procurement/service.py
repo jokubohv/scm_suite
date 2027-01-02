@@ -27,6 +27,7 @@ from app.core.document_links import create_document_link, require_source_documen
 from app.core.idempotency_store import IdempotencyStore
 from app.core.outbox import emit
 from app.core.sequences import SequenceError, SequenceService
+from app.modules.procurement import receiving_policy
 from app.modules.procurement.errors import (
     CreditExceedsOpen,
     DependentDocuments,
@@ -120,6 +121,9 @@ def _rows(rows: Sequence[Any]) -> list[dict[str, Any]]:
 
 
 class ProcurementService:
+    # WMS shipment numbers are tenant-unique and immutable, including after reversal.
+    SUPPLIER_PACKAGE_PREFIX = "SI:PHYSICAL:"
+
     def __init__(self, session: AsyncSession, tenant_id: str | uuid.UUID) -> None:
         self.session = session
         self.tenant_id = tenant_id if isinstance(tenant_id, uuid.UUID) else uuid.UUID(str(tenant_id))
@@ -1839,14 +1843,28 @@ class ProcurementService:
         return result
 
     async def get_purchase_order(self, po_id: Any) -> dict[str, Any]:
-        po = await self._require_row("purchase_order", po_id, "purchase order")
+        po, _ = await self._purchase_order_detail(po_id)
+        return po
+
+    async def _purchase_order_detail(self, po_id: Any) -> tuple[dict[str, Any], bool]:
+        po = await self._one(
+            "SELECT p.*, EXISTS (SELECT 1 FROM procurement.supplier_order s "
+            "WHERE s.tenant_id = p.tenant_id AND s.purchase_order_id = p.id) AS supplier_only "
+            "FROM procurement.purchase_order p WHERE p.tenant_id = :tenant_id AND p.id = :id",
+            id=_as_uuid(po_id),
+        )
+        if po is None:
+            raise NotFound("purchase order not found")
+        supplier_only = po.pop("supplier_only")
         lines = await self._all(
             "SELECT * FROM procurement.purchase_order_line WHERE tenant_id = :tenant_id AND purchase_order_id = :id ORDER BY line_number",
             id=_as_uuid(po_id),
         )
         for line in lines:
             line["open_for_receipt"] = _num(
-                dec(line["qty_ordered"]) - dec(line["qty_received"]) - dec(line["qty_cancelled"])
+                ZERO
+                if supplier_only
+                else dec(line["qty_ordered"]) - dec(line["qty_received"]) - dec(line["qty_cancelled"])
             )
             line["open_for_billing"] = _num(
                 max(ZERO, dec(line["qty_received"]) - dec(line["qty_billed"]) - dec(line["qty_returned"]))
@@ -1860,7 +1878,7 @@ class ProcurementService:
             "SELECT id, document_number, status, total FROM procurement.vendor_bill WHERE tenant_id = :tenant_id AND purchase_order_id = :id ORDER BY created_at",
             id=_as_uuid(po_id),
         )
-        return po
+        return po, supplier_only
 
     async def list_purchase_orders(
         self,
@@ -1940,7 +1958,7 @@ class ProcurementService:
     async def submit_purchase_order(
         self, po_id: Any, *, actor_id: str | None = None, idempotency_key: str | None = None
     ) -> dict[str, Any]:
-        po = await self._require_row("purchase_order", po_id, "purchase order")
+        po = await receiving_policy.lock_for_approval(self, po_id)
         if po["status"] != "DRAFT":
             raise InvalidStateTransition(f"PO is {po['status']}, expected DRAFT")
         amount = dec(po["total"])
@@ -1954,6 +1972,8 @@ class ProcurementService:
         )
         request_id = approval["request"]["id"]
         status = "APPROVED" if approval["request"]["status"] == "APPROVED" else "PENDING_APPROVAL"
+        if status == "APPROVED":
+            await receiving_policy.pin_requirements(self, po, actor_id)
         await self._exec(
             "UPDATE procurement.purchase_order SET status = :status, approval_request_id = :approval, updated_at = now(), version = version + 1 "
             "WHERE tenant_id = :tenant_id AND id = :id",
@@ -1991,9 +2011,10 @@ class ProcurementService:
     async def approve_purchase_order(
         self, po_id: Any, *, actor_id: str | None = None, comment: str | None = None, idempotency_key: str | None = None
     ) -> dict[str, Any]:
-        po = await self._require_row("purchase_order", po_id, "purchase order")
+        po = await receiving_policy.lock_for_approval(self, po_id)
         if po["status"] not in {"DRAFT", "PENDING_APPROVAL"}:
             raise InvalidStateTransition(f"PO is {po['status']}, expected DRAFT/PENDING_APPROVAL")
+        await receiving_policy.pin_requirements(self, po, actor_id)
         if po["approval_request_id"]:
             await ApprovalService(self.session).decide(
                 str(self.tenant_id),
@@ -2039,8 +2060,47 @@ class ProcurementService:
         await self._audit("po.rejected", "procurement.purchase_order", po_id, {"reason": reason}, actor_id)
         return {"id": str(po_id), "status": "DRAFT"}
 
+    async def _po_for_termination(self, po_id: Any, *, close: bool) -> tuple[dict[str, Any], bool]:
+        # Serialize against dispatch. Read the intent only after obtaining the PO lock,
+        # so a concurrent worker's committed SENDING state is visible at READ COMMITTED.
+        po = await self._one(
+            "SELECT * FROM procurement.purchase_order WHERE tenant_id = :tenant_id AND id = :id FOR UPDATE",
+            id=_as_uuid(po_id),
+        )
+        if po is None:
+            raise NotFound("purchase order not found")
+        intent = await self._one(
+            "SELECT status, outcome, batch_number FROM procurement.supplier_order "
+            "WHERE tenant_id = :tenant_id AND purchase_order_id = :id",
+            id=po["id"],
+        )
+        if not intent:
+            return po, False
+        outcome = intent["outcome"]
+        if close:
+            # Only a reconciled supplier-only batch can finish without a local receipt.
+            # The buyer closes the order record, never a bill or inventory transaction.
+            lines = outcome.get("lines") or []
+            if (
+                intent["status"] != "ACKNOWLEDGED"
+                or not intent["batch_number"]
+                or outcome.get("status") != "COMPLETED"
+                or outcome.get("error")
+                or not lines
+                or not all(
+                    line.get("status") == "COMPLETED" and line.get("order_status") == "FINISHED"
+                    for line in lines
+                )
+            ):
+                raise InvalidStateTransition("Reconcile the supplier order before closing this PO")
+            return po, True
+        cancelled = intent["status"] == "PARTIAL" and outcome.get("status") == "CANCELLED"
+        if not cancelled and intent["status"] in {"SENDING", "UNKNOWN", "ACKNOWLEDGED", "PARTIAL"}:
+            raise InvalidStateTransition("Reconcile the supplier order before cancelling this PO")
+        return po, False
+
     async def cancel_purchase_order(self, po_id: Any, reason: str, *, actor_id: str | None = None) -> dict[str, Any]:
-        po = await self._require_row("purchase_order", po_id, "purchase order")
+        po, _ = await self._po_for_termination(po_id, close=False)
         if po["status"] in {"PARTIALLY_RECEIVED", "RECEIVED", "BILLED", "CLOSED", "CANCELLED", "VOID"}:
             raise InvalidStateTransition(f"PO is {po['status']}; cancel only before receipts")
         received = await self._scalar(
@@ -2065,14 +2125,14 @@ class ProcurementService:
         actor_id: str | None = None,
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
-        po = await self._require_row("purchase_order", po_id, "purchase order")
+        po, supplier_only = await self._po_for_termination(po_id, close=True)
         if po["status"] in {"CLOSED", "CANCELLED", "VOID"}:
             raise InvalidStateTransition(f"PO is already {po['status']}")
         lines = await self._all(
             "SELECT * FROM procurement.purchase_order_line WHERE tenant_id = :tenant_id AND purchase_order_id = :id",
             id=_as_uuid(po_id),
         )
-        open_receipt = sum(
+        open_receipt = ZERO if supplier_only else sum(
             (
                 max(ZERO, dec(line["qty_ordered"]) - dec(line["qty_received"]) - dec(line["qty_cancelled"]))
                 for line in lines
@@ -2121,11 +2181,14 @@ class ProcurementService:
                 "reason": reason,
             },
         )
-        await self._audit("po.closed", "procurement.purchase_order", po_id, {"reason": reason}, actor_id)
+        audit = {"reason": reason}
+        if supplier_only:
+            audit["fulfillment"] = "SUPPLIER_ONLY"
+        await self._audit("po.closed", "procurement.purchase_order", po_id, audit, actor_id)
         return {"id": str(po_id), "status": "CLOSED"}
 
     async def po_status(self, po_id: Any) -> dict[str, Any]:
-        po = await self.get_purchase_order(po_id)
+        po, supplier_only = await self._purchase_order_detail(po_id)
         lines = po["lines"]
         return {
             "id": po["id"],
@@ -2151,8 +2214,8 @@ class ProcurementService:
                 }
                 for line in lines
             ],
-            "received_fully": all(dec(line["open_for_receipt"]) <= 0 for line in lines),
-            "billed_fully": all(dec(line["open_for_billing"]) <= 0 for line in lines),
+            "received_fully": not supplier_only and all(dec(line["open_for_receipt"]) <= 0 for line in lines),
+            "billed_fully": not supplier_only and all(dec(line["open_for_billing"]) <= 0 for line in lines),
         }
 
     async def po_history(self, po_id: Any) -> dict[str, Any]:
@@ -2387,32 +2450,108 @@ class ProcurementService:
         tolerance = dec(await self._setting("over_receipt_tolerance_percent", 0))
         return ordered * (1 + tolerance / 100)
 
+    async def _check_receipt_capacity(self, po_line: Mapping[str, Any], qty_received: Decimal) -> None:
+        limit = await self._over_receipt_limit(po_line)
+        # Include earlier lines of this receipt as well as other unposted counts.
+        reserved = await self._scalar(
+            "SELECT coalesce(sum(l.qty_received), 0) FROM procurement.item_receipt_line l "
+            "JOIN procurement.item_receipt r ON r.tenant_id = l.tenant_id AND r.id = l.item_receipt_id "
+            "WHERE l.tenant_id = :tenant_id AND l.purchase_order_line_id = :line "
+            "AND r.status IN ('DRAFT', 'PENDING_POSTING')",
+            line=_as_uuid(po_line["id"]),
+        )
+        already = dec(po_line["qty_received"]) + dec(reserved)
+        if already + qty_received > limit:
+            raise QuantityExceedsOrder(
+                "receipt quantity exceeds the PO open quantity / over-receipt tolerance",
+                details={
+                    "purchase_order_line_id": str(po_line["id"]),
+                    "limit": str(limit),
+                    "already_received": str(already),
+                },
+            )
+
+    async def require_local_purchase_order(self, po_id: Any) -> dict[str, Any]:
+        """Serialize package planning and receipt changes. Supplier-held parts never enter WMS."""
+        po = await self._one(
+            "SELECT * FROM procurement.purchase_order WHERE tenant_id = :tenant_id AND id = :id FOR UPDATE",
+            id=_as_uuid(po_id),
+        )
+        if not po:
+            raise NotFound("purchase order not found")
+        if await self._scalar(
+            "SELECT 1 FROM procurement.supplier_order WHERE tenant_id = :tenant_id AND purchase_order_id = :po",
+            po=_as_uuid(po_id),
+        ):
+            raise InvalidStateTransition("supplier-held components cannot be received at a local warehouse")
+        from app.modules.manufacturing.receiving import operation_order
+
+        if await operation_order(self.session, self.tenant_id, po_id):
+            raise InvalidStateTransition("receive outsourced work through its manufacturing operation")
+        return po
+
+    async def require_receivable_po(self, po_id: Any) -> dict[str, Any]:
+        po = await self.require_local_purchase_order(po_id)
+        if po["po_type"] == "BLANKET":
+            raise ValidationFailed("blanket POs cannot be receipted directly; release them first")
+        if po["status"] not in {"APPROVED", "PENDING_RECEIPT", "PARTIALLY_RECEIVED"}:
+            raise InvalidStateTransition(
+                f"PO is {po['status']}; only approved/partially received POs can be receipted"
+            )
+        return po
+
     async def create_receipt(
-        self, data: Mapping[str, Any], *, actor_id: str | None = None, idempotency_key: str | None = None
+        self, data: Mapping[str, Any], *, actor_id: str | None = None, idempotency_key: str | None = None,
+        inbound_shipment_id: Any = None,
     ) -> dict[str, Any]:
         await self._require_enabled()
         replay = await self._idem_begin("POST /api/v1/item-receipts", idempotency_key, data, actor_id)
         if replay:
             return replay["replay"]
         po_id = data.get("purchase_order_id")
-        po = await self._require_row("purchase_order", po_id, "purchase order") if po_id else None
-        if po is not None:
-            if po["po_type"] == "BLANKET":
-                raise ValidationFailed("blanket POs cannot be receipted directly; release them first")
-            if po["status"] not in {"APPROVED", "PENDING_RECEIPT", "PARTIALLY_RECEIVED"}:
-                raise InvalidStateTransition(
-                    f"PO is {po['status']}; only approved/partially received POs can be receipted"
-                )
-        vendor_id = data.get("vendor_id") or (po["vendor_id"] if po else None)
+        po = await self.require_receivable_po(po_id) if po_id else None
+        vendor_id = data.get("vendor_id")
+        if po:
+            if vendor_id and _as_uuid(vendor_id) != _as_uuid(po["vendor_id"]):
+                raise ValidationFailed("Receipt vendor must match the purchase order")
+            vendor_id = po["vendor_id"]
         if not vendor_id:
             raise ValidationFailed("vendor_id is required for standalone receipts")
         lines = list(data.get("lines") or [])
         if not lines:
             raise ValidationFailed("at least one receipt line is required")
+        if po:
+            # The public receipt_type field is not proof of a WMS count. Only the WMS
+            # bridge supplies the actual shipment whose order it has locked.
+            packages = await self._all(
+                "SELECT s.id, l.purchase_order_line_id FROM wms.inbound_shipment s "
+                "JOIN wms.inbound_shipment_line l ON l.tenant_id=s.tenant_id AND l.inbound_shipment_id=s.id "
+                "WHERE s.tenant_id=:tenant_id AND s.purchase_order_id=:po AND s.status <> 'CANCELLED' "
+                "AND starts_with(s.shipment_number, :prefix)",
+                po=_as_uuid(po_id), prefix=self.SUPPLIER_PACKAGE_PREFIX,
+            )
+            packaged = {row["purchase_order_line_id"] for row in packages}
+            matched = {row["purchase_order_line_id"] for row in packages if row["id"] == str(inbound_shipment_id)}
+            for line in lines:
+                reference = str(line.get("purchase_order_line_id") or "")
+                if packaged and (not reference or (reference in packaged and reference not in matched)):
+                    raise InvalidStateTransition("use the matching WMS package to receive this PO line")
+        from app.modules.procurement.receipt_controls import policies_for_count, validate_count
+
+        policies = await policies_for_count(self, po_id, lines)
+        if policies and po:
+            lines = await validate_count(self, po, data, policies)
         receipt_id = uuid.uuid4()
-        deferred = bool(data.get("deferred_posting", False))
+        deferred = bool(policies or data.get("deferred_posting", False))
         status = "PENDING_POSTING" if deferred else "DRAFT"
         default_location = data.get("location_id") or (po.get("ship_to_location_id") if po else None)
+        if policies and not data.get("location_id"):
+            destinations = {str(line.get("location_id") or default_location) for line in lines}
+            if len(destinations) > 1:
+                raise ValidationFailed(
+                    "count each receiving destination on a separate receipt", code="MIXED_RECEIPT_DESTINATIONS"
+                )
+            default_location = destinations.pop()
         await self._exec(
             """
             INSERT INTO procurement.item_receipt
@@ -2443,26 +2582,16 @@ class ProcurementService:
                 raise ValidationFailed(f"receipt line {index} qty_received must be > 0")
             po_line = None
             if line.get("purchase_order_line_id"):
-                po_line = await self._require_row(
-                    "purchase_order_line", line["purchase_order_line_id"], "purchase order line"
+                if not po:
+                    raise ValidationFailed("a receipt with PO lines requires a purchase order")
+                po_line = await self._one(
+                    "SELECT * FROM procurement.purchase_order_line WHERE tenant_id = :tenant_id "
+                    "AND purchase_order_id = :po AND id = :id FOR UPDATE",
+                    po=_as_uuid(po_id), id=_as_uuid(line["purchase_order_line_id"]),
                 )
-                if po:
-                    po_line = await self._one(
-                        "SELECT * FROM procurement.purchase_order_line WHERE tenant_id = :tenant_id AND id = :id FOR UPDATE",
-                        id=_as_uuid(line["purchase_order_line_id"]),
-                    )
-                assert po_line is not None
-                limit = await self._over_receipt_limit(po_line)
-                already = dec(po_line["qty_received"])
-                if already + qty_received > limit:
-                    raise QuantityExceedsOrder(
-                        "receipt quantity exceeds the PO open quantity / over-receipt tolerance",
-                        details={
-                            "purchase_order_line_id": str(po_line["id"]),
-                            "limit": str(limit),
-                            "already_received": str(already),
-                        },
-                    )
+                if not po_line:
+                    raise ValidationFailed("receipt line does not belong to the purchase order")
+                await self._check_receipt_capacity(po_line, qty_received)
                 if line.get("item_id") and str(line["item_id"]) != str(po_line["item_id"]):
                     raise ValidationFailed("receipt line item does not match the PO line item")
             location = line.get("location_id") or default_location
@@ -2513,6 +2642,10 @@ class ProcurementService:
                     ownership=str(detail.get("ownership") or "OWNED").upper(),
                     qty=qty(detail.get("qty_received", detail.get("qty", qty_received))),
                 )
+        if policies:
+            from app.modules.procurement.receiving_evidence import initialize_checks
+
+            await initialize_checks(self.session, self.tenant_id, receipt_id, actor_id)
         landed_cost_ref = None
         if data.get("landed_cost_charges"):
             landed_cost_ref = await self._create_estimated_landed_cost_document(
@@ -2530,6 +2663,13 @@ class ProcurementService:
             result["landed_cost"] = landed_cost_ref
         await self._idem_complete("POST /api/v1/item-receipts", idempotency_key, result, receipt_id, 201)
         return result
+
+    async def _locked_receipt(self, receipt_id: Any) -> dict[str, Any]:
+        await self._exec(
+            "SELECT id FROM procurement.item_receipt WHERE tenant_id = :tenant_id AND id = :id FOR UPDATE",
+            id=_as_uuid(receipt_id),
+        )
+        return await self.get_receipt(receipt_id)
 
     async def get_receipt(self, receipt_id: Any) -> dict[str, Any]:
         receipt = await self._require_row("item_receipt", receipt_id, "item receipt")
@@ -2595,10 +2735,16 @@ class ProcurementService:
         actor_id: str | None = None,
         expected_version: int | None = None,
     ) -> dict[str, Any]:
-        receipt = await self._require_row("item_receipt", receipt_id, "item receipt")
+        from app.modules.procurement.receipt_controls import policies_for_count
+
+        receipt = await self._locked_receipt(receipt_id)
         await self._assert_version(receipt, expected_version, "item receipt")
         if receipt["status"] not in {"DRAFT", "PENDING_POSTING"}:
             raise InvalidStateTransition(f"receipt is {receipt['status']}; only unposted receipts can be edited")
+        if set(data) - {"memo", "version"} and await policies_for_count(
+            self, receipt.get("purchase_order_id"), receipt["lines"], existing=True
+        ):
+            raise InvalidStateTransition("void and recount to correct a controlled receipt")
         values = {key: data[key] for key in ("received_at", "location_id", "memo", "deferred_posting") if key in data}
         if "received_at" in values:
             values["received_at"] = _stamp(values["received_at"])
@@ -2618,12 +2764,26 @@ class ProcurementService:
         self, receipt_id: Any, *, actor_id: str | None = None, idempotency_key: str | None = None
     ) -> dict[str, Any]:
         from app.modules.inventory_ledger.facade import PostingPort
+        from app.modules.procurement.receipt_controls import policies_for_count, validate_count
+        from app.modules.procurement.receiving_evidence import require_acceptance
 
-        receipt = await self.get_receipt(receipt_id)
+        receipt = await self._locked_receipt(receipt_id)
+        policies = await policies_for_count(self, receipt.get("purchase_order_id"), receipt["lines"], existing=True)
+        endpoint = "POST /api/v1/item-receipts/{receipt_id}/post"
+        if policies:
+            replay = await self._idem_begin(endpoint, idempotency_key, {"receipt_id": str(receipt_id)}, actor_id)
+            if replay:
+                return replay["replay"]
         if receipt["status"] not in {"DRAFT", "PENDING_POSTING"}:
             raise InvalidStateTransition(f"receipt is {receipt['status']}, expected DRAFT/PENDING_POSTING")
         if not receipt["lines"]:
             raise ValidationFailed("receipt has no lines to post")
+        if receipt.get("purchase_order_id"):
+            po = await self.require_receivable_po(receipt["purchase_order_id"])
+            if policies:
+                await self._require_enabled()
+                await validate_count(self, po, receipt, policies, receipt_id=receipt_id)
+                await require_acceptance(self.session, self.tenant_id, receipt_id, actor_id)
         movements = []
         for line in receipt["lines"]:
             if not line.get("location_id"):
@@ -2660,9 +2820,11 @@ class ProcurementService:
             else date.today(),
             source_doc_type="ITEM_RECEIPT",
             source_doc_id=str(receipt_id),
-            idempotency_key=idempotency_key or f"receipt-post:{receipt_id}",
+            idempotency_key=f"receipt-post:{receipt_id}" if policies or not idempotency_key else idempotency_key,
             movements=movements,
         )
+        if policies and (result["source_doc_id"] != receipt["id"] or result["transaction_type"] != "T-01"):
+            raise InvalidStateTransition("receipt posting conflicts with an existing ledger transaction")
         await self._exec(
             "UPDATE procurement.item_receipt SET status = 'POSTED', posted_transaction_id = :txn, updated_at = now(), version = version + 1 "
             "WHERE tenant_id = :tenant_id AND id = :id",
@@ -2726,14 +2888,28 @@ class ProcurementService:
         response = {"id": str(receipt_id), "status": "POSTED", "posted_transaction_id": result["transaction_id"]}
         if landed_cost:
             response["landed_cost"] = landed_cost
+        if policies:
+            from app.modules.wms.service import WmsService
+
+            await WmsService(self.session, self.tenant_id).putaway_posted_receipt(receipt_id, actor_id)
+            await self._idem_complete(endpoint, idempotency_key, response, receipt_id, 200)
         return response
 
     async def reverse_receipt(
         self, receipt_id: Any, reason: str, *, actor_id: str | None = None, idempotency_key: str | None = None
     ) -> dict[str, Any]:
         from app.modules.inventory_ledger.facade import PostingPort
+        from app.modules.procurement.receipt_controls import policies_for_count
 
-        receipt = await self.get_receipt(receipt_id)
+        receipt = await self._locked_receipt(receipt_id)
+        policies = await policies_for_count(self, receipt.get("purchase_order_id"), receipt["lines"], existing=True)
+        endpoint = "POST /api/v1/item-receipts/{receipt_id}/reverse"
+        if policies:
+            replay = await self._idem_begin(
+                endpoint, idempotency_key, {"receipt_id": str(receipt_id), "reason": reason}, actor_id
+            )
+            if replay:
+                return replay["replay"]
         if receipt["status"] != "POSTED":
             raise InvalidStateTransition(f"receipt is {receipt['status']}, expected POSTED")
         dependents = int(
@@ -2745,6 +2921,13 @@ class ProcurementService:
         )
         if dependents:
             raise DependentDocuments("receipt has dependent vendor bills", details={"vendor_bills": dependents})
+        if policies:
+            from app.modules.procurement.receiving_evidence import reverse_evidence
+            from app.modules.wms.service import WmsService
+
+            await self.require_local_purchase_order(receipt["purchase_order_id"])
+            await WmsService(self.session, self.tenant_id).release_count(receipt_id, reason, actor_id)
+            await reverse_evidence(self.session, self.tenant_id, receipt_id, actor_id)
         port = PostingPort(self.session, self.tenant_id)
         # Reverse any estimated landed cost *before* the receipt's own T-02 reversal: the estimate
         # added value-only cost to the same item_cost row, so removing the receipt value first
@@ -2755,8 +2938,10 @@ class ProcurementService:
         result = await port.reverse(
             str(receipt["posted_transaction_id"]),
             reason=reason,
-            idempotency_key=idempotency_key or f"receipt-reverse:{receipt_id}",
+            idempotency_key=f"receipt-reverse:{receipt_id}" if policies or not idempotency_key else idempotency_key,
         )
+        if policies and (result["source_doc_id"] != receipt["id"] or result["transaction_type"] != "T-02"):
+            raise InvalidStateTransition("receipt reversal conflicts with an existing ledger transaction")
         await self._exec(
             "UPDATE procurement.item_receipt SET status = 'REVERSED', reversal_transaction_id = :txn, updated_at = now(), version = version + 1 "
             "WHERE tenant_id = :tenant_id AND id = :id",
@@ -2794,6 +2979,8 @@ class ProcurementService:
         response = {"id": str(receipt_id), "status": "REVERSED", "reversal_transaction_id": result["transaction_id"]}
         if landed_cost_reversal:
             response["landed_cost_reversal"] = landed_cost_reversal
+        if policies:
+            await self._idem_complete(endpoint, idempotency_key, response, receipt_id, 200)
         return response
 
     async def _refresh_po_status(self, po_id: Any) -> str:

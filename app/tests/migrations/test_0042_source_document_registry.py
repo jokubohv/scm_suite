@@ -34,7 +34,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 MIGRATION_PATH = REPO_ROOT / "app" / "migrations" / "versions" / "0042_source_document_registry.py"
 HEAD_REVISION = "0042_source_document_registry"
 PRIOR_REVISION = "0041_group_average_consolidation"
-FINAL_HEAD = "0048_attribute_libraries"
+FINAL_HEAD = "0051_receiving_requirements"
 
 EXPECTED_COLUMNS = (
     "code",
@@ -93,7 +93,7 @@ def test_0042_is_registered_head_and_manifests_include_it() -> None:
     result = chain_guard.run_guard(chain_guard.DEFAULT_VERSIONS_DIR, chain_guard.DEFAULT_MANIFEST)
     assert result.ok, result.errors
     assert result.revisions[-1] == FINAL_HEAD
-    assert result.revisions[-8:] == [PRIOR_REVISION, HEAD_REVISION, "0043_partition_defaults", "0044_reporting_completeness", "0045_defaults_approval_rounds", "0046_outbox_relay", "0047_vendor_credit_location", FINAL_HEAD]
+    assert result.revisions[-11:] == [PRIOR_REVISION, HEAD_REVISION, "0043_partition_defaults", "0044_reporting_completeness", "0045_defaults_approval_rounds", "0046_outbox_relay", "0047_vendor_credit_location", "0048_attribute_libraries", "0049_supplier_integrations", "0050_carrier_tracking", FINAL_HEAD]
 
     manifest = json.loads((REPO_ROOT / "design" / "feature-sets.json").read_text(encoding="utf-8"))
     registered = [entry for fs in manifest["feature_sets"] for entry in fs.get("migrations", [])]

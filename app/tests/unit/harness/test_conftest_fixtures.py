@@ -33,7 +33,7 @@ def test_tenant_and_principal_fixtures(tenant, tenant_id, principal) -> None:
 
 
 def test_rbac_catalogue_fixture_matches_authoritative_counts(rbac_catalogue) -> None:
-    assert len(rbac_catalogue["catalogue"]) == 255
+    assert len(rbac_catalogue["catalogue"]) == 256
     assert len(rbac_catalogue["role_templates"]) == 7
     assert len(rbac_catalogue["sod_pairs"]) == 14
 

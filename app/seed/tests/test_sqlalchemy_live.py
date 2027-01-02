@@ -21,9 +21,9 @@ pytestmark = pytest.mark.integration
 
 # Expected row counts for the available (physical) datasets.
 EXPECTED = {
-    "permissions": 255,
+    "permissions": 256,
     "role_templates": 7,
-    "role_permissions": 590,
+    "role_permissions": 591,
     "feature_flags": 17,
     "number_sequences": 27,
     "tenant_settings": 8,
@@ -55,9 +55,9 @@ async def test_first_load_seeds_available_datasets_and_reports_deferred(
 
     for dataset, expected in EXPECTED.items():
         assert report.dataset(dataset).total == expected, dataset
-    assert report.dataset("permissions").inserted == 255
+    assert report.dataset("permissions").inserted == 256
     assert report.dataset("role_templates").inserted == 7
-    assert report.dataset("role_permissions").inserted == 590
+    assert report.dataset("role_permissions").inserted == 591
     assert report.dataset("feature_flags").inserted == 17
     assert report.dataset("number_sequences").inserted == 27
     assert report.dataset("tenant_settings").inserted == 8
@@ -74,9 +74,9 @@ async def test_first_load_seeds_available_datasets_and_reports_deferred(
     assert report.warnings
 
     # Real table counts, tenant-scoped.
-    assert await db_counter("platform.permission_scope", tenant) == 255
+    assert await db_counter("platform.permission_scope", tenant) == 256
     assert await db_counter("platform.role", tenant) == 7
-    assert await db_counter("platform.role_permission", tenant) == 590
+    assert await db_counter("platform.role_permission", tenant) == 591
     assert await db_counter("platform.feature_flag", tenant) == 17
     assert await db_counter("platform.number_sequence", tenant) == 27
     assert await db_counter("platform.tenant_setting", tenant) == 8
@@ -179,7 +179,7 @@ async def test_tenant_scoping(database_url: str, live_tenant: dict[str, object],
         finally:
             primary_repo.close()
 
-        assert await db_counter("platform.permission_scope", primary) == 255
+        assert await db_counter("platform.permission_scope", primary) == 256
         assert await db_counter("platform.permission_scope", secondary) == 0
         assert await db_counter("platform.feature_flag", primary) == 17
         assert await db_counter("platform.feature_flag", secondary) == 0
@@ -190,8 +190,8 @@ async def test_tenant_scoping(database_url: str, live_tenant: dict[str, object],
             assert secondary_repo.state_digest() != primary_digest
         finally:
             secondary_repo.close()
-        assert await db_counter("platform.permission_scope", secondary) == 255
-        assert await db_counter("platform.permission_scope", primary) == 255
+        assert await db_counter("platform.permission_scope", secondary) == 256
+        assert await db_counter("platform.permission_scope", primary) == 256
     finally:
         async with engine.begin() as connection:
             for table in (

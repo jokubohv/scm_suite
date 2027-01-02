@@ -6,7 +6,7 @@ Run from the repository root:
 
 Checks:
   * JSON model structure, counts, unique IDs, domains, relationships, invariants, state machines;
-  * every one of the 86 as-built inventory-core tables (head 0043; includes the 0037 transfer_order_stage_link and reflects the P4-1/0041 removal of costing.group_average_balance; 0042/0043 add no core tables) is mapped exactly once;
+  * every one of the 87 as-built inventory-core tables (head 0051; includes the 0037 transfer_order_stage_link and reflects the P4-1/0041 removal of costing.group_average_balance; 0042/0043 add no core tables) is mapped exactly once;
   * entity source-table references resolve to as-built metadata (except documented platform links);
   * API surface families resolve to at least one runtime OpenAPI path (normalising {params});
   * the committed ERD is the generated ERD and all core entities appear in it as appropriate;
@@ -159,7 +159,7 @@ def run() -> tuple[list[str], dict]:
 
     # As-built coverage.
     core = core_tables()
-    check("as-built core table count is 86", len(core) == 86, str(len(core)))
+    check("as-built core table count is 87", len(core) == 87, str(len(core)))
     cov = model["physical_table_coverage"]
     cov_tables = [row["table"] for row in cov]
     check("coverage count matches meta", len(cov) == model["meta"]["counts"]["physical_core_tables"])
@@ -206,7 +206,7 @@ def run() -> tuple[list[str], dict]:
                     unresolved.append(f"{ent['id']}: {surface}")
     check("runtime OpenAPI present", paths is not None)
     check("all entity API surfaces resolve (soft check)", not unresolved, "; ".join(unresolved[:8]))
-    check("runtime has exactly 995 paths (current)", paths is not None and len(paths) == 995, str(len(paths) if paths else "n/a"))
+    check("runtime has exactly 1023 paths (current)", paths is not None and len(paths) == 1023, str(len(paths) if paths else "n/a"))
 
     # ERD and build consistency.
     erd_path = ROOT / "inventory-erd.mmd"
@@ -256,7 +256,7 @@ def run() -> tuple[list[str], dict]:
 
     # Model-to-README consistency (counts the user will quote).
     readme = (ROOT / "README.md").read_text(encoding="utf-8") if (ROOT / "README.md").exists() else ""
-    for token in ("52 logical entities", "86 physical", "26 invariants", "69 named relationships", "16 state machines", "1,829"):
+    for token in ("52 logical entities", "87 physical", "26 invariants", "69 named relationships", "16 state machines", "1,829"):
         check(f"README states {token!r}", token in readme)
 
     summary = {
@@ -286,7 +286,7 @@ def report(errors: list[str], data: dict) -> str:
         f"- **Baseline:** `{s['baseline']}`",
         f"- **Result:** {'PASS' if not errors else 'FAIL'} — {s['checks'] - s['failed']} / {s['checks']} checks passed, {s['failed']} failed",
         f"- **Model:** {s['entities']} entities, {s['domains']} domains, {s['relationships']} relationships, {s['invariants']} invariants, {s['state_machines']} state machines",
-        f"- **Coverage:** {s['core_tables']} / 86 physical core tables mapped exactly once",
+        f"- **Coverage:** {s['core_tables']} / 87 physical core tables mapped exactly once",
         f"- **API surface:** {s['api_surfaces_checked']} surface families checked against `deployment/runtime.openapi.json`; {s['api_surfaces_unresolved']} unresolved",
         f"- **ERD:** {s['erd_entities']} entity boxes in `inventory-erd.mmd`",
         "",

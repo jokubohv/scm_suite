@@ -1,0 +1,86 @@
+{
+  "file": "666b13f0-626b-8097-8009-2f21f95117b8",
+  "page": "50f0cc48-74c8-8067-8009-3023dfcfa0ed",
+  "board": "50f0cc48-74c8-8067-8009-3023e26b6d0b",
+  "title": "Assembly receiving · 15 · Posting access required / Desktop",
+  "captured": "2027-01-02T02:24:38.819Z",
+  "total": 5,
+  "next": null,
+  "rows": [
+    {
+      "id": "50f0cc48-74c8-8067-8009-3023e26b6d0b",
+      "type": "board",
+      "name": "Assembly receiving · 15 · Posting access required / Desktop",
+      "box": [
+        0,
+        0,
+        1400,
+        920
+      ]
+    },
+    {
+      "id": "50f0cc48-74c8-8067-8009-30241001a506#0",
+      "parent": "50f0cc48-74c8-8067-8009-30241001a506",
+      "name": "Menu · Inbound order",
+      "type": "interaction",
+      "box": [
+        14,
+        135,
+        208,
+        42
+      ],
+      "trigger": "click",
+      "action": "navigate-to",
+      "to": "50f0cc48-74c8-8067-8009-3023e29bab76",
+      "destination": "Assembly receiving · 01 · Receive a shipment / Desktop"
+    },
+    {
+      "id": "50f0cc48-74c8-8067-8009-30241005271f#0",
+      "parent": "50f0cc48-74c8-8067-8009-30241005271f",
+      "name": "Menu · Quality review",
+      "type": "interaction",
+      "box": [
+        14,
+        183,
+        208,
+        42
+      ],
+      "trigger": "click",
+      "action": "navigate-to",
+      "to": "50f0cc48-74c8-8067-8009-3023e28ce840",
+      "destination": "Assembly receiving · 07 · Incoming inspection / Desktop"
+    },
+    {
+      "id": "50f0cc48-74c8-8067-8009-302410093170#0",
+      "parent": "50f0cc48-74c8-8067-8009-302410093170",
+      "name": "Menu · Receipt history",
+      "type": "interaction",
+      "box": [
+        14,
+        231,
+        208,
+        42
+      ],
+      "trigger": "click",
+      "action": "navigate-to",
+      "to": "50f0cc48-74c8-8067-8009-3023e27bb4ed",
+      "destination": "Assembly receiving · 10 · Receipt posted / Desktop"
+    },
+    {
+      "id": "50f0cc48-74c8-8067-8009-3024100c975a#0",
+      "parent": "50f0cc48-74c8-8067-8009-3024100c975a",
+      "name": "View inspection",
+      "type": "interaction",
+      "box": [
+        1120,
+        809,
+        248,
+        44
+      ],
+      "trigger": "click",
+      "action": "navigate-to",
+      "to": "50f0cc48-74c8-8067-8009-3023e28a489a",
+      "destination": "Assembly receiving · 08 · Inspection accepted / Desktop"
+    }
+  ]
+}

@@ -46,6 +46,7 @@ from app.modules.item_master.errors import (
     item_error,
 )
 from app.modules.item_master.taxonomy import ITEM_TYPE_SEEDS, PostingOperation, posting_eligibility
+from app.modules.item_master.tracking import tracking_mode, validate_tracking
 from app.modules.item_master.uom import UomError, UomFactor, convert_quantity, quantize_quantity
 
 SYSTEM_TENANT_ID = uuid.UUID("00000000-0000-0000-0000-000000000000")
@@ -619,6 +620,9 @@ class ItemMasterService:
         # Validate the costing method before any row is written so an invalid method cannot leave a
         # partially-created item behind (the session rolls back too, but rejection is side-effect free).
         raw_inventory = data.get("inventory")
+        mode = raw_inventory.get("assembly_tracking_mode") if isinstance(raw_inventory, Mapping) else None
+        if mode is not None:
+            await validate_tracking(self.session, self.tenant_id, type_row["code"], mode)
         if isinstance(raw_inventory, Mapping) and raw_inventory.get("costing_method") is not None:
             self.normalise_costing_method(raw_inventory["costing_method"])
         item_number = str(data.get("item_number") or "").strip()
@@ -664,6 +668,12 @@ class ItemMasterService:
         inventory_data = data.get("inventory")
         inventory: Mapping[str, Any] = inventory_data if isinstance(inventory_data, Mapping) else {}
         if stockable:
+            if mode and mode != "NONE":
+                await self._exec(
+                    "INSERT INTO item_master.assembly_tracking (tenant_id,item_id,mode,created_by,updated_by) "
+                    "VALUES (:tenant_id,:item,:mode,:actor,:actor)",
+                    item=item_id, mode=mode, actor=self.app_user_id,
+                )
             await self._upsert_inventory(item_id, inventory, base_uom_id=base_uom_id, is_new=True)
             await self._exec(
                 "INSERT INTO item_master.item_uom (tenant_id, item_id, uom_id, role, conversion_override, is_default_for_role, created_at, updated_at, version) "
@@ -806,7 +816,14 @@ class ItemMasterService:
         return await self.get_item(item_id)
 
     async def _extension_row(self, item_id: Any, table: str) -> dict[str, Any] | None:
-        row = await self._one(f"SELECT * FROM item_master.{table} WHERE tenant_id = :tenant_id AND item_id = :item", item=item_id)
+        if table == "item_inventory":
+            row = await self._one(
+                "SELECT inv.*, a.mode AS assembly_tracking_mode FROM item_master.item_inventory inv "
+                "LEFT JOIN item_master.assembly_tracking a ON inv.tenant_id=a.tenant_id AND inv.item_id=a.item_id "
+                "WHERE inv.tenant_id=:tenant_id AND inv.item_id=:item", item=item_id,
+            )
+        else:
+            row = await self._one(f"SELECT * FROM item_master.{table} WHERE tenant_id = :tenant_id AND item_id = :item", item=item_id)
         return _jsonable(row) if row else None
 
     async def get_extension(self, item_id: uuid.UUID | str, extension: str) -> dict[str, Any]:
@@ -878,6 +895,11 @@ class ItemMasterService:
         item_uuid = uuid.UUID(str(item_id))
         item = await self._require_item(item_uuid)
         if extension == "inventory":
+            # Like the stock UOM, changing the tracking key requires a separate conversion.
+            if data.get("assembly_tracking_mode") is not None and data["assembly_tracking_mode"] != await tracking_mode(
+                self.session, self.tenant_id, item_uuid
+            ):
+                raise item_error("Assembly tracking is fixed on creation", code="IMMUTABLE_FIELD", http_status=409)
             if not item.get("is_active"):
                 raise ItemInactive("inactive item")
             return await self._upsert_inventory(

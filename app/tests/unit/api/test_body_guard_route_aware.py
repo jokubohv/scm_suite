@@ -526,6 +526,18 @@ async def test_valid_token_without_required_scope_defers_to_route_403(app: Any) 
     assert response.json()["code"] == "FORBIDDEN_SCOPE", response.text
 
 
+async def test_missing_linked_order_grant_precedes_body_validation(app: Any) -> None:
+    token = _valid_token(scopes=frozenset({"wms.receive"}))
+    transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        response = await client.post(
+            f"/api/v1/supplier-integrations/purchase-orders/{uuid4()}/packages",
+            json={},
+            headers={"Authorization": f"Bearer {token}", "Idempotency-Key": uuid4().hex},
+        )
+    assert response.status_code == 403 and response.json()["code"] == "FORBIDDEN_SCOPE", response.text
+
+
 async def test_valid_authorized_empty_object_still_gets_guard_422(app: Any) -> None:
     """Authorised required-body create with ``{}`` keeps the BUG-047 guard 422 (unchanged)."""
     token = _valid_token(scopes=frozenset({"inventory.adjustment.create"}))

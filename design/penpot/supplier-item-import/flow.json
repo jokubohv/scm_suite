@@ -1,0 +1,260 @@
+{
+  "title": "Supplier item import",
+  "basis": "SCM receiving API · Synthetic data · Penpot readback 2027-01-02T02:24:36.307Z · [API and rollout](../../../deployment/ASSEMBLY-RECEIVING.md) · [Design and flows](../../ASSEMBLY-RECEIVING.md)",
+  "screens": {
+    "select": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-3023597fd005&frame-id=50f0cc48-74c8-8067-8009-30235db52eb0&zoom=fit",
+      "purpose": "Review a supplier listing and select one of five ways to adopt the product."
+    },
+    "link": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-3023597fd005&frame-id=50f0cc48-74c8-8067-8009-30235db34516&zoom=fit",
+      "purpose": "Review AX4-BASE against supplier code SRV-240. Match the listing to a current SKU."
+    },
+    "stock": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-3023597fd005&frame-id=50f0cc48-74c8-8067-8009-30235db15cf8&zoom=fit",
+      "purpose": "Review AX4-STD against supplier code SRV-240. Count by quantity without serials."
+    },
+    "serial": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-3023597fd005&frame-id=50f0cc48-74c8-8067-8009-30235daf36e1&zoom=fit",
+      "purpose": "Review AX4-SN against supplier code SRV-240. Record one serial number for each unit."
+    },
+    "assembly": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-3023597fd005&frame-id=50f0cc48-74c8-8067-8009-30235dad2609&zoom=fit",
+      "purpose": "Review AX4-2U against supplier code SRV-240. Check a finished system against its configuration."
+    },
+    "service": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-3023597fd005&frame-id=50f0cc48-74c8-8067-8009-30235daabf9a&zoom=fit",
+      "purpose": "Review AX4-EXT against supplier code SRV-240. Define output made with our own components."
+    },
+    "linkDone": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-3023597fd005&frame-id=50f0cc48-74c8-8067-8009-30235da6c3c6&zoom=fit",
+      "purpose": "Confirm the AX4-BASE supplier link and zero local stock change."
+    },
+    "stockDone": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-3023597fd005&frame-id=50f0cc48-74c8-8067-8009-30235da37de0&zoom=fit",
+      "purpose": "Confirm the AX4-STD supplier link and zero local stock change."
+    },
+    "serialDone": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-3023597fd005&frame-id=50f0cc48-74c8-8067-8009-30235d9df1fa&zoom=fit",
+      "purpose": "Confirm the AX4-SN supplier link and zero local stock change."
+    },
+    "assemblyDone": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-3023597fd005&frame-id=50f0cc48-74c8-8067-8009-30235d9a4d08&zoom=fit",
+      "purpose": "Confirm the AX4-2U supplier link and zero local stock change."
+    },
+    "serviceDone": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-3023597fd005&frame-id=50f0cc48-74c8-8067-8009-30235d9767db&zoom=fit",
+      "purpose": "Confirm the AX4-EXT supplier link and zero local stock change."
+    },
+    "held": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-3023597fd005&frame-id=50f0cc48-74c8-8067-8009-30235d9415b9&zoom=fit",
+      "purpose": "Keep supplier components separate from local packages, stock and settlements."
+    },
+    "stale": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-3023597fd005&frame-id=50f0cc48-74c8-8067-8009-30235d90dafd&zoom=fit",
+      "purpose": "Refresh a changed supplier price before committing the selection."
+    },
+    "denied": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-3023597fd005&frame-id=50f0cc48-74c8-8067-8009-30235d878c70&zoom=fit",
+      "purpose": "Explain which permission is missing and offer a permitted existing match."
+    }
+  },
+  "journeys": [
+    {
+      "name": "Link existing item",
+      "context": "Buyer · Desktop · Review SRV-240 against AX4-BASE. Match the listing to a current SKU. The supplier balance screen is a separate JLCPCB example.",
+      "start": "select",
+      "end": "select",
+      "steps": [
+        {
+          "control": "Link existing item",
+          "via": "50f0cc48-74c8-8067-8009-302360fd03d9#0",
+          "to": "link",
+          "expect": "Review AX4-BASE against supplier code SRV-240. Match the listing to a current SKU."
+        },
+        {
+          "control": "Link item",
+          "via": "50f0cc48-74c8-8067-8009-302362695e53#0",
+          "to": "linkDone",
+          "expect": "Confirm the AX4-BASE supplier link and zero local stock change."
+        },
+        {
+          "control": "Return to listing",
+          "via": "50f0cc48-74c8-8067-8009-3023708de3e9#0",
+          "to": "select",
+          "expect": "Review a supplier listing and select one of five ways to adopt the product."
+        }
+      ],
+      "play": "Observed the listed destinations in the same Penpot viewer. Sample records only."
+    },
+    {
+      "name": "Create inventory item",
+      "context": "Buyer · Desktop · Review SRV-240 against AX4-STD. Count by quantity without serials. The supplier balance screen is a separate JLCPCB example.",
+      "start": "select",
+      "end": "select",
+      "steps": [
+        {
+          "control": "Create inventory item",
+          "via": "50f0cc48-74c8-8067-8009-302360ff6fa6#0",
+          "to": "stock",
+          "expect": "Review AX4-STD against supplier code SRV-240. Count by quantity without serials."
+        },
+        {
+          "control": "Create and link",
+          "via": "50f0cc48-74c8-8067-8009-302363eb250a#0",
+          "to": "stockDone",
+          "expect": "Confirm the AX4-STD supplier link and zero local stock change."
+        },
+        {
+          "control": "Return to listing",
+          "via": "50f0cc48-74c8-8067-8009-30237201e67d#0",
+          "to": "select",
+          "expect": "Review a supplier listing and select one of five ways to adopt the product."
+        }
+      ],
+      "play": "Observed the listed destinations in the same Penpot viewer. Sample records only."
+    },
+    {
+      "name": "Create serialized item",
+      "context": "Buyer · Desktop · Review SRV-240 against AX4-SN. Record one serial number for each unit. The supplier balance screen is a separate JLCPCB example.",
+      "start": "select",
+      "end": "select",
+      "steps": [
+        {
+          "control": "Create serialized item",
+          "via": "50f0cc48-74c8-8067-8009-30236101812a#0",
+          "to": "serial",
+          "expect": "Review AX4-SN against supplier code SRV-240. Record one serial number for each unit."
+        },
+        {
+          "control": "Create and link",
+          "via": "50f0cc48-74c8-8067-8009-3023659ba004#0",
+          "to": "serialDone",
+          "expect": "Confirm the AX4-SN supplier link and zero local stock change."
+        },
+        {
+          "control": "Return to listing",
+          "via": "50f0cc48-74c8-8067-8009-302379aad4e3#0",
+          "to": "select",
+          "expect": "Review a supplier listing and select one of five ways to adopt the product."
+        }
+      ],
+      "play": "Observed the listed destinations in the same Penpot viewer. Sample records only."
+    },
+    {
+      "name": "Create assembly item",
+      "context": "Buyer · Desktop · Review SRV-240 against AX4-2U. Check a finished system against its configuration. The supplier balance screen is a separate JLCPCB example.",
+      "start": "select",
+      "end": "select",
+      "steps": [
+        {
+          "control": "Create assembly item",
+          "via": "50f0cc48-74c8-8067-8009-30236103cc5e#0",
+          "to": "assembly",
+          "expect": "Review AX4-2U against supplier code SRV-240. Check a finished system against its configuration."
+        },
+        {
+          "control": "Change selection",
+          "via": "50f0cc48-74c8-8067-8009-30236d998c2f#0",
+          "to": "select",
+          "expect": "Review a supplier listing and select one of five ways to adopt the product."
+        },
+        {
+          "control": "Create assembly item",
+          "via": "50f0cc48-74c8-8067-8009-30236103cc5e#0",
+          "to": "assembly",
+          "expect": "Review AX4-2U against supplier code SRV-240. Check a finished system against its configuration."
+        },
+        {
+          "control": "Create and link",
+          "via": "50f0cc48-74c8-8067-8009-30236d9c22f8#0",
+          "to": "assemblyDone",
+          "expect": "Confirm the AX4-2U supplier link and zero local stock change."
+        },
+        {
+          "control": "View supplier stock",
+          "via": "50f0cc48-74c8-8067-8009-30237b3ac97a#0",
+          "to": "held",
+          "expect": "Keep supplier components separate from local packages, stock and settlements."
+        },
+        {
+          "control": "View server example",
+          "via": "50f0cc48-74c8-8067-8009-30237e6e5a16#0",
+          "to": "select",
+          "expect": "Review a supplier listing and select one of five ways to adopt the product."
+        }
+      ],
+      "play": "Observed the listed destinations in the same Penpot viewer. Sample records only."
+    },
+    {
+      "name": "Create outsourced assembly",
+      "context": "Buyer · Desktop · Review SRV-240 against AX4-EXT. Define output made with our own components. The supplier balance screen is a separate JLCPCB example.",
+      "start": "select",
+      "end": "select",
+      "steps": [
+        {
+          "control": "Create outsourced assembly",
+          "via": "50f0cc48-74c8-8067-8009-302361065628#0",
+          "to": "service",
+          "expect": "Review AX4-EXT against supplier code SRV-240. Define output made with our own components."
+        },
+        {
+          "control": "Create and link",
+          "via": "50f0cc48-74c8-8067-8009-30236f14419e#0",
+          "to": "serviceDone",
+          "expect": "Confirm the AX4-EXT supplier link and zero local stock change."
+        },
+        {
+          "control": "Return to listing",
+          "via": "50f0cc48-74c8-8067-8009-30237cc97c5e#0",
+          "to": "select",
+          "expect": "Review a supplier listing and select one of five ways to adopt the product."
+        }
+      ],
+      "play": "Observed the listed destinations in the same Penpot viewer. Sample records only."
+    },
+    {
+      "name": "Review a price change",
+      "context": "Refresh the expired proposal, inspect the changed price and return without writing.",
+      "start": "stale",
+      "end": "select",
+      "steps": [
+        {
+          "control": "Review latest offer",
+          "via": "50f0cc48-74c8-8067-8009-3023861a9e32#0",
+          "to": "assembly",
+          "expect": "Review AX4-2U against supplier code SRV-240. Check a finished system against its configuration."
+        },
+        {
+          "control": "Change selection",
+          "via": "50f0cc48-74c8-8067-8009-30236d998c2f#0",
+          "to": "select",
+          "expect": "Review a supplier listing and select one of five ways to adopt the product."
+        }
+      ],
+      "play": "Observed the listed destinations in the same Penpot viewer. Sample records only."
+    },
+    {
+      "name": "Use an existing match",
+      "context": "An operator without assembly creation permission may review an existing SKU. Cancel to keep the listing unlinked.",
+      "start": "denied",
+      "end": "select",
+      "steps": [
+        {
+          "control": "Review existing match",
+          "via": "50f0cc48-74c8-8067-8009-302387871a3b#0",
+          "to": "link",
+          "expect": "Review AX4-BASE against supplier code SRV-240. Match the listing to a current SKU."
+        },
+        {
+          "control": "Change selection",
+          "via": "50f0cc48-74c8-8067-8009-302362664bb6#0",
+          "to": "select",
+          "expect": "Review a supplier listing and select one of five ways to adopt the product."
+        }
+      ],
+      "play": "Observed the listed destinations in the same Penpot viewer. Sample records only."
+    }
+  ],
+  "notes": "Each sidebar destination starts a separate example at the displayed role and record. Buttons use fixed sample input. These links do not persist data or exercise authorization. Use the screen index to resume. Additional menu and alternate paths below were checked against their intended target and bounds, without separate Play coverage. Use penpot-parity with these IDs for a future implemented client."
+}

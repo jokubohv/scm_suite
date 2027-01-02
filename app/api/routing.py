@@ -52,6 +52,7 @@ def security_for(method: str, path: str) -> list[dict[str, list[str]]]:
     if (
         _REGISTRY.is_self_service_route(method, path)
         or path.startswith("/api/v1/auth/")
+        or path.startswith("/api/v1/supplier-integrations/")
         or path.startswith("/api/v1/me")
         or path.startswith("/api/v1/platform/")
     ):

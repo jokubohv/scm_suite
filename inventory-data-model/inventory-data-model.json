@@ -9,22 +9,22 @@
       "branch": "main",
       "commit": "8058075"
     },
-    "scope": "Core inventory: 86 physical tables in item_master, traceability, inventory_ledger, costing, counts, consigned; boundary modules referenced by ID only.",
+    "scope": "Core inventory: 87 physical tables in item_master, traceability, inventory_ledger, costing, counts, consigned; boundary modules referenced by ID only.",
     "counts": {
       "domains": 10,
       "entities": 52,
       "relationships": 69,
       "invariants": 26,
       "state_machines": 16,
-      "physical_core_tables": 86,
-      "mapped_physical_tables": 86,
+      "physical_core_tables": 87,
+      "mapped_physical_tables": 87,
       "migration_only_fks": 43,
       "cross_entity_fk_edges": 151
     },
     "sources": [
-      "deployment/runtime.openapi.json: 995 paths / 1282 ops",
-      "contracts/openapi/openapi.json: 995 paths / 1282 ops",
-      "app/modules/*/tables.py + migrations 0004-0044",
+      "deployment/runtime.openapi.json: 1023 paths / 1312 ops",
+      "contracts/openapi/openapi.json: 1023 paths / 1312 ops",
+      "app/modules/*/tables.py + migrations 0004-0051",
       "design/DATA-MODEL.md + design/ARCHITECTURE.md (intent, not runtime truth)",
       "Oracle NetSuite SCM help set_N1734902 (live reference checked 2026-12-22)"
     ],
@@ -33,8 +33,8 @@
       "research/model-audit.md",
       "research/netsuite-reference.md"
     ],
-    "current_head": "0044_reporting_completeness",
-    "current_head_note": "Tranche 2 (2026-12-28): head 0044_reporting_completeness. Adds reporting.revenue_transaction + 23 reporting views (18 plain + 5 materialised) with real V-12 revenue and scoped dimensions; closes R-12 If-Match gap paths and enforces optional If-Match on all spec-promised PATCH routes (141 ops / 107 paths incl. FS-04 reason-code/bulk and FS-00 admin PATCH); enforces principal-bound worksheet approval/SoD (default approver role `admin`) + /refresh + WorksheetLineOut fields; reporting refresh functions are SECURITY DEFINER for the app role; adds revenue feed/read routes and export settings. Oracle 289 tables / 868 FKs / 830 unique constraints / 567 checks / 1,265 indexes; partitions unchanged (72 fixed + 14 anchored + 6 DEFAULT). Historical note for 0043: Phase 4 P4-4a (2026-12-28): head 0043_partition_defaults. Closes the P4-4a operational residual: adds DEFAULT partitions for the three uncovered partitioned parents (platform.audit_event_default, platform.outbox_event_default, replenishment.demand_history_default), a generalised month-maintenance helper platform._ensure_month_partition plus platform.ensure_month_partitions and replenishment.ensure_month_partitions (moving rows out of DEFAULT into new month partitions; append-only parents audit_event/outbox_event are moved safely with USER triggers suppressed only on the detached DEFAULT inside the transaction), and seeds platform.partition.maintenance / replenishment.partition.maintenance jobs. ledger.partition.maintenance now calls the existing costing/traceability functions; procurement.partition.maintenance stays a documented no-op (no procurement parent is partitioned). tools/ensure_partitions.py covers all 6 parents; C-16/oracle/baseline use a minimum-coverage policy (72 fixed months [48 costing + 24 demand] + at least 14 anchored months [6 serial + 4 audit + 4 outbox] + 6 DEFAULT = 92 minimum partitions) that accepts contiguous maintenance extensions while still flagging gaps, bad bounds, missing minimum coverage and rows in DEFAULT. Model counts unchanged (52 entities / 69 relationships / 86 core tables / 151 FK edges / 135 pairs); baseline core unchanged (86 / 57 minimum core partitions / 43 migration-only / 257 metadata / 300 installed FKs); oracle 288 tables / 865 FKs / 828 unique-PK / 561 checks / 1260 indexes, 72 fixed + 14 anchored month partitions + 6 default partitions at fresh head 0043. Remaining: P4-5a decisions, P4-3b residual, Phase 1 backlog, release conditions."
+    "current_head": "0051_receiving_requirements",
+    "current_head_note": "0051 adds per-assembly tracking, receiving policies, order snapshots and receipt evidence. 87 core tables, 302 core FKs. History through tranche 2 (2026-12-28): head 0044_reporting_completeness. Adds reporting.revenue_transaction + 23 reporting views (18 plain + 5 materialised) with real V-12 revenue and scoped dimensions; closes R-12 If-Match gap paths and enforces optional If-Match on all spec-promised PATCH routes (141 ops / 107 paths incl. FS-04 reason-code/bulk and FS-00 admin PATCH); enforces principal-bound worksheet approval/SoD (default approver role `admin`) + /refresh + WorksheetLineOut fields; reporting refresh functions are SECURITY DEFINER for the app role; adds revenue feed/read routes and export settings. Oracle 289 tables / 868 FKs / 830 unique constraints / 567 checks / 1,265 indexes; partitions unchanged (72 fixed + 14 anchored + 6 DEFAULT). Historical note for 0043: Phase 4 P4-4a (2026-12-28): head 0043_partition_defaults. Closes the P4-4a operational residual: adds DEFAULT partitions for the three uncovered partitioned parents (platform.audit_event_default, platform.outbox_event_default, replenishment.demand_history_default), a generalised month-maintenance helper platform._ensure_month_partition plus platform.ensure_month_partitions and replenishment.ensure_month_partitions (moving rows out of DEFAULT into new month partitions; append-only parents audit_event/outbox_event are moved safely with USER triggers suppressed only on the detached DEFAULT inside the transaction), and seeds platform.partition.maintenance / replenishment.partition.maintenance jobs. ledger.partition.maintenance now calls the existing costing/traceability functions; procurement.partition.maintenance stays a documented no-op (no procurement parent is partitioned). tools/ensure_partitions.py covers all 6 parents; C-16/oracle/baseline use a minimum-coverage policy (72 fixed months [48 costing + 24 demand] + at least 14 anchored months [6 serial + 4 audit + 4 outbox] + 6 DEFAULT = 92 minimum partitions) that accepts contiguous maintenance extensions while still flagging gaps, bad bounds, missing minimum coverage and rows in DEFAULT. Model counts unchanged (52 entities / 69 relationships / 86 core tables / 151 FK edges / 135 pairs); baseline core unchanged (86 / 57 minimum core partitions / 43 migration-only / 257 metadata / 300 installed FKs); oracle 288 tables / 865 FKs / 828 unique-PK / 561 checks / 1260 indexes, 72 fixed + 14 anchored month partitions + 6 default partitions at fresh head 0043. Remaining: P4-5a decisions, P4-3b residual, Phase 1 backlog, release conditions."
   },
   "conventions": {
     "identity": "Internal UUID (target UUIDv7); composite unique (tenant_id,id) on every tenant table enables tenant-safe FKs.",
@@ -179,6 +179,7 @@
       "purpose": "Stockable/non-stockable product identity; aggregates the 1:1 item settings and structure records.",
       "source_tables": [
         "item_master.item",
+        "item_master.assembly_tracking",
         "item_master.item_accounting",
         "item_master.item_alias",
         "item_master.item_barcode",
@@ -3386,11 +3387,11 @@
     "meta": {
       "generated_by": "tools/refresh_fk_appendix.py (task-66 R-31 metadata FK name alignment)",
       "repo_baseline": "main @ 8058075",
-      "verified_snapshot": "2026-12-28 task-66 R-31 metadata FK name alignment (head 0044_reporting_completeness); metadata FK names pinned to installed 0044 DDL names; full 0035/0037/0038 metadata FK refresh from installed oracle + SQLAlchemy metadata",
-      "oracle_head": "0044_reporting_completeness",
+      "verified_snapshot": "2026-12-28 task-66 R-31 metadata FK name alignment (head 0051_receiving_requirements); metadata FK names pinned to installed 0044 DDL names; full 0035/0037/0038 metadata FK refresh from installed oracle + SQLAlchemy metadata",
+      "oracle_head": "0051_receiving_requirements",
       "definitions": {
-        "migration_only_fks": "FK constraints added by migration DDL on the 86 core tables whose constraint name is not declared in SQLAlchemy metadata. 43 total = 1 (0005) + 3 (0006) + 6 (0007) + 8 (0008) + 21 (0013) + 1 (0015) + 3 (0017). Includes 4 target tables outside the core (pricing.*, procurement.*).",
-        "cross_entity_edges": "Installed FK edges whose child and target tables both belong to the 86 core tables and whose child and parent map to different logical entities (52 entity ids), including both metadata and migration-only constraints. Deduplicated by (child_entity, parent_entity, child_table, child_columns, target_table, target_columns).",
+        "migration_only_fks": "FK constraints added by migration DDL on the 87 core tables whose constraint name is not declared in SQLAlchemy metadata. 43 total = 1 (0005) + 3 (0006) + 6 (0007) + 8 (0008) + 21 (0013) + 1 (0015) + 3 (0017). Includes 4 target tables outside the core (pricing.*, procurement.*).",
+        "cross_entity_edges": "Installed FK edges whose child and target tables both belong to the 87 core tables and whose child and parent map to different logical entities (52 entity ids), including both metadata and migration-only constraints. Deduplicated by (child_entity, parent_entity, child_table, child_columns, target_table, target_columns).",
         "entity_pairs": "Distinct (child_entity, parent_entity) pairs among cross_entity_edges: 135.",
         "name_drifted_metadata_fks": "Installed FKs whose DDL name differs from the SQLAlchemy metadata name. R-31 aligned the 4 I-05 rows to the installed 0044 names (inventory_balance/inventory_balance_bin/inventory_balance_lot tenant FKs pinned as *_tenant_id_fkey; consignment transfer-line FK pinned as the 63-char truncated fk_consignment_ownership_transfer_consignment_ownership_transfe), so this list is empty (0 rows). Counted as metadata declarations; the 43 migration-only rows stay distinct.",
         "source": "metadata = declared in app/modules/<module>/tables.py; migration = added by migration DDL under app/migrations/versions/; installed truth = phase2/expected-head-catalog.json."
@@ -3402,11 +3403,11 @@
         "cross_entity_migration_edges": 35,
         "distinct_entity_pairs": 135
       },
-      "metadata_fk_total_all_targets": 257,
+      "metadata_fk_total_all_targets": 259,
       "migration_only_fk_total": 43,
-      "installed_fk_total_expected": 300,
+      "installed_fk_total_expected": 302,
       "entity_count": 52,
-      "core_table_count": 86,
+      "core_table_count": 87,
       "name_drifted_metadata_fk_count": 0
     },
     "migration_only_fks": [
@@ -8067,7 +8068,7 @@
   ],
   "as_built_notes": [
     "Head 0044_reporting_completeness (2026-12-28, tranche 2): reporting.revenue_transaction becomes the first reporting-owned base table (289 tables / 868 FKs / 830 unique constraints / 567 checks / 1,265 indexes in the installed 0044 oracle); reporting grows to 23 views (18 plain + 5 materialised: V-04/V-11/V-12/V-16/V-21) with V-22 v_revenue and V-23 v_revenue_detail, real revenue_base on V-12, LOCATION dimensions on V-11/V-12/V-15/V-16/V-18 and line class/department/subsidiary on V-11/V-12/V-18. API: 995 paths / 1,282 ops / 1,263 scoped; 765 writes = 745 required / 0 optional / 20 exemptions; If-Match optional on 141 ops over 107 paths (0 required) and all R-12 gap paths closed (incl. FS-00 admin PATCH and FS-04 reason-code/bulk); worksheet approval/SoD (principal-bound, default admin approver) + /refresh + WorksheetLineOut ownership/uom_id; SECURITY DEFINER refresh functions for the revenue feed under the app role; revenue feed + /reports/revenue + /reports/revenue-detail; export settings reporting.export_max_rows=100000 / export_page_size=10000. Core 86-table model / 151 FK edges unchanged.",
-    "86 physical core tables at head 0043 (52 logical entities / 69 named relationships / 86 core tables): 21 item_master, 4+3 traceability, 23 inventory_ledger (22 + inventory_ledger.transfer_order_stage_link, added by 0037), 24 costing (P4-1/0041 removed costing.group_average_balance), 6 counts, 5 consigned. All 86 as-built tables are covered. 0042 adds the global platform.source_document_type registry (35 seeded codes) and platform.document_link LEDGER_SOURCE/LEDGER_REVERSAL edges outside the 86-table core; 0043 (P4-4a) adds DEFAULT partitions + month-maintenance functions/jobs for the three non-core partitioned parents (platform.audit_event, platform.outbox_event, replenishment.demand_history) and leaves all six existing parents' partitions intact. Oracle 288 tables / 865 FKs / 828 unique-PK / 561 checks / 1260 indexes; partitions minimum 92 total (72 fixed month [48 costing + 24 demand_history] + 14 anchored month [6 serial + 4 audit + 4 outbox] + 6 DEFAULT), maintenance extensions accepted. Baseline core 86 / 57 minimum core partitions / 43 migration-only / 257 metadata / 300 installed FKs unchanged.",
+    "87 physical core tables at head 0043 (52 logical entities / 69 named relationships / 86 core tables): 21 item_master, 4+3 traceability, 23 inventory_ledger (22 + inventory_ledger.transfer_order_stage_link, added by 0037), 24 costing (P4-1/0041 removed costing.group_average_balance), 6 counts, 5 consigned. All 86 as-built tables are covered. 0042 adds the global platform.source_document_type registry (35 seeded codes) and platform.document_link LEDGER_SOURCE/LEDGER_REVERSAL edges outside the 86-table core; 0043 (P4-4a) adds DEFAULT partitions + month-maintenance functions/jobs for the three non-core partitioned parents (platform.audit_event, platform.outbox_event, replenishment.demand_history) and leaves all six existing parents' partitions intact. Oracle 288 tables / 865 FKs / 828 unique-PK / 561 checks / 1260 indexes; partitions minimum 92 total (72 fixed month [48 costing + 24 demand_history] + 14 anchored month [6 serial + 4 audit + 4 outbox] + 6 DEFAULT), maintenance extensions accepted. Baseline core 86 / 57 minimum core partitions / 43 migration-only / 257 metadata / 300 installed FKs unchanged.",
     "Installed FK reality at head 0043: 257 metadata declarations + 43 migration-only FKs = 300 installed FKs on the 86 core tables (54 FK target tables; 141 distinct FK targets across the whole 288-table oracle); 151 cross-entity edges over 135 entity pairs = 116 metadata + 35 migration. Metadata FK names are aligned to the installed DDL names (R-31; 0 name-drifted rows): the inventory_balance, inventory_balance_bin and inventory_balance_lot tenant FKs are pinned as *_tenant_id_fkey and the consignment transfer-line FK as the 63-char truncated fk_consignment_ownership_transfer_consignment_ownership_transfe; no rename migration. Two ON DELETE SET NULL FKs (fk_landed_cost_vendor, fk_item_purchasing_preferred_vendor). Historical Phase-0 estimate (superseded; no live database was queried at that time): 218 metadata + 43 migration-only = 261 FKs, 51 target tables.",
     "Ledger tables are NOT partitioned in the as-built database (inventory_transaction/_line/_detail): the design says partition from day 1. Six parents are partitioned: costing.cost_ledger_entry, costing.cost_layer_consumption, traceability.serial_number_history, platform.audit_event, platform.outbox_event and replenishment.demand_history. P4-4a/0043 gives all six a DEFAULT partition and a month-maintenance function; ledger/platform/replenishment partition jobs are seeded in platform.job_definition and run by the worker with an owner DDL role, while dispatch remains external. C-16/oracle/baseline use a minimum-coverage policy that accepts contiguous maintenance extensions; rows left in DEFAULT still fail C-16.",
     "inventory_balance metadata still differs from its migration DDL at head 0043: 0010 creates qty_available as a GENERATED column while metadata declares a plain column, metadata declares ck_balance_on_hand which 0010 never installed, and metadata convention-prefixes ck_balance_committed/ck_balance_serial as ck_inventory_balance_ck_balance_* while the installed names are bare. Use the migration DDL as runtime truth and fix metadata from one source (G-02 remains open).",
@@ -8453,6 +8454,11 @@
       "table": "inventory_ledger.transfer_order_stage_link",
       "entity": "TransferOrder",
       "module": "inventory_ledger"
+    },
+    {
+      "table": "item_master.assembly_tracking",
+      "entity": "Item",
+      "module": "item_master"
     },
     {
       "table": "item_master.item",

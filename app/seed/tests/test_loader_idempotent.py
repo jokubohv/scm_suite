@@ -40,9 +40,9 @@ def test_first_load_inserts_and_second_load_is_noop() -> None:
 def test_expected_dataset_sizes() -> None:
     report = _loader(MemoryRepository()).load(TENANT)
     assert report.dataset("system_tenant").total == 1
-    assert report.dataset("permissions").total == 255
+    assert report.dataset("permissions").total == 256
     assert report.dataset("role_templates").total == 7
-    assert report.dataset("role_permissions").total == 590
+    assert report.dataset("role_permissions").total == 591
     assert report.dataset("sod_policy").total == 14
     assert report.dataset("transaction_types").total == 31
     assert report.dataset("inventory_statuses").total == 8
@@ -57,7 +57,7 @@ def test_tenant_rows_are_tenant_scoped_and_roles_are_per_tenant() -> None:
     repository = MemoryRepository()
     _loader(repository).load(TENANT)
     permission_rows = repository.rows("platform.permission_scope")
-    assert len(permission_rows) == 255
+    assert len(permission_rows) == 256
     for key, row in permission_rows.items():
         assert key[0] == str(TENANT)
         assert row["tenant_id"] == str(TENANT)
@@ -91,9 +91,9 @@ def test_second_tenant_gets_its_own_rows_without_touching_first_tenant() -> None
     digest_after_first = repository.state_digest()
     report = loader.load(OTHER_TENANT)
     assert report.valid
-    assert report.inserted == 255 + 7 + 590 + 14 + 8 + 17 + 27 + 4 + 11 + 8  # tenant-scoped datasets
+    assert report.inserted == 256 + 7 + 591 + 14 + 8 + 17 + 27 + 4 + 11 + 8  # tenant-scoped datasets
     assert repository.state_digest() != digest_after_first
-    assert len(repository.rows("platform.permission_scope")) == 510
+    assert len(repository.rows("platform.permission_scope")) == 512
     # SYSTEM datasets are not duplicated by a second tenant load (upsert -> unchanged).
     assert report.dataset("currencies").unchanged == 102
 

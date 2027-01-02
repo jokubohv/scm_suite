@@ -5,9 +5,9 @@ The appendix was frozen at the Phase 2 snapshot and only partially refreshed by 
 include the C-14 metadata FKs (0035) or the 0037/0038 metadata FKs. This tool rebuilds it
 deterministically from:
 
-* the installed FK oracle ``inventory-data-model/phase2/expected-head-catalog.json`` (head 0044:
-  865 FKs; 300 on the 86 core tables), and
-* the SQLAlchemy metadata for the 86 core tables (constraint names, columns and targets), and
+* the installed FK oracle ``inventory-data-model/phase2/expected-head-catalog.json`` (head 0051:
+  903 FKs; 302 on the 87 core tables), and
+* the SQLAlchemy metadata for the 87 core tables (constraint names, columns and targets), and
 * the model entity coverage map from ``inventory-data-model/build_model.py``.
 
 It emits:
@@ -18,9 +18,9 @@ It emits:
 * ``name_drifted_metadata_fks`` — installed FKs whose installed DDL name differs from the SQLAlchemy
   metadata name. R-31 aligned the 4 I-05 rows to the installed 0044 DDL names, so this is empty
   (0 rows); the check is retained to catch regressions and keeps the 43 migration-only rows
-  distinct from the 257 metadata declarations;
-* updated ``meta`` counts (``metadata_fk_total_all_targets`` 257, migration-only 43, installed 300,
-  core tables 86, entities 52).
+  distinct from the 259 metadata declarations;
+* updated ``meta`` counts (``metadata_fk_total_all_targets`` 259, migration-only 43, installed 302,
+  core tables 87, entities 52).
 
 Usage::
 
@@ -166,7 +166,7 @@ def build_appendix() -> dict[str, Any]:
 
     # --- cross-entity edges --------------------------------------------------------------------
     # Every installed core FK is either one of the 43 migration-only constraints or a metadata
-    # declaration (257 name-matched after R-31 metadata-name alignment; 0 name-drifted rows).
+    # declaration (259 name-matched after R-31 metadata-name alignment; 0 name-drifted rows).
     metadata_count = len(installed_core) - len(migration_rows)
     cross_edges: list[dict[str, Any]] = []
     for fk in installed_core:
@@ -210,14 +210,14 @@ def build_appendix() -> dict[str, Any]:
     source_counts = Counter(row["source"] for row in cross_edges)
 
     # Consistency invariants.
-    if len(installed_core) != 300:
-        raise SystemExit(f"expected 300 installed core FKs, oracle has {len(installed_core)}")
-    if metadata_count != 257:
-        raise SystemExit(f"expected 257 metadata declarations, derived {metadata_count}")
+    if len(installed_core) != 302:
+        raise SystemExit(f"expected 302 installed core FKs, oracle has {len(installed_core)}")
+    if metadata_count != 259:
+        raise SystemExit(f"expected 259 metadata declarations, derived {metadata_count}")
     if len(migration_rows) != 43:
         raise SystemExit(f"expected 43 migration-only rows, derived {len(migration_rows)}")
-    if len(meta_fks) != 257:
-        raise SystemExit(f"expected 257 SQLAlchemy FK constraints on core tables, got {len(meta_fks)}")
+    if len(meta_fks) != 259:
+        raise SystemExit(f"expected 259 SQLAlchemy FK constraints on core tables, got {len(meta_fks)}")
     if len(name_drifted) != 0:
         raise SystemExit(f"expected 0 name-drifted metadata FKs, derived {len(name_drifted)}")
 
@@ -230,8 +230,8 @@ def build_appendix() -> dict[str, Any]:
             "from installed oracle + SQLAlchemy metadata",
             "oracle_head": oracle.get("head"),
             "definitions": {
-                "migration_only_fks": "FK constraints added by migration DDL on the 86 core tables whose constraint name is not declared in SQLAlchemy metadata. 43 total = 1 (0005) + 3 (0006) + 6 (0007) + 8 (0008) + 21 (0013) + 1 (0015) + 3 (0017). Includes 4 target tables outside the core (pricing.*, procurement.*).",
-                "cross_entity_edges": "Installed FK edges whose child and target tables both belong to the 86 core tables and whose child and parent map to different logical entities (52 entity ids), including both metadata and migration-only constraints. Deduplicated by (child_entity, parent_entity, child_table, child_columns, target_table, target_columns).",
+                "migration_only_fks": "FK constraints added by migration DDL on the 87 core tables whose constraint name is not declared in SQLAlchemy metadata. 43 total = 1 (0005) + 3 (0006) + 6 (0007) + 8 (0008) + 21 (0013) + 1 (0015) + 3 (0017). Includes 4 target tables outside the core (pricing.*, procurement.*).",
+                "cross_entity_edges": "Installed FK edges whose child and target tables both belong to the 87 core tables and whose child and parent map to different logical entities (52 entity ids), including both metadata and migration-only constraints. Deduplicated by (child_entity, parent_entity, child_table, child_columns, target_table, target_columns).",
                 "entity_pairs": f"Distinct (child_entity, parent_entity) pairs among cross_entity_edges: {len(pairs)}.",
                 "name_drifted_metadata_fks": "Installed FKs whose DDL name differs from the SQLAlchemy metadata name. R-31 aligned the 4 I-05 rows to the installed 0044 names (inventory_balance/inventory_balance_bin/inventory_balance_lot tenant FKs pinned as *_tenant_id_fkey; consignment transfer-line FK pinned as the 63-char truncated fk_consignment_ownership_transfer_consignment_ownership_transfe), so this list is empty (0 rows). Counted as metadata declarations; the 43 migration-only rows stay distinct.",
                 "source": "metadata = declared in app/modules/<module>/tables.py; migration = added by migration DDL under app/migrations/versions/; installed truth = phase2/expected-head-catalog.json.",

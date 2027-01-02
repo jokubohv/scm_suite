@@ -1330,8 +1330,8 @@ PERM_REQUIRED_TOP = (
     "global_rules", "public_allowlist", "self_service_allowlist", "service_scopes", "counts",
 )
 PERM_EXPECTED = {
-    "scopes": 255,
-    "assignable": 241,
+    "scopes": 256,
+    "assignable": 242,
     "service_only": 13,
     "platform_only": 1,
     "roles": 7,

@@ -61,7 +61,8 @@ def test_contract_metadata_versions_migrations_and_tables() -> None:
     ):
         assert job in JOB_NAMES
     assert ManufacturingFacade is not None
-    assert len(tables.ALL_TABLES) == 44
+    assert len(tables.ALL_TABLES) == 45
+    assert tables.OPERATION_CHARGE_TABLES == (tables.operation_charge_line,)
     assert len(tables.LIBRARY_TABLES) == 2
     assert len(tables.MASTER_TABLES) == 6 and len(tables.ROUTING_TABLES) == 9 and len(tables.EXECUTION_TABLES) == 27
     assert tables.APPEND_ONLY_TABLES == ("compat_configuration",)

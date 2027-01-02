@@ -30,7 +30,7 @@ def test_catalogue_counts_match_plan() -> None:
     counts = catalogue.counts()
     for key, expected in EXPECTED_CATALOGUE_COUNTS.items():
         assert counts[key] == expected
-    assert len(catalogue.assignable_scopes) == 241
+    assert len(catalogue.assignable_scopes) == 242
     assert len(catalogue.service_only_scopes) == 13
     assert len(catalogue.platform_only_scopes) == 1
     assert len(catalogue.approval_scopes) == 18
@@ -75,7 +75,7 @@ def test_seed_rows_are_sorted_and_complete() -> None:
     catalogue = load_permissions()
     permission_rows = catalogue.permission_rows()
     role_permission_rows = catalogue.role_permission_rows()
-    assert len(permission_rows) == 255
+    assert len(permission_rows) == 256
     assert len(role_permission_rows) == sum(DOCUMENTED_ROLE_SIZES.values())
     assert permission_rows == sorted(permission_rows, key=lambda row: row["scope"])
     assert role_permission_rows == sorted(role_permission_rows, key=lambda row: (row["role_code"], row["scope"]))

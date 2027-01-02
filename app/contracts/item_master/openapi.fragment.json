@@ -14447,6 +14447,24 @@
                             ],
                             "title": "Allow Vendor Consignment"
                           },
+                          "assembly_tracking_mode": {
+                            "anyOf": [
+                              {
+                                "enum": [
+                                  "NONE",
+                                  "SERIAL",
+                                  "LOT",
+                                  "BOTH"
+                                ],
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Assembly tracking is fixed on creation.",
+                            "title": "Assembly Tracking Mode"
+                          },
                           "asset_account_ref": {
                             "anyOf": [
                               {
@@ -15137,6 +15155,24 @@
                                 }
                               ],
                               "title": "Allow Vendor Consignment"
+                            },
+                            "assembly_tracking_mode": {
+                              "anyOf": [
+                                {
+                                  "enum": [
+                                    "NONE",
+                                    "SERIAL",
+                                    "LOT",
+                                    "BOTH"
+                                  ],
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "Assembly tracking is fixed on creation.",
+                              "title": "Assembly Tracking Mode"
                             },
                             "asset_account_ref": {
                               "anyOf": [
@@ -20848,6 +20884,24 @@
                               ],
                               "title": "Allow Vendor Consignment"
                             },
+                            "assembly_tracking_mode": {
+                              "anyOf": [
+                                {
+                                  "enum": [
+                                    "NONE",
+                                    "SERIAL",
+                                    "LOT",
+                                    "BOTH"
+                                  ],
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "Assembly tracking is fixed on creation.",
+                              "title": "Assembly Tracking Mode"
+                            },
                             "asset_account_ref": {
                               "anyOf": [
                                 {
@@ -23336,6 +23390,24 @@
                                 }
                               ],
                               "title": "Allow Vendor Consignment"
+                            },
+                            "assembly_tracking_mode": {
+                              "anyOf": [
+                                {
+                                  "enum": [
+                                    "NONE",
+                                    "SERIAL",
+                                    "LOT",
+                                    "BOTH"
+                                  ],
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "Assembly tracking is fixed on creation.",
+                              "title": "Assembly Tracking Mode"
                             },
                             "asset_account_ref": {
                               "anyOf": [
@@ -46985,6 +47057,24 @@
                               ],
                               "title": "Allow Vendor Consignment"
                             },
+                            "assembly_tracking_mode": {
+                              "anyOf": [
+                                {
+                                  "enum": [
+                                    "NONE",
+                                    "SERIAL",
+                                    "LOT",
+                                    "BOTH"
+                                  ],
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "Assembly tracking is fixed on creation.",
+                              "title": "Assembly Tracking Mode"
+                            },
                             "asset_account_ref": {
                               "anyOf": [
                                 {
@@ -49235,6 +49325,24 @@
                       ],
                       "title": "Allow Vendor Consignment"
                     },
+                    "assembly_tracking_mode": {
+                      "anyOf": [
+                        {
+                          "enum": [
+                            "NONE",
+                            "SERIAL",
+                            "LOT",
+                            "BOTH"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Assembly tracking is fixed on creation.",
+                      "title": "Assembly Tracking Mode"
+                    },
                     "asset_account_ref": {
                       "anyOf": [
                         {
@@ -51250,6 +51358,24 @@
                     ],
                     "title": "Allow Vendor Consignment"
                   },
+                  "assembly_tracking_mode": {
+                    "anyOf": [
+                      {
+                        "enum": [
+                          "NONE",
+                          "SERIAL",
+                          "LOT",
+                          "BOTH"
+                        ],
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Assembly tracking is fixed on creation.",
+                    "title": "Assembly Tracking Mode"
+                  },
                   "asset_account_ref": {
                     "anyOf": [
                       {
@@ -51574,6 +51700,24 @@
                         }
                       ],
                       "title": "Allow Vendor Consignment"
+                    },
+                    "assembly_tracking_mode": {
+                      "anyOf": [
+                        {
+                          "enum": [
+                            "NONE",
+                            "SERIAL",
+                            "LOT",
+                            "BOTH"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Assembly tracking is fixed on creation.",
+                      "title": "Assembly Tracking Mode"
                     },
                     "asset_account_ref": {
                       "anyOf": [
@@ -91957,6 +92101,24 @@
                                 }
                               ],
                               "title": "Allow Vendor Consignment"
+                            },
+                            "assembly_tracking_mode": {
+                              "anyOf": [
+                                {
+                                  "enum": [
+                                    "NONE",
+                                    "SERIAL",
+                                    "LOT",
+                                    "BOTH"
+                                  ],
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "Assembly tracking is fixed on creation.",
+                              "title": "Assembly Tracking Mode"
                             },
                             "asset_account_ref": {
                               "anyOf": [

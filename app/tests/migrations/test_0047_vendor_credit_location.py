@@ -5,7 +5,7 @@ Covers:
 * static revision chain (0047 -> 0046_outbox_relay), metadata column/FK shape matching the
   installed DDL convention (nullable ``location_id`` + tenant-scoped composite FK named
   ``fk_location_location_id`` to ``traceability.location (tenant_id, id)``);
-* fresh full ``upgrade head`` and downgrade ``0048 -> 0046 -> 0045 -> 0048``;
+* fresh full ``upgrade head`` and downgrade ``0050 -> 0046 -> 0045 -> 0050``;
 * dirty ``0046 -> 0047`` upgrade preserving existing credit lines with NULL ``location_id``;
 * database-level composite FK enforcement (same-tenant location allowed, cross-tenant/unknown
   rejected) and NULL allowed;
@@ -31,7 +31,7 @@ from app.tests.utils.phase2_fixtures import (
 REPO_ROOT = Path(__file__).resolve().parents[3]
 MIGRATION_PATH = REPO_ROOT / "app" / "migrations" / "versions" / "0047_vendor_credit_location.py"
 HEAD = "0047_vendor_credit_location"
-FINAL_HEAD = "0048_attribute_libraries"
+FINAL_HEAD = "0051_receiving_requirements"
 PRIOR = "0046_outbox_relay"
 PRIOR_0045 = "0045_defaults_approval_rounds"
 FK_NAME = "fk_location_location_id"

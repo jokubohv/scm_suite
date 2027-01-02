@@ -37,7 +37,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 MIGRATION_PATH = REPO_ROOT / "app" / "migrations" / "versions" / "0035_fields_fks_identity.py"
 HEAD_REVISION = "0035_fields_fks_identity"
 PRIOR_REVISION = "0034_posted_link_headers"
-FINAL_HEAD = "0048_attribute_libraries"
+FINAL_HEAD = "0051_receiving_requirements"
 
 VALUE_ONLY_MOVEMENT_TYPES = (
     "COST_ONLY",
@@ -1143,7 +1143,7 @@ async def test_fresh_upgrade_catalog_and_allowed_violating_cases() -> None:
         assert upgrade.returncode == 0, upgrade.stdout + upgrade.stderr
         conn = await asyncpg.connect(url)
         await _assert_upgraded_catalog(conn)
-        assert await _core_fk_count(conn) == 300
+        assert await _core_fk_count(conn) == 302
         core = await seed_core(conn)
         cost = await seed_cost_targets(conn, core)
         await _exercise_constraints(conn, core, cost)
@@ -1239,7 +1239,7 @@ async def test_dirty_0034_upgrade_preflight_downgrade_and_reupgrade() -> None:
         reupgrade = run_alembic(url, "upgrade", "head")
         assert reupgrade.returncode == 0, reupgrade.stdout + reupgrade.stderr
         await _assert_upgraded_catalog(conn)
-        assert await _core_fk_count(conn) == 300
+        assert await _core_fk_count(conn) == 302
     finally:
         if conn is not None:
             await conn.close()

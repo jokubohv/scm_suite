@@ -10,9 +10,11 @@ from pydantic import Field
 
 from app.api.schemas.common import APIModel, Page
 from app.modules.costing.methods import CostingMethod
+from app.modules.item_master.tracking import TrackingMode
 
 
 class ItemInventoryOut(APIModel):
+    assembly_tracking_mode: TrackingMode | None = Field(default=None, description="Assembly tracking is fixed on creation.")
     tenant_id: UUID | None = None
     item_id: UUID | None = None
     costing_method: CostingMethod
@@ -681,6 +683,7 @@ class PlanningValuesApply(APIModel):
 
 
 class ItemInventorySettingsUpdate(APIModel):
+    assembly_tracking_mode: TrackingMode | None = Field(default=None, description="Assembly tracking is fixed on creation.")
     costing_method: CostingMethod | None = None
     initial_cost: Decimal | None = None
     stock_uom_id: UUID | None = None

@@ -1,0 +1,153 @@
+{
+  "title": "Receiving requirements",
+  "basis": "SCM receiving API · Synthetic data · Penpot readback 2027-01-02T02:24:37.625Z · [API and rollout](../../../deployment/ASSEMBLY-RECEIVING.md) · [Design and flows](../../ASSEMBLY-RECEIVING.md)",
+  "screens": {
+    "rules": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-30239d1eab16&frame-id=50f0cc48-74c8-8067-8009-30239ffb7397&zoom=fit",
+      "purpose": "Inspect the sources of the AX4-2U draft and change receipt requirements."
+    },
+    "spec": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-30239d1eab16&frame-id=50f0cc48-74c8-8067-8009-30239ff8c4c4&zoom=fit",
+      "purpose": "Check the expected socket, memory, drives and inclusive power limits."
+    },
+    "trace": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-30239d1eab16&frame-id=50f0cc48-74c8-8067-8009-30239ff6c064&zoom=fit",
+      "purpose": "Distinguish the stocked chassis from its installed serials and memory lot."
+    },
+    "docs": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-30239d1eab16&frame-id=50f0cc48-74c8-8067-8009-30239ff46443&zoom=fit",
+      "purpose": "Require inspection and supplier evidence. Version 2 also requires a test report."
+    },
+    "omit": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-30239d1eab16&frame-id=50f0cc48-74c8-8067-8009-30239ff2987c&zoom=fit",
+      "purpose": "Temporarily remove the test report requirement, then restore it or discard the edit."
+    },
+    "review": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-30239d1eab16&frame-id=50f0cc48-74c8-8067-8009-30239ff0a6a9&zoom=fit",
+      "purpose": "Compare the proposed change with the approved scope before publishing."
+    },
+    "saved": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-30239d1eab16&frame-id=50f0cc48-74c8-8067-8009-30239fee6645&zoom=fit",
+      "purpose": "Confirm revision 2 for future approvals. No earlier order changes."
+    },
+    "frozen": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-30239d1eab16&frame-id=50f0cc48-74c8-8067-8009-30239fec3cf2&zoom=fit",
+      "purpose": "Inspect the three units ordered under revision 1 of the rules."
+    },
+    "conflict": {
+      "url": "https://penpot.k1hub.com/?screen=viewer&file-id=666b13f0-626b-8097-8009-2f21f95117b8&page-id=50f0cc48-74c8-8067-8009-30239d1eab16&frame-id=50f0cc48-74c8-8067-8009-30239fe7e3f4&zoom=fit",
+      "purpose": "Compare the stale draft with the published requirements before refreshing."
+    }
+  },
+  "journeys": [
+    {
+      "name": "Configure receipt checks and review an approved order",
+      "context": "Item engineer · Desktop · Check BOM C and the tolerance, inspect tracking, remove and restore the test report requirement. Publish v2 and inspect the v1 snapshot. Returning to setup restarts the sample.",
+      "start": "rules",
+      "end": "rules",
+      "steps": [
+        {
+          "control": "Specifications and tolerances",
+          "via": "50f0cc48-74c8-8067-8009-3023a30898d6#0",
+          "to": "spec",
+          "expect": "Check the expected socket, memory, drives and inclusive power limits."
+        },
+        {
+          "control": "Back to setup",
+          "via": "50f0cc48-74c8-8067-8009-3023a48962a8#0",
+          "to": "rules",
+          "expect": "Inspect the sources of the AX4-2U draft and change receipt requirements."
+        },
+        {
+          "control": "Serial and lot tracking",
+          "via": "50f0cc48-74c8-8067-8009-3023a30d84e7#0",
+          "to": "trace",
+          "expect": "Distinguish the stocked chassis from its installed serials and memory lot."
+        },
+        {
+          "control": "Back to setup",
+          "via": "50f0cc48-74c8-8067-8009-3023a5f5a918#0",
+          "to": "rules",
+          "expect": "Inspect the sources of the AX4-2U draft and change receipt requirements."
+        },
+        {
+          "control": "Inspection and certificates",
+          "via": "50f0cc48-74c8-8067-8009-3023a310ad68#0",
+          "to": "docs",
+          "expect": "Require inspection and supplier evidence. Version 2 also requires a test report."
+        },
+        {
+          "control": "Remove test report",
+          "via": "50f0cc48-74c8-8067-8009-3023a7b6afcf#0",
+          "to": "omit",
+          "expect": "Temporarily remove the test report requirement, then restore it or discard the edit."
+        },
+        {
+          "control": "Require test report",
+          "via": "50f0cc48-74c8-8067-8009-3023af62f6ba#0",
+          "to": "docs",
+          "expect": "Require inspection and supplier evidence. Version 2 also requires a test report."
+        },
+        {
+          "control": "Review changes",
+          "via": "50f0cc48-74c8-8067-8009-3023a7bcfdb6#0",
+          "to": "review",
+          "expect": "Compare the proposed change with the approved scope before publishing."
+        },
+        {
+          "control": "Back to draft",
+          "via": "50f0cc48-74c8-8067-8009-3023b0c5f897#0",
+          "to": "rules",
+          "expect": "Inspect the sources of the AX4-2U draft and change receipt requirements."
+        },
+        {
+          "control": "Review changes",
+          "via": "50f0cc48-74c8-8067-8009-3023a316874d#0",
+          "to": "review",
+          "expect": "Compare the proposed change with the approved scope before publishing."
+        },
+        {
+          "control": "Publish requirements",
+          "via": "50f0cc48-74c8-8067-8009-3023b0c80171#0",
+          "to": "saved",
+          "expect": "Confirm revision 2 for future approvals. No earlier order changes."
+        },
+        {
+          "control": "View approved order",
+          "via": "50f0cc48-74c8-8067-8009-3023b2641f7e#0",
+          "to": "frozen",
+          "expect": "Inspect the three units ordered under revision 1 of the rules."
+        },
+        {
+          "control": "View item requirements",
+          "via": "50f0cc48-74c8-8067-8009-3023b3d91ffa#0",
+          "to": "rules",
+          "expect": "Inspect the sources of the AX4-2U draft and change receipt requirements."
+        }
+      ],
+      "play": "Observed the listed destinations in the same Penpot viewer. Sample records only."
+    },
+    {
+      "name": "Refresh after a concurrent edit",
+      "context": "Refresh the proposed requirements and inspect the existing approved order separately.",
+      "start": "conflict",
+      "end": "frozen",
+      "steps": [
+        {
+          "control": "Refresh draft",
+          "via": "50f0cc48-74c8-8067-8009-3023ba7a10de#0",
+          "to": "rules",
+          "expect": "Inspect the sources of the AX4-2U draft and change receipt requirements."
+        },
+        {
+          "control": "View approved PO",
+          "via": "50f0cc48-74c8-8067-8009-3023a3138bf9#0",
+          "to": "frozen",
+          "expect": "Inspect the three units ordered under revision 1 of the rules."
+        }
+      ],
+      "play": "Observed the listed destinations in the same Penpot viewer. Sample records only."
+    }
+  ],
+  "notes": "Each sidebar destination starts a separate example at the displayed role and record. Buttons use fixed sample input. These links do not persist data or exercise authorization. Use the screen index to resume. Additional menu and alternate paths below were checked against their intended target and bounds, without separate Play coverage. Use penpot-parity with these IDs for a future implemented client."
+}

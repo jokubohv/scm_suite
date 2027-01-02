@@ -665,18 +665,24 @@ class QualityRepository:
         result = await self.session.execute(q.inspection.insert().values(**dict(values)).returning(*q.inspection.c))
         return _row(result.mappings().one())
 
-    async def get_inspection(self, tenant_id: UUID | str, inspection_id: UUID | str) -> dict[str, Any] | None:
-        row = (
-            (
-                await self.session.execute(
-                    select(q.inspection).where(
-                        q.inspection.c.tenant_id == tenant_id, q.inspection.c.id == inspection_id
-                    )
-                )
-            )
-            .mappings()
-            .first()
-        )
+    async def get_inspection(
+        self, tenant_id: UUID | str, inspection_id: UUID | str, *, lock: bool = False,
+    ) -> dict[str, Any] | None:
+        query = select(q.inspection).where(q.inspection.c.tenant_id == tenant_id, q.inspection.c.id == inspection_id)
+        row = (await self.session.execute(query.with_for_update() if lock else query)).mappings().first()
+        return _row(row) if row else None
+
+    async def receipt_inspection(
+        self, tenant_id: UUID | str, receipt_id: UUID | str, plan_id: UUID | str,
+    ) -> dict[str, Any] | None:
+        # Receipt count already created all required inspections. Do not re-open ended counts on event replay.
+        table = q.inspection
+        query = select(table).where(
+            table.c.tenant_id == tenant_id, table.c.source_entity_type == "CONTROLLED_RECEIPT",
+            table.c.source_entity_id == receipt_id, table.c.inspection_plan_id == plan_id,
+            table.c.trigger_id.is_(None),
+        ).order_by(table.c.created_at.desc(), table.c.id).limit(1)
+        row = (await self.session.execute(query)).mappings().first()
         return _row(row) if row else None
 
     async def inspection_for_trigger_source(

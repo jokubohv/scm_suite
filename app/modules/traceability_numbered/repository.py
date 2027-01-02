@@ -21,6 +21,7 @@ from app.core.models import platform as platform_models
 from app.core.outbox import emit as emit_outbox
 from app.modules.inventory_ledger import tables as ledger_tables
 from app.modules.item_master import tables as item_tables
+from app.modules.item_master.tracking import effective_mode
 from app.modules.traceability import tables as registry_tables
 from app.modules.traceability_numbered import tables as t
 
@@ -104,6 +105,7 @@ class NumberedRepository:
                 item_tables.item.c.is_active,
                 item_tables.item_type_definition.c.code.label("item_type_code"),
                 item_tables.item_type_definition.c.requires_numbering,
+                item_tables.assembly_tracking.c.mode,
             )
             .select_from(
                 item_tables.item.outerjoin(
@@ -112,12 +114,21 @@ class NumberedRepository:
                         item_tables.item_type_definition.c.tenant_id == item_tables.item.c.tenant_id,
                         item_tables.item_type_definition.c.id == item_tables.item.c.item_type_id,
                     ),
+                ).outerjoin(
+                    item_tables.assembly_tracking,
+                    and_(
+                        item_tables.assembly_tracking.c.tenant_id == item_tables.item.c.tenant_id,
+                        item_tables.assembly_tracking.c.item_id == item_tables.item.c.id,
+                    ),
                 )
             )
             .where(item_tables.item.c.tenant_id == tenant_id, item_tables.item.c.id == item_id)
         )
         row = (await self.session.execute(stmt)).mappings().first()
-        return dict(row) if row else None
+        if not row:
+            return None
+        mode = effective_mode(row["item_type_code"], row["mode"])
+        return {**row, "mode": mode, "requires_numbering": row["requires_numbering"] or mode != "NONE"}
 
     async def domain_enabled(self, tenant_id: UUID | str) -> bool:
         table = platform_models.metadata.tables["platform.feature_flag"]

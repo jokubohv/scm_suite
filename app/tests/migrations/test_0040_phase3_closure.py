@@ -40,7 +40,7 @@ MIGRATION_PATH = REPO_ROOT / "app" / "migrations" / "versions" / "0040_phase3_cl
 HEAD_REVISION = "0040_phase3_closure"
 PRIOR_REVISION = "0039_serial_projection_writers"
 NEXT_REVISION = "0041_group_average_consolidation"
-FINAL_HEAD = "0048_attribute_libraries"
+FINAL_HEAD = "0051_receiving_requirements"
 
 #: (schema, table, column) retired by 0040.
 RETIRED_COLUMNS = (
@@ -76,7 +76,7 @@ def test_0040_is_registered_head_and_manifests_include_it() -> None:
 
     result = chain_guard.run_guard(chain_guard.DEFAULT_VERSIONS_DIR, chain_guard.DEFAULT_MANIFEST)
     assert result.ok, result.errors
-    assert result.revisions[-10:] == [PRIOR_REVISION, HEAD_REVISION, NEXT_REVISION, "0042_source_document_registry", "0043_partition_defaults", "0044_reporting_completeness", "0045_defaults_approval_rounds", "0046_outbox_relay", "0047_vendor_credit_location", "0048_attribute_libraries"]
+    assert result.revisions[-13:] == [PRIOR_REVISION, HEAD_REVISION, NEXT_REVISION, "0042_source_document_registry", "0043_partition_defaults", "0044_reporting_completeness", "0045_defaults_approval_rounds", "0046_outbox_relay", "0047_vendor_credit_location", "0048_attribute_libraries", "0049_supplier_integrations", "0050_carrier_tracking", "0051_receiving_requirements"]
 
     manifest = json.loads((REPO_ROOT / "design" / "feature-sets.json").read_text(encoding="utf-8"))
     registered = [entry for fs in manifest["feature_sets"] for entry in fs.get("migrations", [])]

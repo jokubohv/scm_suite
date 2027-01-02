@@ -1,6 +1,7 @@
-"""SQLAlchemy Core metadata for the 29 ``procurement`` tables (FS-08, DATA-MODEL §10).
+"""SQLAlchemy Core metadata for the 37 ``procurement`` tables (FS-08, DATA-MODEL §10).
 
-Migrations ``0015_procurement_vendors`` / ``0016_procurement_ordering`` / ``0017_procurement_billing``
+Migrations ``0015_procurement_vendors`` / ``0016_procurement_ordering`` / ``0017_procurement_billing`` /
+``0049_supplier_integrations`` / ``0050_carrier_tracking``
 compile this metadata into explicit PostgreSQL DDL; module services query it with async Core or raw SQL.
 No ORM imports: cross-context references use composite tenant FKs by table name (item.master,
 traceability.registry, platform.*) and all effects on ledger/costing go through the frozen FS-04/FS-05
@@ -37,6 +38,8 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 
 from app.migrations.base import NAMING_CONVENTION
+from app.modules.procurement.receiving_tables import register_receiving_tables
+from app.modules.procurement.supplier_tables import register_supplier_tables
 
 metadata = MetaData(schema="procurement", naming_convention=NAMING_CONVENTION)
 
@@ -974,7 +977,31 @@ REVISION_0017_TABLES: tuple[Table, ...] = (
     vendor_return_authorization_line,
     special_order_link,
 )
-ALL_TABLES: tuple[Table, ...] = REVISION_0015_TABLES + REVISION_0016_TABLES + REVISION_0017_TABLES
+REVISION_0049_TABLES = register_supplier_tables(mk, _fk)
+carrier_tracking = mk(
+    "carrier_tracking",
+    [
+        Column("inbound_shipment_id", UUID_T, nullable=False),
+        Column("tracking_key", Text, nullable=False),
+        Column("snapshot", JSONB),
+        Column("observed_at", STAMP),
+        Column("last_attempt_at", STAMP),
+        Column("next_poll_at", STAMP),
+        Column("error_code", Text),
+        Column("failure_count", Integer, nullable=False, server_default=text("0")),
+    ],
+    extra=[
+        _fk("inbound_shipment_id", "wms", "inbound_shipment"),
+        UniqueConstraint("tenant_id", "inbound_shipment_id", name="uq_carrier_tracking_shipment"),
+        CheckConstraint("failure_count >= 0", name="failure_count"),
+    ],
+    indexes=[("due", "next_poll_at")],
+)
+REVISION_0050_TABLES = (carrier_tracking,)
+REVISION_0051_TABLES = register_receiving_tables(mk, _fk)
+ALL_TABLES: tuple[Table, ...] = (
+    REVISION_0015_TABLES + REVISION_0016_TABLES + REVISION_0017_TABLES + REVISION_0049_TABLES + REVISION_0050_TABLES + REVISION_0051_TABLES
+)
 
 #: Procurement documents are append-only at the *service* level (posted corrections use credits/
 #: reversals). No procurement table gets a DB append-only trigger: variance rows are created at match

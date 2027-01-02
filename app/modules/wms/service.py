@@ -298,8 +298,9 @@ class WmsService:
             resource_id=str(resource_id),
         )
 
-    async def _require_row(self, table: str, row_id: Any, label: str) -> dict[str, Any]:
-        row = await self._one(f"SELECT * FROM {SCHEMA}.{table} WHERE tenant_id = :tenant_id AND id = :id",
+    async def _require_row(self, table: str, row_id: Any, label: str, *, lock: bool = False) -> dict[str, Any]:
+        suffix = " FOR UPDATE" if lock else ""
+        row = await self._one(f"SELECT * FROM {SCHEMA}.{table} WHERE tenant_id = :tenant_id AND id = :id{suffix}",
                               id=_as_uuid(row_id))
         if row is None:
             raise NotFound(f"{label} not found")
@@ -997,8 +998,10 @@ class WmsService:
                 "status": count.get("status")}
 
     # ====================================================================== inbound ----------
-    async def create_inbound_shipment(self, data: Mapping[str, Any], *, actor_id: Any = None,
-                                      idempotency_key: str | None = None) -> dict[str, Any]:
+    async def create_inbound_shipment(
+        self, data: Mapping[str, Any], *, actor_id: Any = None, idempotency_key: str | None = None,
+        supplier_package_id: str | None = None,
+    ) -> dict[str, Any]:
         await self._require_enabled()
         replay = await self._idem_begin("POST /api/v1/inbound-shipments", idempotency_key, data, actor_id)
         if replay:
@@ -1007,8 +1010,25 @@ class WmsService:
         if location_id is None:
             raise ValidationFailed("location_id is required")
         await self._warehouse(location_id, by_location=True)
+        po_id = _as_uuid(data.get("purchase_order_id"))
+        if po_id:
+            await self._procurement().require_local_purchase_order(po_id)
+        for line in data.get("lines") or []:
+            if line.get("purchase_order_line_id") and not await self._scalar(
+                "SELECT 1 FROM procurement.purchase_order_line WHERE tenant_id = :tenant_id "
+                "AND purchase_order_id = :po AND id = :line AND item_id = :item",
+                po=po_id, line=_as_uuid(line["purchase_order_line_id"]), item=_as_uuid(line.get("item_id")),
+            ):
+                raise ValidationFailed("inbound line does not match the purchase order and item")
         shipment_id = uuid.uuid4()
-        number = str(data.get("shipment_number") or "").strip() or await self._next_number("ASN")
+        prefix = self._procurement().SUPPLIER_PACKAGE_PREFIX
+        number = str(data.get("shipment_number") or "").strip()
+        if supplier_package_id:
+            number = prefix + supplier_package_id
+        elif number.startswith(prefix):
+            raise ValidationFailed("shipment number reserved for supplier packages")
+        if not number:
+            number = await self._next_number("ASN")
         try:
             await self._exec(
                 """
@@ -1117,6 +1137,25 @@ class WmsService:
                               "status": target})
         return await self.get_inbound_shipment(shipment_id)
 
+    async def _lock_for_count(self, shipment_id: Any) -> None:
+        """A reversed count may be replaced, but a deferred or posted count is final."""
+        shipment = _as_uuid(shipment_id)
+        status = await self._scalar(
+            "SELECT status FROM wms.inbound_shipment WHERE tenant_id = :tenant_id AND id = :id "
+            "AND starts_with(shipment_number, :prefix) FOR UPDATE",
+            id=shipment, prefix=self._procurement().SUPPLIER_PACKAGE_PREFIX,
+        )
+        if status is None:
+            return
+        if status == "CANCELLED" or await self._scalar(
+            "SELECT 1 FROM wms.receiving_order o JOIN procurement.item_receipt r "
+            "ON r.tenant_id = o.tenant_id AND r.id = o.item_receipt_id "
+            "WHERE o.tenant_id = :tenant_id AND o.inbound_shipment_id = :id "
+            "AND r.status IN ('DRAFT','PENDING_POSTING','POSTED') LIMIT 1",
+            id=shipment,
+        ):
+            raise InvalidStateTransition("inbound shipment is cancelled or already counted")
+
     async def create_receiving_order(self, data: Mapping[str, Any], *, actor_id: Any = None,
                                      idempotency_key: str | None = None) -> dict[str, Any]:
         await self._require_enabled()
@@ -1125,7 +1164,14 @@ class WmsService:
             return replay["replay"]
         shipment = None
         if data.get("inbound_shipment_id"):
+            await self._lock_for_count(data["inbound_shipment_id"])
             shipment = await self.get_inbound_shipment(data["inbound_shipment_id"])
+            if shipment["shipment_number"].startswith(self._procurement().SUPPLIER_PACKAGE_PREFIX):
+                for key in ("location_id", "purchase_order_id"):
+                    if data.get(key) and _as_uuid(data[key]) != _as_uuid(shipment[key]):
+                        raise ValidationFailed(f"{key} does not match the inbound shipment")
+                if data.get("lines"):
+                    raise ValidationFailed("use the inbound PO lines and supply actual counts at completion")
         location_id = _as_uuid(data.get("location_id")) or (_as_uuid(shipment["location_id"]) if shipment else None)
         if location_id is None:
             raise ValidationFailed("location_id is required (or provide an inbound shipment)")
@@ -1223,7 +1269,7 @@ class WmsService:
     async def transition_receiving_order(self, order_id: Any, target: str, *, actor_id: Any = None,
                                          idempotency_key: str | None = None) -> dict[str, Any]:
         await self._require_enabled()
-        row = await self._require_row("receiving_order", order_id, "receiving order")
+        row = await self._require_row("receiving_order", order_id, "receiving order", lock=True)
         target = target.upper()
         validate_transition("receiving_order", row["status"], target)
         values: dict[str, Any] = {"status": target}
@@ -1241,13 +1287,70 @@ class WmsService:
         await self._audit(f"receiving_order.{target.lower()}", "wms.receiving_order", order_id, {}, actor_id)
         return await self.get_receiving_order(order_id)
 
+    @staticmethod
+    def _receipt_line(line: Mapping[str, Any]) -> dict[str, Any]:
+        """Translate a validated warehouse count into the procurement receipt contract."""
+        return {
+            "item_id": line["item_id"],
+            "purchase_order_line_id": line.get("purchase_order_line_id"),
+            "qty_received": line["qty_received"],
+            "unit_cost": line["unit_cost"],
+            "location_id": line["location_id"],
+            "inventory_status_id": line["inventory_status_id"],
+            "uom_id": line["uom_id"],
+            "details": [
+                {
+                    "bin_id": line["bin_id"],
+                    "qty_received": "1" if serial else line["qty_received"],
+                    "lot_id": line.get("lot_id"),
+                    "serial_id": serial,
+                    "inventory_status_id": line["inventory_status_id"],
+                }
+                for serial in line["serial_ids"] or [None]
+            ],
+        }
+
+    async def _validate_numbered_count(self, line: Mapping[str, Any]) -> None:
+        from app.modules.item_master.tracking import tracking_mode
+
+        mode = await tracking_mode(self.session, self.tenant_id, line["item_id"])
+        serials = [_as_uuid(value) for value in line["serial_ids"]]
+        if mode in {"SERIAL", "BOTH"} or serials:
+            if len(set(serials)) != len(serials) or len(serials) != _qty(line["qty_received"]):
+                raise ValidationFailed("one distinct serial per unit is required")
+            matches = await self._scalar(
+                "SELECT count(*) FROM traceability.serial_number WHERE tenant_id = :tenant_id "
+                "AND item_id = :item AND id = ANY(CAST(:serials AS uuid[]))",
+                item=_as_uuid(line["item_id"]), serials=serials,
+            )
+            if matches != len(serials):
+                raise ValidationFailed("serial does not belong to the received item")
+        if mode in {"LOT", "BOTH"} or line["lot_id"]:
+            if not await self._scalar(
+                "SELECT 1 FROM traceability.lot WHERE tenant_id = :tenant_id AND item_id = :item "
+                "AND id = :lot AND is_active",
+                item=_as_uuid(line["item_id"]), lot=_as_uuid(line["lot_id"]),
+            ):
+                raise ValidationFailed("an active lot for the received item is required")
+
     async def complete_receiving_order(self, order_id: Any, data: Mapping[str, Any], *, actor_id: Any = None,
                                        idempotency_key: str | None = None) -> dict[str, Any]:
         await self._require_enabled()
+        await self._exec(
+            "SELECT id FROM wms.receiving_order WHERE tenant_id = :tenant_id AND id = :id FOR UPDATE",
+            id=_as_uuid(order_id),
+        )
         order = await self.get_receiving_order(order_id)
+        endpoint = "POST /api/v1/receiving-orders/{id}/complete"
+        replay = await self._idem_begin(endpoint, idempotency_key, {"order_id": str(order_id), "body": data}, actor_id)
+        if replay:
+            return replay["replay"]
         if order["status"] == "COMPLETED":
+            await self._idem_complete(endpoint, idempotency_key, order, order_id)
             return order
         validate_transition("receiving_order", order["status"], "COMPLETED")
+        if order.get("inbound_shipment_id"):
+            await self._lock_for_count(order["inbound_shipment_id"])
         payload_lines = {int(line.get("line_number")): line for line in data.get("lines") or [] if line.get("line_number")}
         receipt_lines: list[dict[str, Any]] = []
         warehouse = await self._warehouse(order["location_id"], by_location=True)
@@ -1263,11 +1366,15 @@ class WmsService:
                 raise ValidationFailed(
                     f"line {line['line_number']}: a receiving bin is required (line bin or warehouse receiving_bin)"
                 )
-            await self._require_bin(bin_id)
+            receiving_bin = await self._require_bin(bin_id)
+            if _as_uuid(receiving_bin["location_id"]) != _as_uuid(order["location_id"]):
+                raise ValidationFailed("receiving bin must belong to the destination warehouse")
             status_id = _as_uuid(line_payload.get("inventory_status_id") or line.get("inventory_status_id")) \
                 or await self._default_status_id()
             receipt_lines.append(
                 {
+                    "receiving_line_id": line["id"],
+                    "uom_id": line.get("uom_id"),
                     "item_id": str(line["item_id"]),
                     "purchase_order_line_id": str(line["purchase_order_line_id"])
                     if line.get("purchase_order_line_id") else None,
@@ -1282,6 +1389,7 @@ class WmsService:
                                    (line_payload.get("serial_ids") or line.get("serial_ids") or [])],
                 }
             )
+            await self._validate_numbered_count(receipt_lines[-1])
         if not receipt_lines:
             raise ValidationFailed("nothing to receive: all lines have qty_received <= 0")
         vendor_id = data.get("vendor_id")
@@ -1299,55 +1407,43 @@ class WmsService:
                 "deferred_posting": deferred,
                 "received_at": str(data.get("received_at") or datetime.now(UTC)),
                 "memo": data.get("memo") or f"WMS receiving order {order['receiving_order_number']}",
-                "lines": [
-                    {
-                        "item_id": line["item_id"],
-                        "purchase_order_line_id": line.get("purchase_order_line_id"),
-                        "qty_received": line["qty_received"],
-                        "unit_cost": line["unit_cost"],
-                        "location_id": line["location_id"],
-                        "inventory_status_id": line["inventory_status_id"],
-                        "details": [
-                            {
-                                "bin_id": line["bin_id"],
-                                "qty_received": line["qty_received"],
-                                "lot_id": line.get("lot_id"),
-                                "serial_ids": line.get("serial_ids"),
-                                "inventory_status_id": line["inventory_status_id"],
-                            }
-                        ],
-                    }
-                    for line in receipt_lines
-                ],
+                "lines": [self._receipt_line(line) for line in receipt_lines],
             },
+            inbound_shipment_id=order.get("inbound_shipment_id"),
             actor_id=actor_id,
-            idempotency_key=idempotency_key,
         )
+        from app.modules.procurement.receipt_controls import policies_for_count
+
+        controlled = bool(await policies_for_count(procurement, order.get("purchase_order_id"), receipt["lines"]))
+        deferred = receipt["deferred_posting"]
+        generate = bool(data.get("generate_putaway", True))
         if not deferred:
             await procurement.post_receipt(receipt["id"], actor_id=actor_id)
             receipt = await procurement.get_receipt(receipt["id"])
-        # Persist what was actually received so putaway generation/reversal read the executed quantities.
-        received_by_line = {
-            line["line_number"]: line["qty_received"] for line in receipt.get("lines") or []
-        }
-        for order_line in order["lines"]:
-            received_qty = received_by_line.get(int(order_line["line_number"]))
-            if received_qty is None:
-                continue
-            payload_line = payload_lines.get(int(order_line["line_number"]), {})
+        # A corrected zero must clear any prefilled count before delayed putaway reads it.
+        if any(line["qty_received"] > 0 for line in order["lines"]):
             await self._exec(
-                "UPDATE wms.receiving_order_line SET qty_received = :qty, "
-                "bin_id = COALESCE(:bin, bin_id), updated_at = now(), version = version + 1 "
+                "UPDATE wms.receiving_order_line SET qty_received=0, updated_at=now(), version=version+1 "
+                "WHERE tenant_id=:tenant_id AND receiving_order_id=:id AND qty_received>0 "
+                "AND NOT (id=ANY(CAST(:counted AS uuid[])))",
+                id=_as_uuid(order_id), counted=[line["receiving_line_id"] for line in receipt_lines],
+            )
+        # Procurement renumbers the nonzero counts. Keep the original WMS line identities.
+        for counted in receipt_lines:
+            await self._exec(
+                "UPDATE wms.receiving_order_line SET qty_received = :qty, bin_id = :bin, lot_id = :lot, "
+                "serial_ids = :serials, inventory_status_id = :status, updated_at = now(), version = version + 1 "
                 "WHERE tenant_id = :tenant_id AND id = :id",
-                qty=_qty(received_qty),
-                bin=_as_uuid(payload_line.get("bin_id")),
-                id=_as_uuid(order_line["id"]),
+                qty=_qty(counted["qty_received"]), bin=_as_uuid(counted["bin_id"]),
+                lot=_as_uuid(counted["lot_id"]), serials=[_as_uuid(x) for x in counted["serial_ids"]] or None,
+                status=_as_uuid(counted["inventory_status_id"]), id=_as_uuid(counted["receiving_line_id"]),
             )
         await self._exec(
             "UPDATE wms.receiving_order SET status = 'COMPLETED', completed_at = now(), item_receipt_id = :receipt, "
+            "putaway_after_post = :generate, deferred_posting = deferred_posting OR :controlled, "
             "updated_by = :actor, updated_at = now(), version = version + 1 "
             "WHERE tenant_id = :tenant_id AND id = :id",
-            receipt=_as_uuid(receipt["id"]),
+            receipt=_as_uuid(receipt["id"]), generate=controlled and generate, controlled=controlled,
             actor=_as_uuid(actor_id),
             id=_as_uuid(order_id),
         )
@@ -1359,7 +1455,7 @@ class WmsService:
             )
         generated = await self.generate_putaway_tasks(
             {"receiving_order_id": str(order_id)}, actor_id=actor_id
-        ) if bool(data.get("generate_putaway", True)) else {"task_ids": []}
+        ) if generate and not controlled else {"task_ids": []}
         await self._audit("receiving_order.completed", "wms.receiving_order", order_id,
                           {"item_receipt_id": receipt["id"], "deferred": deferred,
                            "putaway_tasks": len(generated.get("task_ids") or [])}, actor_id)
@@ -1370,29 +1466,69 @@ class WmsService:
         result = await self.get_receiving_order(order_id)
         result["item_receipt"] = receipt
         result["putaway_task_ids"] = generated.get("task_ids") or []
+        await self._idem_complete(endpoint, idempotency_key, result, order_id)
         return result
 
-    async def reverse_receiving_order(self, order_id: Any, data: Mapping[str, Any], *, actor_id: Any = None,
-                                      idempotency_key: str | None = None) -> dict[str, Any]:
-        await self._require_enabled()
+    async def controlled_order(self, order_id: Any) -> bool:
+        from app.modules.procurement.receipt_controls import policies_for_count
+
         order = await self.get_receiving_order(order_id)
-        if not order.get("item_receipt_id"):
-            raise InvalidStateTransition("receiving order has no posted receipt to reverse")
-        procurement = self._procurement()
-        reason = str(data.get("reason") or "WMS receiving reversal")
+        lines = order["lines"]
+        if order["item_receipt_id"]:
+            lines = [line for line in lines if line["qty_received"] > 0]
+        return bool(await policies_for_count(
+            self._procurement(), order["purchase_order_id"], lines, existing=bool(order["item_receipt_id"])
+        ))
+
+    async def putaway_posted_receipt(self, receipt_id: Any, actor_id: Any) -> None:
+        order_id = await self._scalar(
+            "SELECT id FROM wms.receiving_order WHERE tenant_id=:tenant_id AND item_receipt_id=:receipt "
+            "AND putaway_after_post AND status='COMPLETED' FOR UPDATE", receipt=_as_uuid(receipt_id),
+        )
+        if order_id:
+            await self.generate_putaway_tasks({"receiving_order_id": order_id}, actor_id=actor_id)
+
+    async def release_count(self, receipt_id: Any, reason: str, actor_id: Any, *, void: bool = False) -> None:
+        """Keep the original order linked for history. A recount creates a fresh order."""
+        order = await self._one(
+            "SELECT * FROM wms.receiving_order WHERE tenant_id=:tenant_id AND item_receipt_id=:receipt FOR UPDATE",
+            receipt=_as_uuid(receipt_id),
+        )
+        if not order:
+            return
+        order_id = order["id"]
+        reversals = await self._reverse_putaway(order_id, reason, strict=True)
+        await self._exec(
+            "UPDATE wms.receiving_order SET status='CANCELLED', updated_by=:actor, updated_at=now(), "
+            "version=version+1 WHERE tenant_id=:tenant_id AND id=:id", id=order_id, actor=_as_uuid(actor_id),
+        )
+        if order["inbound_shipment_id"]:
+            await self._exec(
+                """UPDATE wms.inbound_shipment SET status='ARRIVED', received_at=NULL, updated_by=:actor,
+                      updated_at=now(), version=version+1
+                   WHERE tenant_id=:tenant_id AND id=:shipment AND status='RECEIVED'
+                     AND NOT EXISTS (SELECT 1 FROM wms.receiving_order
+                       WHERE tenant_id=:tenant_id AND inbound_shipment_id=:shipment AND status='COMPLETED')""",
+                shipment=order["inbound_shipment_id"], actor=_as_uuid(actor_id),
+            )
+        await self._record_reversal(order_id, receipt_id, reversals, actor_id, void=void)
+
+    async def _reverse_putaway(self, order_id: Any, reason: str, *, strict: bool = False) -> list[str]:
         reversed_transactions: list[str] = []
         open_tasks = await self._all(
             "SELECT * FROM wms.putaway_task WHERE tenant_id = :tenant_id AND receiving_order_line_id IN "
-            "(SELECT id FROM wms.receiving_order_line WHERE tenant_id = :tenant_id AND receiving_order_id = :order)",
+            "(SELECT id FROM wms.receiving_order_line WHERE tenant_id = :tenant_id AND receiving_order_id = :order) "
+            "ORDER BY id FOR UPDATE",
             order=_as_uuid(order_id),
         )
+        cancellable = OPEN_TASK_STATUSES | {"EXCEPTION"} if strict else OPEN_TASK_STATUSES
         for task in open_tasks:
-            if task["status"] in OPEN_TASK_STATUSES:
+            if task["status"] in cancellable:
                 await self._exec(
                     "UPDATE wms.putaway_task SET status = 'CANCELLED', updated_at = now(), version = version + 1 "
                     "WHERE tenant_id = :tenant_id AND id = :id AND status = ANY(:statuses)",
                     id=_as_uuid(task["id"]),
-                    statuses=list(OPEN_TASK_STATUSES),
+                    statuses=list(cancellable),
                 )
             elif task.get("posted_transaction_id"):
                 try:
@@ -1402,20 +1538,43 @@ class WmsService:
                         idempotency_key=f"wms-putaway-reverse:{task['id']}",
                     )
                     reversed_transactions.append(reversal["transaction_id"])
-                except Exception:  # noqa: BLE001 - reversal of a completed putaway is best-effort compensating
-                    pass
+                except Exception:  # legacy orders use best-effort compensation
+                    if strict:
+                        raise
+                if strict:
+                    await self._exec(
+                        "UPDATE wms.putaway_task SET status='REVERSED', updated_at=now(), version=version+1 "
+                        "WHERE tenant_id=:tenant_id AND id=:id", id=task["id"],
+                    )
+        return reversed_transactions
+
+    async def reverse_receiving_order(self, order_id: Any, data: Mapping[str, Any], *, actor_id: Any = None,
+                                      idempotency_key: str | None = None) -> dict[str, Any]:
+        await self._require_enabled()
+        order = await self.get_receiving_order(order_id)
+        if not order.get("item_receipt_id"):
+            raise InvalidStateTransition("receiving order has no posted receipt to reverse")
+        procurement = self._procurement()
+        reason = str(data.get("reason") or "WMS receiving reversal")
+        # The controlled path compensates inside procurement for both reversal entry points.
+        controlled = await self.controlled_order(order_id)
+        reversed_transactions = [] if controlled else await self._reverse_putaway(order_id, reason)
         receipt = await procurement.reverse_receipt(order["item_receipt_id"], reason,
                                                     actor_id=actor_id, idempotency_key=idempotency_key)
-        await self._audit("receiving_order.reversed", "wms.receiving_order", order_id,
-                          {"item_receipt_id": order["item_receipt_id"],
-                           "putaway_reversals": reversed_transactions}, actor_id)
-        await self._emit("wms.receiving.reversed", "receiving_order", order_id,
-                         {"tenant_id": str(self.tenant_id), "receiving_order_id": str(order_id),
-                          "item_receipt_id": order["item_receipt_id"],
-                          "reversed_transaction_ids": reversed_transactions})
+        if not controlled:
+            await self._record_reversal(order_id, order["item_receipt_id"], reversed_transactions, actor_id)
         result = await self.get_receiving_order(order_id)
         result["receipt_reversal"] = receipt
         return result
+
+    async def _record_reversal(self, order_id: Any, receipt_id: Any, reversals: list[str], actor_id: Any,
+                               *, void: bool = False) -> None:
+        action = "voided" if void else "reversed"
+        await self._audit(f"receiving_order.{action}", "wms.receiving_order", order_id,
+                          {"item_receipt_id": receipt_id, "putaway_reversals": reversals}, actor_id)
+        await self._emit(f"wms.receiving.{action}", "receiving_order", order_id,
+                         {"tenant_id": str(self.tenant_id), "receiving_order_id": str(order_id),
+                          "item_receipt_id": str(receipt_id), "reversed_transaction_ids": reversals})
 
     async def generate_putaway_tasks(self, data: Mapping[str, Any], *, actor_id: Any = None,
                                      idempotency_key: str | None = None) -> dict[str, Any]:
@@ -1426,10 +1585,17 @@ class WmsService:
         order_id = _as_uuid(data.get("receiving_order_id"))
         if order_id is None:
             raise ValidationFailed("receiving_order_id is required")
+        await self._require_row("receiving_order", order_id, "receiving order", lock=True)
         order = await self.get_receiving_order(order_id)
+        controlled = await self.controlled_order(order_id)
+        if controlled and not await self._scalar(
+            "SELECT 1 FROM procurement.item_receipt WHERE tenant_id=:tenant_id AND id=:receipt AND status='POSTED'",
+            receipt=order["item_receipt_id"],
+        ):
+            raise InvalidStateTransition("controlled putaway requires a posted receipt")
         warehouse = await self._warehouse(order["location_id"], by_location=True)
         staging_rule = await self._system_rule_enabled(warehouse["id"], "STAGING_AT_RECEIVING")
-        staging_bin = _as_uuid(warehouse.get("staging_bin_id")) if staging_rule else None
+        staging_bin = _as_uuid(warehouse.get("staging_bin_id")) if staging_rule and not controlled else None
         receiving_bin = _as_uuid(warehouse.get("receiving_bin_id"))
         strategy = await self._one(
             "SELECT * FROM wms.putaway_strategy WHERE tenant_id = :tenant_id AND is_active "
@@ -1574,7 +1740,7 @@ class WmsService:
     async def assign_putaway_task(self, task_id: Any, data: Mapping[str, Any], *, actor_id: Any = None,
                                   idempotency_key: str | None = None) -> dict[str, Any]:
         await self._require_enabled()
-        task = await self._require_row("putaway_task", task_id, "putaway task")
+        task = await self._require_row("putaway_task", task_id, "putaway task", lock=True)
         validate_transition("putaway_task", task["status"], "ASSIGNED")
         user_id = _as_uuid(data.get("assigned_user_id")) or self._current_actor(actor_id)
         cart_id = _as_uuid(data.get("cart_id"))
@@ -1598,7 +1764,7 @@ class WmsService:
     async def start_putaway_task(self, task_id: Any, *, actor_id: Any = None,
                                  idempotency_key: str | None = None) -> dict[str, Any]:
         await self._require_enabled()
-        task = await self._require_row("putaway_task", task_id, "putaway task")
+        task = await self._require_row("putaway_task", task_id, "putaway task", lock=True)
         validate_transition("putaway_task", task["status"], "IN_PROGRESS")
         await self._exec(
             "UPDATE wms.putaway_task SET status = 'IN_PROGRESS', updated_by = :actor, updated_at = now(), "
@@ -1612,6 +1778,7 @@ class WmsService:
     async def complete_putaway_task(self, task_id: Any, data: Mapping[str, Any], *, actor_id: Any = None,
                                     idempotency_key: str | None = None) -> dict[str, Any]:
         await self._require_enabled()
+        await self._require_row("putaway_task", task_id, "putaway task", lock=True)
         task = await self.get_putaway_task(task_id)
         if task["status"] == "COMPLETED":
             return task
@@ -1644,50 +1811,40 @@ class WmsService:
                 )
             if destination is None:
                 raise ValidationFailed(f"line {line['line_number']}: destination bin is required")
-            await self._require_bin(destination)
+            destination_bin = await self._require_bin(destination)
+            if destination_bin["location_id"] != task["location_id"]:
+                raise ValidationFailed("putaway bin must belong to the receiving location")
             source_bin = _as_uuid(task.get("source_bin_id"))
             status_id = _as_uuid(line["inventory_status_id"]) or await self._default_status_id()
-            if source_bin is not None:
-                source_key = (
-                    source_bin, _as_uuid(task["item_id"]), _as_uuid(task["location_id"]), status_id,
-                    _as_uuid(line["lot_id"]) if line.get("lot_id") else None,
-                )
-                source_requests[source_key] = source_requests.get(source_key, ZERO) + qty
-            if _as_uuid(task.get("suggested_bin_id")) and destination != _as_uuid(task.get("suggested_bin_id")):
-                # Directed putaway allows a controlled override; the actual bin is recorded for evidence.
-                pass
-            movements.append(
-                {
-                    "item_id": str(task["item_id"]),
-                    "location_id": str(task["location_id"]),
-                    "inventory_status_id": str(status_id),
-                    "qty": str(-qty),
-                    "bin_id": str(source_bin) if source_bin else None,
-                    "lot_id": str(_as_uuid(line["lot_id"])) if line.get("lot_id") else None,
-                    "uom_id": str(uom_id),
-                }
-            )
-            movements.append(
-                {
-                    "item_id": str(task["item_id"]),
-                    "location_id": str(task["location_id"]),
-                    "inventory_status_id": str(status_id),
-                    "qty": str(qty),
-                    "bin_id": str(destination),
-                    "lot_id": str(_as_uuid(line["lot_id"])) if line.get("lot_id") else None,
-                    "uom_id": str(uom_id),
-                }
-            )
+            serials = line["serial_ids"] or []
+            if serials and qty != len(serials):
+                raise ValidationFailed("putaway must move the exact counted serials")
+            for serial in serials or [None]:
+                units = Decimal(1) if serial else qty
+                if source_bin is not None:
+                    source_key = (source_bin, task["item_id"], task["location_id"], status_id, line["lot_id"], serial)
+                    source_requests[source_key] = source_requests.get(source_key, ZERO) + units
+                for bin_id, signed in ((source_bin, -units), (destination, units)):
+                    movements.append({
+                        "item_id": str(task["item_id"]),
+                        "location_id": str(task["location_id"]),
+                        "inventory_status_id": str(status_id),
+                        "qty": str(signed),
+                        "bin_id": str(bin_id) if bin_id else None,
+                        "lot_id": str(line["lot_id"]) if line["lot_id"] else None,
+                        "serial_id": str(serial) if serial else None,
+                        "uom_id": str(uom_id),
+                    })
             total += qty
         if not movements:
             raise ValidationFailed("putaway task has no lines to complete")
-        for (source_bin, item_id, location_id, status_id, lot_id), requested in source_requests.items():
+        for (source_bin, item_id, location_id, status_id, lot_id, serial_id), requested in source_requests.items():
             available = await self._one(
                 "SELECT COALESCE(SUM(qty_on_hand), 0) AS qty FROM inventory_ledger.inventory_balance_bin "
                 "WHERE tenant_id = :tenant_id AND item_id = :item AND location_id = :location AND bin_id = :bin "
                 "AND inventory_status_id = :status AND ownership = 'OWNED' "
-                "AND lot_id IS NOT DISTINCT FROM :lot AND serial_id IS NULL",
-                item=item_id, location=location_id, bin=source_bin, status=status_id, lot=lot_id,
+                "AND lot_id IS NOT DISTINCT FROM :lot AND serial_id IS NOT DISTINCT FROM :serial",
+                item=item_id, location=location_id, bin=source_bin, status=status_id, lot=lot_id, serial=serial_id,
             )
             on_hand = Decimal(str((available or {}).get("qty", 0)))
             if on_hand < requested:
@@ -1726,7 +1883,7 @@ class WmsService:
     async def exception_putaway_task(self, task_id: Any, data: Mapping[str, Any], *, actor_id: Any = None,
                                      idempotency_key: str | None = None) -> dict[str, Any]:
         await self._require_enabled()
-        task = await self._require_row("putaway_task", task_id, "putaway task")
+        task = await self._require_row("putaway_task", task_id, "putaway task", lock=True)
         if task["status"] not in OPEN_TASK_STATUSES:
             raise TaskConflict("only open tasks can be put into exception")
         reason = str(data.get("reason_code") or data.get("reason") or "EXCEPTION")
@@ -1746,7 +1903,7 @@ class WmsService:
     async def cancel_putaway_task(self, task_id: Any, data: Mapping[str, Any], *, actor_id: Any = None,
                                   idempotency_key: str | None = None) -> dict[str, Any]:
         await self._require_enabled()
-        task = await self._require_row("putaway_task", task_id, "putaway task")
+        task = await self._require_row("putaway_task", task_id, "putaway task", lock=True)
         validate_transition("putaway_task", task["status"], "CANCELLED")
         await self._exec(
             "UPDATE wms.putaway_task SET status = 'CANCELLED', updated_by = :actor, updated_at = now(), "

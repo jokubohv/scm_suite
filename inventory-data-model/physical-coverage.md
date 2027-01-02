@@ -1,10 +1,10 @@
 # Physical table coverage
 
-Every one of the 86 inventory-core tables is mapped to one logical entity in `inventory-data-model.json`. The model is logical; this is the as-built physical map.
+Every one of the 87 inventory-core tables is mapped to one logical entity in `inventory-data-model.json`. The model is logical; this is the as-built physical map.
 
 | Entity | Physical tables |
 |---|---|
-| Item | `item_master.item`, `item_master.item_accounting`, `item_master.item_alias`, `item_master.item_barcode`, `item_master.item_matrix_member`, `item_master.item_matrix_option`, `item_master.item_matrix_option_value`, `item_master.item_purchasing`, `item_master.item_related`, `item_master.item_sales`, `item_master.kit_group_member` |
+| Item | `item_master.item`, `item_master.assembly_tracking`, `item_master.item_accounting`, `item_master.item_alias`, `item_master.item_barcode`, `item_master.item_matrix_member`, `item_master.item_matrix_option`, `item_master.item_matrix_option_value`, `item_master.item_purchasing`, `item_master.item_related`, `item_master.item_sales`, `item_master.kit_group_member` |
 | ItemType | `item_master.item_type_definition` |
 | ItemCategory | `item_master.item_category`, `item_master.item_category_member` |
 | UnitOfMeasure | `item_master.uom`, `item_master.uom_type`, `item_master.uom_conversion` |
@@ -55,4 +55,4 @@ Every one of the 86 inventory-core tables is mapped to one logical entity in `in
 | ConsignmentOwnershipTransfer | `consigned.consignment_ownership_transfer`, `consigned.consignment_ownership_transfer_line` |
 | ConsignmentConsumption | `consigned.consignment_consumption` |
 
-**Covered:** 86 / 86 core tables.
+**Covered:** 87 / 87 core tables.
