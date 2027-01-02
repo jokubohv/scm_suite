@@ -14,7 +14,7 @@ Row = dict[str, Any]
 
 async def validate_tracked_assemblies(db: AsyncSession, tenant: UUID, command: Mapping[str, Any]) -> None:
     lines = command["movements"]
-    modes = dict(
+    modes: dict[UUID, str] = dict(
         (
             await db.execute(
                 text(

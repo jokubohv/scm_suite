@@ -6,6 +6,7 @@ import hashlib
 import json
 from collections.abc import Awaitable, Callable
 from datetime import timedelta
+from typing import NotRequired, TypedDict
 from uuid import UUID
 
 from sqlalchemy.exc import IntegrityError
@@ -98,6 +99,15 @@ async def each_item(store: SupplierStore, item_id: UUID, *, lock: bool = False) 
 CreateItem = Callable[[SupplierStore, dto.SupplierMatch, Row], Awaitable[tuple[UUID, UUID | None]]]
 
 
+class ImportProposal(TypedDict):
+    code: str
+    item_id: UUID | None
+    item_type_code: str | None
+    tracking_mode: str
+    missing_setup: list[str]
+    assembly_item_id: NotRequired[UUID | None]
+
+
 async def match(
     store: SupplierStore, ident: UUID, data: dto.SupplierImports, *, create_item: CreateItem | None = None
 ) -> Row:
@@ -109,7 +119,7 @@ async def match(
     manufacturing = await store.procurement._flag("manufacturing.enabled")
     numbered = await store.procurement._flag("inventory.numbered.enabled")
     matches = []
-    proposals = []
+    proposals: list[ImportProposal] = []
     numbers = [line.new_item_number for line in data.lines if line.new_item_number]
     if len(numbers) != len(set(numbers)):
         raise DuplicateDocument("Choose distinct new item numbers")
@@ -182,7 +192,8 @@ async def match(
                 raise InvalidStateTransition("Enable numbered inventory before import", code="NUMBERING_DISABLED")
             item_id, assembly_id = await create_item(store, line, part)
             await each_item(store, item_id)
-            proposal.update(item_id=item_id, assembly_item_id=assembly_id)
+            proposal["item_id"] = item_id
+            proposal["assembly_item_id"] = assembly_id
         if not link:
             link = await store.lookup(t.item_vendor, vendor_id=account["vendor_id"], item_id=item_id)
         if not link:
